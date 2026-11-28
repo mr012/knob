@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.0"
+#define APP_VERSION L"1.43.1"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5024,6 +5024,7 @@ static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change
 static HWND g_pop = nullptr;
 static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1 arriving, -1 leaving, 0 resting
 static DWORD g_popT0 = 0, g_popHideAt = 0;
+static int g_popLift = 0, g_popLiftTo = 0; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
 static bool g_popShown = false, g_popHover = false, g_popGlass = false, g_popList = false, g_popLv = false;
@@ -5385,13 +5386,31 @@ static bool FullscreenBusy() {   // a game, a presentation or a full-screen app 
     QUERY_USER_NOTIFICATION_STATE q;
     return SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_BUSY || q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
 }
+static BOOL CALLBACK OsdEnum(HWND w, LPARAM l) {
+    if (!IsWindowVisible(w)) return TRUE;
+    wchar_t cls[64] = {}; GetClassNameW(w, cls, 64);
+    if (wcscmp(cls, L"XamlExplorerHostIslandWindow") != 0) return TRUE;   // the shell's volume / brightness bar lives in one of these
+    DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return TRUE;   // hidden ones are only cloaked, not invisible
+    RECT r; if (!GetWindowRect(w, &r)) return TRUE;
+    int ww = r.right - r.left, hh = r.bottom - r.top;
+    if (ww < 150 || ww > 800 || hh < 30 || hh > 300) return TRUE;
+    if (r.bottom < g_popWa.top + (g_popWa.bottom - g_popWa.top) / 2 || r.top > g_popWa.bottom + (int)S(80)) return TRUE;   // lower half of this screen
+    if (r.right < g_popAt.x || r.left > g_popAt.x + g_popW) return TRUE;                                                    // over where the flyout sits
+    int* best = (int*)l; if (*best == 0 || r.top < *best) *best = r.top;
+    return TRUE;
+}
+static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' bar, 0 when it isn't there
+    int top = 0; EnumWindows(OsdEnum, (LPARAM)&top);
+    if (!top) return 0;
+    return (int)std::max<long>(0, g_popAt.y + g_popH - (top - (int)S(10)));
+}
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
-    SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy, g_popW, g_popH, SWP_NOACTIVATE | (atRest ? 0 : SWP_NOSIZE));
+    SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy - g_popLift, g_popW, g_popH, SWP_NOACTIVATE | (atRest ? 0 : SWP_NOSIZE));
     if (!g_popGlass) SetLayeredWindowAttributes(g_pop, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, k))), LWA_ALPHA);
 }
 static void PopTimer() {
-    int ms = g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 700) || g_popDrag >= 0 ? 15 : PopAnimatedGlow() ? 33 : 250;
+    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 700) || g_popDrag >= 0 ? 15 : PopAnimatedGlow() ? 33 : 250;
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -5464,6 +5483,8 @@ static void PopShow(int kind) {
     bool top = g_fPos >= 3;
     int y = top ? wa.top + mH : wa.bottom - mB - hh;
     g_popAt = POINT{x, y}; g_popSlide = (int)S(20) * (top ? -1 : 1);
+    g_popBottom = !top; g_popWa = wa;
+    if (!wasShown) { g_popLift = g_popLiftTo = 0; if (g_popBottom) g_popLift = g_popLiftTo = PopOsdLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
     if (kind == POP_MEDIA && g_fGlow == 4 && !g_popLv) { g_popLv = true; LevelsStart(); }
     if ((kind != POP_MEDIA || g_fGlow != 4) && g_popLv) { g_popLv = false; LevelsStop(); }
@@ -5518,6 +5539,13 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             float k = g_popDir == 1 ? 1 - powf(1 - t, 3) : 1 - t * t * t;   // arriving eases out, leaving eases in
             PopPlace(false, k);
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
+        }
+        if (g_popBottom && g_popDir != -1) {   // Windows' bar showed up after us: slide up above it, and stay there until this appearance ends
+            if (g_popLiftTo == 0) g_popLiftTo = PopOsdLift();
+            if (g_popLift != g_popLiftTo) {
+                int d = g_popLiftTo - g_popLift; g_popLift += (std::abs(d) <= 2 ? d : (int)lroundf(d * 0.35f));
+                if (g_popDir == 0) PopPlace(true, 1);
+            }
         }
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         PopTimer();
@@ -5696,13 +5724,23 @@ static bool PartyGpuInit(HWND hw, int w, int h) {
     if (!ok) PartyGpuFree();
     return ok;
 }
+static void HueRot(float r, float g, float b, float deg, float& orr, float& og, float& ob) {   // rotate a colour's hue, keeping its brightness
+    float mx = std::max(r, std::max(g, b)), mn = std::min(r, std::min(g, b)), d = mx - mn, h = 0;
+    if (d > 1e-4f) { if (mx == r) h = fmodf((g - b) / d, 6.f); else if (mx == g) h = (b - r) / d + 2; else h = (r - g) / d + 4; h *= 60; }
+    float sat = mx > 0 ? d / mx : 0; sat = std::max(sat, 0.55f);   // grey covers would stay grey: give them some colour to play with
+    h = fmodf(h + deg + 360.f, 360.f);
+    float c = mx * sat, x = c * (1 - fabsf(fmodf(h / 60.f, 2.f) - 1)), m = mx - c, rr = 0, gg = 0, bb = 0;
+    int k = (int)(h / 60.f);
+    switch (k) { case 0: rr = c; gg = x; break; case 1: rr = x; gg = c; break; case 2: gg = c; bb = x; break; case 3: gg = x; bb = c; break; case 4: rr = x; bb = c; break; default: rr = c; bb = x; break; }
+    orr = rr + m; og = gg + m; ob = bb + m;
+}
 static void PartyFrameGpu() {   // the same looks at the screen's own resolution: shapes drawn with gradients, softened by a real Gaussian blur
     ID2D1DeviceContext* dc = g_pdc; if (!dc || !g_ptarget || !g_pmid) return;
     D2D1_SIZE_U psz = g_ptarget->GetPixelSize(); const float W = (float)psz.width, H = (float)psz.height;
     g_pTime += 0.033f; const float t = g_pTime;
     Color a = PopAcc(); const float ar = a.GetR() / 255.f, ag = a.GetG() / 255.f, ab = a.GetB() / 255.f;
     PartyInfoBitmap();
-    float sigma = 0; ID2D1PathGeometry* line = nullptr;
+    float sigma = 0; ID2D1PathGeometry* line = nullptr; ID2D1LinearGradientBrush* gradBr = nullptr;
     dc->SetTarget(g_pmid); dc->BeginDraw(); dc->Clear(D2D1::ColorF(0, 0, 0, 0));
     auto linGrad = [&](ID2D1GradientStopCollection* gs, float x0, float y0, float x1, float y1) { ID2D1LinearGradientBrush* br = nullptr; dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1)), gs, &br); return br; };
     if (g_partyLook == 0) {   // glow waves: bars rising from the bottom, brighter at their base
@@ -5760,9 +5798,14 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
                 sink->AddLine(pts.back());
                 sink->EndFigure(D2D1_FIGURE_END_OPEN); sink->Close(); sink->Release();
             }
-            ID2D1SolidColorBrush* br = nullptr; dc->CreateSolidColorBrush(D2D1::ColorF(ar, ag, ab, 0.5f), &br);
+            ID2D1GradientStopCollection* gsl = nullptr;   // the cover's colour, drifting through its neighbours across the width; slowly moves
+            { float sh = 38.f + 14.f * sinf(t * 0.35f), r1, g1, b1, r2, g2, b2; HueRot(ar, ag, ab, -sh, r1, g1, b1); HueRot(ar, ag, ab, sh, r2, g2, b2);
+              D2D1_GRADIENT_STOP gst[3] = {{0.f, D2D1::ColorF(r1, g1, b1, 1.f)}, {0.5f, D2D1::ColorF(ar, ag, ab, 1.f)}, {1.f, D2D1::ColorF(r2, g2, b2, 1.f)}};
+              dc->CreateGradientStopCollection(gst, 3, &gsl); }
+            if (gsl) { dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(W, 0)), gsl, &gradBr); gsl->Release(); }
+            ID2D1Brush* br = gradBr; if (br) br->SetOpacity(0.5f);
             ID2D1StrokeStyle* ss = nullptr; g_pf1->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.f, D2D1_DASH_STYLE_SOLID, 0.f), nullptr, 0, &ss);
-            if (br) { dc->DrawGeometry(line, br, W * 0.012f, ss); br->Release(); }
+            if (br) dc->DrawGeometry(line, br, W * 0.012f, ss);
             if (ss) ss->Release();
         }
         sigma = W * 0.009f;
@@ -5776,10 +5819,10 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         dc->DrawImage(g_pblur);
     }
     if (line) {   // the line itself, sharp, over its glow
-        ID2D1SolidColorBrush* br = nullptr; dc->CreateSolidColorBrush(D2D1::ColorF(ar, ag, ab, 1.f), &br);
-        if (br) { dc->DrawGeometry(line, br, S(3)); br->Release(); }
+        if (gradBr) { gradBr->SetOpacity(1.f); dc->DrawGeometry(line, gradBr, S(3)); }
         line->Release();
     }
+    if (gradBr) gradBr->Release();
     if (g_pinfo) { D2D1_SIZE_F is = g_pinfo->GetSize(); dc->DrawBitmap(g_pinfo, D2D1::RectF(S(36), H - S(32) - is.height, S(36) + is.width, H - S(32)), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
     HRESULT hr2 = dc->EndDraw();
     if (hr2 == (HRESULT)D2DERR_RECREATE_TARGET || hr1 == (HRESULT)D2DERR_RECREATE_TARGET) { PartyFree(); return; }
@@ -6965,35 +7008,44 @@ static void PaintSettings(HDC hdc) {
                     std::vector<std::wstring> o = {L"Every screen", L"Main screen"}; int cur = g_clockScr == L"*" ? 0 : 1;
                     for (auto& n : names) { o.push_back(n); if (n == g_clockScr) cur = (int)o.size() - 1; }
                     ddCard(17, L"Show the clock on", L"The other screens just go black", o, cur, -1);
-                    {   // the clock screen: a preview, with the choices as buttons under it (each click moves to the next choice)
-                        static const wchar_t* sty[] = {L"Light", L"Bold", L"Small", L"Stacked"}, *siz[] = {L"Small", L"Medium", L"Large"}, *bri[] = {L"Dim", L"Medium", L"Bright"}, *col[] = {L"Grey", L"Warm", L"Cool", L"Accent"},
-                            *hrs[] = {L"Windows", L"12-hour", L"24-hour"}, *pos[] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right"}, *dim[] = {L"Very dim", L"Dim", L"Medium"};
-                        struct Chip { int id; std::wstring t; bool acc; };
-                        std::vector<Chip> chips;
-                        auto nm = [&](const std::wstring& f) { size_t sl = f.find_last_of(L'\\'); std::wstring n = sl == std::wstring::npos ? f : f.substr(sl + 1); return n.size() > 22 ? n.substr(0, 20) + L"…" : n; };
-                        chips.push_back({50, std::wstring(L"Style: ") + sty[g_ckStyle], false}); chips.push_back({51, std::wstring(L"Size: ") + siz[g_ckSize], false});
-                        chips.push_back({52, std::wstring(L"Brightness: ") + bri[g_ckBright], false}); chips.push_back({53, std::wstring(L"Colour: ") + col[g_ckColour], false});
-                        chips.push_back({54, std::wstring(L"Hours: ") + hrs[g_ckHour], false}); chips.push_back({55, std::wstring(L"Position: ") + pos[g_ckPos], false});
-                        chips.push_back({56, L"Date", g_ckDate}); chips.push_back({57, L"Move around", g_ckDrift != 0}); chips.push_back({58, L"What's playing", g_ckNow});
-                        chips.push_back({59, g_picFile.empty() ? std::wstring(L"Full-screen picture…") : L"Full-screen: " + nm(g_picFile), false});
-                        if (!g_picFile.empty()) { chips.push_back({60, g_picFull ? L"On" : L"Off", g_picFull}); if (g_picFull) chips.push_back({62, std::wstring(L"Dimming: ") + dim[g_picDim], false}); chips.push_back({61, L"Remove", false}); }
-                        chips.push_back({63, g_picFile2.empty() ? std::wstring(L"Small picture…") : L"Small: " + nm(g_picFile2), false});
-                        if (!g_picFile2.empty()) { chips.push_back({64, g_picSmall ? L"On" : L"Off", g_picSmall}); chips.push_back({65, L"Remove", false}); }
+                    {   // the clock screen: a preview first, then each choice as its own card
                         float iw = cw - S(36), pw = std::min(iw, S(400)), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = pw * sh0 / sw0;
-                        std::vector<RectF> pl; float cx = 0, cyy = 0, rowH = S(32), gapY = S(8);   // lay the buttons out in rows first, to know the card's height
-                        for (auto& c : chips) { float bw = sbtnW(c.t.c_str(), c.acc); if (cx > 0 && cx + bw > iw) { cx = 0; cyy += rowH + gapY; } pl.push_back(RectF(cx, cyy, bw, rowH)); cx += bw + S(8); }
-                        float chipsH = cyy + rowH;
                         top(0);
-                        RectF r(x0, y, cw, S(14) + ph + S(14) + chipsH + S(14)); FillRound(g, card, r, S(6));
+                        RectF r(x0, y, cw, S(14) + ph + S(14)); FillRound(g, card, r, S(6));
                         float ix = r.X + S(18), py = r.Y + S(14);
                         RectF pr(ix + (iw - pw) / 2, py, pw, ph);
                         if (Gdiplus::Bitmap* pv = ClockPreview((int)lroundf(pw), (int)lroundf(ph))) {
                             GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pw, ph); g.Restore(gs0);
                             Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
                         }
-                        float by = py + ph + S(14);
-                        for (size_t i = 0; i < chips.size(); i++) sbtn(SK_BUTTON, chips[i].id, RectF(ix + pl[i].X, by + pl[i].Y, pl[i].Width, pl[i].Height), chips[i].t.c_str(), chips[i].acc);
                         after(r.Height, S(4));
+                    }
+                    ddCard(40, L"Style", L"", {L"Light", L"Bold", L"Small", L"Stacked"}, g_ckStyle, -1);
+                    ddCard(41, L"Size", L"", {L"Small", L"Medium", L"Large"}, g_ckSize, -1);
+                    ddCard(42, L"Brightness", L"Dim keeps a dark room dark", {L"Dim", L"Medium", L"Bright"}, g_ckBright, -1);
+                    ddCard(43, L"Colour", L"", {L"Grey", L"Warm", L"Cool", L"Accent"}, g_ckColour, -1);
+                    ddCard(44, L"Hours", L"", {L"Follow Windows", L"12-hour", L"24-hour"}, g_ckHour, -1);
+                    ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right"}, g_ckPos, -1);
+                    switchCard(40, L"Show the date", L"Under the time", g_ckDate);
+                    switchCard(44, L"Move around", L"Shifts the clock a little now and then, so it won't burn into OLED screens", g_ckDrift != 0);
+                    switchCard(41, L"Show what's playing", L"Title and artist under the clock while music plays", g_ckNow);
+                    {   // pictures: each one its own set of cards
+                        auto nm = [&](const std::wstring& f) { size_t sl = f.find_last_of(L'\\'); std::wstring n = sl == std::wstring::npos ? f : f.substr(sl + 1); return n.size() > 40 ? n.substr(0, 38) + L"…" : n; };
+                        h4(L"Full-screen picture");
+                        snote(L"Fills the black screen behind the clock.");
+                        btnCard(L"Picture", g_picFile.empty() ? L"None chosen" : nm(g_picFile).c_str(), SK_BUTTON, 59, g_picFile.empty() ? L"Choose…" : L"Change…");
+                        if (!g_picFile.empty()) {
+                            switchCard(42, L"Show it", L"Instead of plain black", g_picFull);
+                            ddCard(45, L"Dimming", L"So the clock stays easy to read", {L"Very dim", L"Dim", L"Medium"}, g_picDim, -1);
+                            btnCard(L"Remove picture", L"", SK_BUTTON, 61, L"Remove");
+                        }
+                        h4(L"Small picture");
+                        snote(L"A small picture next to the clock, like a contact photo.");
+                        btnCard(L"Picture", g_picFile2.empty() ? L"None chosen" : nm(g_picFile2).c_str(), SK_BUTTON, 63, g_picFile2.empty() ? L"Choose…" : L"Change…");
+                        if (!g_picFile2.empty()) {
+                            switchCard(43, L"Show it", L"Beside the time", g_picSmall);
+                            btnCard(L"Remove picture", L"", SK_BUTTON, 65, L"Remove");
+                        }
                     }
                     btnCard(L"Try it", L"Turns your screens off now, as the button does", SK_BUTTON, 42, L"Turn off now");
                 }
@@ -7415,21 +7467,9 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (GetOpenFileNameW(&of)) { dst = f; on = true; }
                 };
                 switch (it.id) {
-                case 50: g_ckStyle = (g_ckStyle + 1) % 4; break;
-                case 51: g_ckSize = (g_ckSize + 1) % 3; break;
-                case 52: g_ckBright = (g_ckBright + 1) % 3; break;
-                case 53: g_ckColour = (g_ckColour + 1) % 4; break;
-                case 54: g_ckHour = (g_ckHour + 1) % 3; break;
-                case 55: g_ckPos = (g_ckPos + 1) % 9; break;
-                case 56: g_ckDate = !g_ckDate; break;
-                case 57: g_ckDrift = g_ckDrift ? 0 : 1; break;
-                case 58: g_ckNow = !g_ckNow; break;
                 case 59: pick(g_picFile, g_picFull, L"Full-screen picture for the black screen"); break;
-                case 60: g_picFull = !g_picFull; break;
                 case 61: g_picFile.clear(); g_picFull = false; break;
-                case 62: g_picDim = (g_picDim + 1) % 3; break;
                 case 63: pick(g_picFile2, g_picSmall, L"Small picture for the black screen"); break;
-                case 64: g_picSmall = !g_picSmall; break;
                 case 65: g_picFile2.clear(); g_picSmall = false; break;
                 }
                 SaveSettings();
