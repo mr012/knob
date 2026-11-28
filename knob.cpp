@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.4"
+#define APP_VERSION L"1.43.5"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -70,6 +70,7 @@ static NOTIFYICONDATAW g_nid;
 static HICON g_trayIcon;
 static bool g_visible = false;
 static HWND g_clockPrev;   // the full-screen preview of the clock screen
+static RECT g_setBeforePrev; static bool g_setMoved = false;   // where Settings was before the preview pushed it aside
 static HWND g_set;   // Settings window (declared early: the panel checks it)
 static bool g_pairHidden = false;   // panel tucked away because Settings went behind other windows
 static DWORD g_hideTick = 0, g_shownTick = 0; static bool g_hadFocus = false, g_focusRetried = false;   // the panel on its own: closes as soon as it loses focus
@@ -6169,7 +6170,12 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN: DestroyWindow(h); return 0;
     case WM_DESTROY:
         KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr;
-        if (g_set && IsWindow(g_set)) { SetWindowPos(g_set, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); InvalidateRect(g_set, nullptr, FALSE); }
+        if (g_set && IsWindow(g_set)) {
+            if (g_setMoved) SetWindowPos(g_set, HWND_NOTOPMOST, g_setBeforePrev.left, g_setBeforePrev.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);   // back where it was
+            else SetWindowPos(g_set, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            InvalidateRect(g_set, nullptr, FALSE);
+        }
+        g_setMoved = false;
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -6186,7 +6192,12 @@ static void ClockPreviewFull() {   // the clock screen over the whole monitor, w
     SetWindowLongPtrW(g_clockPrev, GWLP_USERDATA, ((LONG_PTR)(GetTickCount() % 9409) << 1) | 1);
     SetTimer(g_clockPrev, 1, 1000, nullptr);
     ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
-    if (g_set) { SetWindowPos(g_set, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); InvalidateRect(g_set, nullptr, FALSE); }
+    if (g_set) {   // Settings moves to the right edge so the clock in the middle of the screen stays visible
+        RECT sr; GetWindowRect(g_set, &sr); g_setBeforePrev = sr; g_setMoved = true;
+        int sw = sr.right - sr.left, sh = sr.bottom - sr.top, nx = r.right - sw - S(16), ny = r.top + ((r.bottom - r.top) - sh) / 2;
+        if (nx < r.left) nx = r.left;
+        SetWindowPos(g_set, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE); InvalidateRect(g_set, nullptr, FALSE);
+    }
 }
 static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in miniature, for Settings; redrawn only when something about it changed
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
@@ -7648,7 +7659,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
     case WM_KEYDOWN:
         if (HandleCaptureKey((UINT)wp)) { InvalidateRect(h, nullptr, FALSE); return 0; }
-        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { DestroyWindow(h); return 0; }
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_clockPrev) DestroyWindow(g_clockPrev); else DestroyWindow(h); return 0; }   // Esc ends the preview first, then Settings
         break;
     case WM_COMMAND:
         if (HIWORD(wp) == EN_KILLFOCUS && g_edit && (HWND)lp == g_edit) CommitRename(true);
