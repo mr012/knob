@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.6"
+#define APP_VERSION L"1.43.7"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -2330,7 +2330,7 @@ static void LoadTheme() {
     T.subtle2 = d ? Color(23, 255, 255, 255) : Color(15, 0, 0, 0);
     T.subtle3 = d ? Color(31, 255, 255, 255) : Color(23, 0, 0, 0);
     {   // the same elements in both styles (as in the design); Solid only swaps the surface
-        T.surface = gl ? (d ? Color(20, 16, 16, 16) : Color(20, 250, 250, 250)) : (d ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
+        T.surface = gl ? (d ? Color(40, 16, 16, 16) : Color(40, 250, 250, 250)) : (d ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
         T.tabsBg = d ? Color(15, 255, 255, 255) : Color(10, 0, 0, 0);
         T.tabSel = d ? Color(33, 255, 255, 255) : Color(217, 255, 255, 255);
         T.badge = d ? Color(26, 255, 255, 255) : Color(15, 0, 0, 0);
@@ -4180,7 +4180,7 @@ static void ApplyStyle() {
     bool want = g_style == 1 && TransparencyOn();
     int none = 1; DwmSetWindowAttribute(g_hwnd, 38, &none, sizeof(none));   // no system backdrop; we blur ourselves
     // tint is AABBGGRR: dark ~45% #1C1C1C, light ~55% #F3F3F3
-    DWORD tint = T.dark ? 0x8A181818 : 0x8CF3F3F3;   // ~54% so the wallpaper clearly shows through the blur (it was ~72%, which read as solid)
+    DWORD tint = T.dark ? 0xA8141414 : 0x98F3F3F3;   // only a touch lighter than before (dark ~66%, was ~72%)
     T.glass = want && SetAccent(g_hwnd, 4 /*ACCENT_ENABLE_ACRYLICBLURBEHIND*/, tint);
     if (!T.glass) SetAccent(g_hwnd, 0, 0);
     MARGINS m = T.glass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
@@ -5445,7 +5445,7 @@ static void PopApplyStyle() {
     LONG want = wantGlass ? (ex & ~WS_EX_LAYERED) : (ex | WS_EX_LAYERED);
     if (want != ex) SetWindowLongW(g_pop, GWL_EXSTYLE, want);
     int none = 1; DwmSetWindowAttribute(g_pop, 38, &none, sizeof(none));
-    g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0x8A181818 : 0x8CF3F3F3);
+    g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0xA8141414 : 0x98F3F3F3);
     if (!g_popGlass) SetAccent(g_pop, 0, 0);
     MARGINS mg = g_popGlass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pop, 20, &dark, sizeof(dark));
