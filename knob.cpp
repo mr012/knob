@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.2"
+#define APP_VERSION L"1.43.3"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6091,17 +6091,31 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter);
         SolidBrush b1(tone(1.f)), b2(tone(0.8f));
         float cy = hh / 2.f + dy, glyphTop;
+        // GDI+'s own centring leaves padding and ignores the glyphs' side gaps, so the clock looked off to one side: centre the real ink instead
+        auto drawInk = [&](const std::wstring& t, Font& f, FontFamily* ff, int fs, float emSize, float cxm, float yTop, SolidBrush& br) {
+            StringFormat tf(StringFormat::GenericTypographic()); tf.SetFormatFlags(tf.GetFormatFlags() | StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
+            GraphicsPath gp; gp.AddString(t.c_str(), -1, ff, fs, emSize, PointF(0, yTop), &tf);
+            RectF bb; gp.GetBounds(&bb);
+            Matrix mx; mx.Translate(cxm - (bb.X + bb.Width / 2), 0); gp.Transform(&mx);
+            g.FillPath(&br, &gp); (void)f;
+        };
+        auto drawMid = [&](const wchar_t* t, Font& f, float cxm, float yTop, SolidBrush& br) {   // plain text, centred on its advance width
+            StringFormat tf(StringFormat::GenericTypographic()); tf.SetFormatFlags(tf.GetFormatFlags() | StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
+            RectF mb; g.MeasureString(t, -1, &f, PointF(0, 0), &tf, &mb);
+            g.DrawString(t, -1, &f, PointF(cxm - mb.Width / 2, yTop), &tf, &br);
+        };
+        float cxm = w / 2.f + dx; int fst = g_ckStyle == 1 ? FontStyleBold : FontStyleRegular;
         if (g_ckStyle == 3) {   // hours over minutes
             std::wstring a1, a2; size_t i = 0; while (i < ts.size() && iswdigit(ts[i])) i++;
             a1 = ts.substr(0, i); while (i < ts.size() && !iswdigit(ts[i])) i++; a2 = ts.substr(i);
             float lh = big * 0.95f, y1 = cy - lh * 1.15f;
-            g.DrawString(a1.c_str(), -1, &ft, RectF(dx, y1, (float)w, big * 1.3f), &sf, &b1);
-            g.DrawString(a2.c_str(), -1, &ft, RectF(dx, y1 + lh, (float)w, big * 1.3f), &sf, &b1);
-            if (g_ckDate) g.DrawString(db, -1, &fd, RectF(dx, y1 + lh * 2 + big * 0.25f, (float)w, small * 2), &sf, &b2);
+            drawInk(a1, ft, fam, fst, big, cxm, y1 + big * 0.12f, b1);
+            drawInk(a2, ft, fam, fst, big, cxm, y1 + lh + big * 0.12f, b1);
+            if (g_ckDate) drawMid(db, fd, cxm, y1 + lh * 2 + big * 0.25f + small * 0.5f, b2);
             glyphTop = y1 + big * 0.2f;
         } else {
-            g.DrawString(ts.c_str(), -1, &ft, RectF(dx, cy - big * 0.75f, (float)w, big * 1.3f), &sf, &b1);
-            if (g_ckDate) g.DrawString(db, -1, &fd, RectF(dx, cy + big * 0.5f, (float)w, small * 2), &sf, &b2);
+            drawInk(ts, ft, fam, fst, big, cxm, cy - big * 0.75f + big * 0.12f, b1);
+            if (g_ckDate) drawMid(db, fd, cxm, cy + big * 0.5f + small * 0.5f, b2);
             glyphTop = cy - big * 0.5f;
         }
         if (picS && g_picSmall) {   // a small picture right above the clock
