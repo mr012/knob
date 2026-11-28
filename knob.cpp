@@ -55,12 +55,12 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.42.20"
+#define APP_VERSION L"1.43.0"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -120,6 +120,11 @@ struct Profile { std::wstring name; std::map<std::wstring, std::pair<int, int>> 
 static std::vector<Profile> g_prof;   // user-named display profiles (max 8)
 static const int MAX_PROFILES = 8;
 static bool g_restoreBright = true;                                // put each monitor back to its last brightness when it reconnects
+enum { ST_OK, ST_CHECKING, ST_NO_ANSWER, ST_GARBLED, ST_DRIVER_REFUSED, ST_NO_HANDLE, ST_SENDONLY };   // why a monitor's brightness can or can't be controlled
+static std::set<std::wstring> g_ddcWorked;   // monitor names whose brightness could be read at least once
+static std::set<std::wstring> g_sendOnly;    // "name|adapter|target" the user confirmed takes brightness commands although it can't be read
+static bool g_ddcDirty = false;              // the worker added to g_ddcWorked: save on the UI thread
+static CRITICAL_SECTION g_bcs;               // guards the display worker's request flags and the two sets above
 static std::map<std::wstring, std::pair<int, int>> g_lastMon;       // monitor name -> last brightness / contrast
 static std::map<std::wstring, int> g_delay;                         // output id -> sync delay (ms)
 static bool g_restoreAllNext = false;                               // after resume: treat every monitor as reconnected
@@ -236,8 +241,10 @@ static std::set<std::wstring> g_mirror;   // extra outputs that play a copy of t
 
 struct MonUI { std::wstring name, detail, gdi; int pct = 0, con = 50, orient = 0; bool ok = false, hasCon = false, internal = false; RECT rc{};
                int cloneOf = -1; LUID adapter{}; UINT32 target = 0; bool hdrOk = false, hdr = false;   // duplicate of another screen; HDR
-               std::vector<int> rates; int rate = 0; std::vector<int> inputs; int input = -1; };
+               std::vector<int> rates; int rate = 0; std::vector<int> inputs; int input = -1;
+               bool canRead = false, sendOnly = false, canTry = false, worked = false; int state = ST_NO_HANDLE; DWORD lastErr = 0; std::wstring key; };
 struct MonMsg { int gen; bool fromEnum; std::vector<MonUI> mons; };
+static bool MonTall(const MonUI& m) { return !m.ok && m.state != ST_CHECKING; }   // message row with room for a second line and a link
 static std::vector<MonUI> g_mons;
 static int g_monGen = -1;
 static bool g_monsLoaded = false;
@@ -382,6 +389,8 @@ static void LoadSettings() {
         readSection(L"delay", [](const std::wstring& k, const std::wstring& v) { g_delay[k] = _wtoi(v.c_str()); });
         readSection(L"nightlight", [](const std::wstring& k, const std::wstring& v) {
             int on = 0, st = 40; if (swscanf(v.c_str(), L"%d,%d", &on, &st) >= 1) g_night[k] = {on != 0, std::max(0, std::min(100, st))}; });
+        readSection(L"ddcworked", [](const std::wstring& k, const std::wstring&) { g_ddcWorked.insert(k); });
+        readSection(L"ddcsendonly", [](const std::wstring& k, const std::wstring&) { g_sendOnly.insert(k); });
         readSection(L"lastdisplay", [](const std::wstring& k, const std::wstring& v) {
             int b = -1, c = -1; if (swscanf(v.c_str(), L"%d,%d", &b, &c) >= 1) g_lastMon[k] = {b, c}; });
     }
@@ -461,6 +470,14 @@ static void SaveSettings() {
         d.push_back(0); l.push_back(0);
         WritePrivateProfileSectionW(L"delay", d.c_str(), g_iniPath.c_str());
         WritePrivateProfileSectionW(L"lastdisplay", l.c_str(), g_iniPath.c_str());
+        std::wstring w, so;
+        EnterCriticalSection(&g_bcs);
+        for (auto& k : g_ddcWorked) { w += k + L"=1"; w.push_back(0); }
+        for (auto& k : g_sendOnly) { so += k + L"=1"; so.push_back(0); }
+        LeaveCriticalSection(&g_bcs);
+        w.push_back(0); so.push_back(0);
+        WritePrivateProfileSectionW(L"ddcworked", w.c_str(), g_iniPath.c_str());
+        WritePrivateProfileSectionW(L"ddcsendonly", so.c_str(), g_iniPath.c_str());
     }
     WritePrivateProfileStringW(L"main", L"step", std::to_wstring(g_step).c_str(), g_iniPath.c_str());
     WritePrivateProfileSectionW(L"shortcuts", L"\0", g_iniPath.c_str());
@@ -1609,6 +1626,7 @@ struct Mon {
     DWORD mn = 0, mx = 100, cur = 50, cmn = 0, cmx = 100, ccur = 50; int orient = 0; RECT rc{};
     bool vcpB = false, vcpC = false;   // fall back to raw VCP codes 0x10 / 0x12 when the high-level API fails
     std::vector<int> inputs; int input = -1;   // VCP 0x60 input sources the monitor lists
+    bool canRead = false, sendOnly = false; DWORD lastErr = 0; int state = ST_NO_HANDLE; std::wstring key;   // key: name|adapter|target
 };
 static std::map<std::wstring, std::vector<int>> w_inputCache;   // capability strings are slow: ask each monitor once
 static std::vector<int> ReadInputs(HANDLE phys) {
@@ -1636,10 +1654,11 @@ static std::vector<int> ReadInputs(HANDLE phys) {
     return v;
 }
 static std::vector<Mon> w_mons;
-static CRITICAL_SECTION g_bcs;
 static HANDLE g_bEvent;
 static bool g_bEnumReq = false, g_bReadReq = false, g_bQuit = false;
-static std::map<int, int> g_bSets;   // key = index*2 + (0 brightness | 1 contrast) -> pct
+static std::map<int, int> g_bSets;   // key = index*4 + (0 brightness | 1 contrast | 2 input | 3 power) -> value
+static bool g_bRecheckReq = false;   // re-detect only the monitors that failed
+static int g_bTryIdx = -1, g_bTryGen = -1;   // "Try anyway": send 20 then 80 to this screen
 static int g_bSetGen = 0;
 static int w_gen = 0;
 static IWbemServices* g_wmi;
@@ -1748,6 +1767,55 @@ static std::map<std::wstring, std::vector<DcName>> QueryDisplayNames() {   // GD
 
 static BOOL CALLBACK EnumMonProc(HMONITOR h, HDC, LPRECT, LPARAM l) { ((std::vector<HMONITOR>*)l)->push_back(h); return TRUE; }
 
+static bool RawVcp(HANDLE p, BYTE code, DWORD& cur, DWORD& mx, DWORD& err) {   // a raw VCP read with paced retries on errors that can clear
+    static const int waits[3] = {100, 300, 1000};
+    for (int i = 0;; i++) {
+        SetLastError(0);
+        DWORD c = 0, m = 0;
+        if (GetVCPFeatureAndVCPFeatureReply(p, code, nullptr, &c, &m) && m > 0) { cur = c; mx = m; err = 0; return true; }
+        err = GetLastError();
+        if (i >= 3) return false;
+        bool again = err == 0xC0262582 || err == 0xC0262583 || err == 0xC0262585 || err == 0xC0262588 || (err >= 0xC0262589 && err <= 0xC026258B) || err == 0xC02625D8 || err == 1460 || err == 0;
+        if (!again) return false;   // not supported, handle gone, driver refusing: waiting won't help
+        Sleep(waits[i]);
+    }
+}
+static void ReadPhys(Mon& m) {   // brightness, contrast and inputs of one physical screen
+    if (m.internal || !m.phys) { if (!m.phys && !m.internal) m.state = ST_NO_HANDLE; return; }
+    DWORD a = 0, b = 0, c = 0, err = 0;
+    m.canRead = false; m.lastErr = 0;
+    SetLastError(0);
+    bool ok = GetMonitorBrightness(m.phys, &a, &b, &c);
+    if (!ok) { err = GetLastError(); Sleep(60); ok = GetMonitorBrightness(m.phys, &a, &b, &c); if (!ok) err = GetLastError(); }
+    if (ok && c > a) { m.mn = a; m.cur = b; m.mx = c; m.ok = true; m.canRead = true; m.vcpB = false; }
+    if (!m.canRead) {   // many monitors only answer raw VCP requests (what PowerToys uses)
+        DWORD cur = 0, mx = 0;
+        if (RawVcp(m.phys, 0x10, cur, mx, err)) { m.mn = 0; m.cur = cur; m.mx = mx; m.ok = true; m.canRead = true; m.vcpB = true; }
+        else m.lastErr = err;
+    }
+    if (m.canRead) {
+        m.state = ST_OK; m.lastErr = 0;
+        EnterCriticalSection(&g_bcs); if (g_ddcWorked.insert(m.name).second) g_ddcDirty = true; LeaveCriticalSection(&g_bcs);
+    } else {
+        DWORD e = m.lastErr;
+        m.state = e == 0x1F ? ST_DRIVER_REFUSED : (e == 0xC0262580 || e == 0xC0262581 || e == 0xC0262584) ? ST_NO_ANSWER : (e == 0xC026258C || e == 0xC026258D) ? ST_NO_HANDLE : ST_GARBLED;
+        bool on; EnterCriticalSection(&g_bcs); on = g_sendOnly.count(m.key) > 0; LeaveCriticalSection(&g_bcs);
+        if (on) { m.sendOnly = true; m.ok = true; m.mn = 0; m.mx = 100; m.cur = 50; m.vcpB = true; m.state = ST_SENDONLY; }   // the user confirmed that commands get through
+    }
+    if (m.canRead || m.sendOnly) {   // input sources (HDMI / DisplayPort / USB-C), asked once per monitor
+        auto ic = w_inputCache.find(m.name + m.gdi);
+        if (ic == w_inputCache.end()) ic = w_inputCache.emplace(m.name + m.gdi, ReadInputs(m.phys)).first;
+        m.inputs = ic->second;
+        if (m.inputs.size() >= 2) { DWORD cur = 0, mx = 0; if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x60, nullptr, &cur, &mx)) m.input = (int)(cur & 0xFF); }
+        else m.inputs.clear();
+    }
+    DWORD ca = 0, cb = 0, ccx = 0, cerr = 0;
+    if (GetMonitorContrast(m.phys, &ca, &cb, &ccx) && ccx > ca) { m.cmn = ca; m.ccur = cb; m.cmx = ccx; m.hasCon = true; m.vcpC = false; }
+    else if (m.canRead || m.hasCon) {
+        DWORD cur = 0, mx = 0;
+        if (RawVcp(m.phys, 0x12, cur, mx, cerr)) { m.cmn = 0; m.ccur = cur; m.cmx = mx; m.hasCon = true; m.vcpC = true; }
+    }
+}
 static void WorkerEnum() {
     for (auto& m : w_mons) if (m.phys) DestroyPhysicalMonitor(m.phys);
     w_mons.clear();
@@ -1761,31 +1829,8 @@ static void WorkerEnum() {
         { DEVMODEW dm = {}; dm.dmSize = sizeof(dm); if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) orient = (int)dm.dmDisplayOrientation; }
         auto it = names.find(mi.szDevice);
         std::vector<DcName> nm; if (it != names.end()) nm = it->second;
-        auto readPhys = [&](Mon& m) {   // brightness, contrast and inputs of one physical screen
-            if (m.internal || !m.phys) return;
-            DWORD a = 0, b = 0, c = 0;
-            bool ok = GetMonitorBrightness(m.phys, &a, &b, &c);
-            if (!ok) { Sleep(60); ok = GetMonitorBrightness(m.phys, &a, &b, &c); }
-            if (ok && c > a) { m.mn = a; m.cur = b; m.mx = c; m.ok = true; }
-            if (!m.ok) {   // many monitors only answer raw VCP requests (what PowerToys uses)
-                DWORD cur = 0, mx = 0;
-                if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x10, nullptr, &cur, &mx) && mx > 0) { m.mn = 0; m.cur = cur; m.mx = mx; m.ok = true; m.vcpB = true; }
-            }
-            {   // input sources (HDMI / DisplayPort / USB-C), asked once per monitor
-                auto ic = w_inputCache.find(m.name + m.gdi);
-                if (ic == w_inputCache.end()) ic = w_inputCache.emplace(m.name + m.gdi, ReadInputs(m.phys)).first;
-                m.inputs = ic->second;
-                if (m.inputs.size() >= 2) { DWORD cur = 0, mx = 0; if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x60, nullptr, &cur, &mx)) m.input = (int)(cur & 0xFF); }
-                else m.inputs.clear();
-            }
-            DWORD ca = 0, cb = 0, ccx = 0;
-            if (GetMonitorContrast(m.phys, &ca, &cb, &ccx) && ccx > ca) { m.cmn = ca; m.ccur = cb; m.cmx = ccx; m.hasCon = true; }
-            else {
-                Sleep(40);
-                DWORD cur = 0, mx = 0;
-                if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x12, nullptr, &cur, &mx) && mx > 0) { m.cmn = 0; m.ccur = cur; m.cmx = mx; m.hasCon = true; m.vcpC = true; }
-            }
-        };
+        auto readPhys = [&](Mon& m) { ReadPhys(m); };
+        auto setKey = [&](Mon& m) { wchar_t kb[64]; swprintf(kb, 64, L"|%08lx%08lx|%u", (unsigned long)m.adapter.HighPart, (unsigned long)m.adapter.LowPart, (unsigned)m.target); m.key = m.name + kb; };
         auto makeMon = [&](size_t k) {   // screen k of this source (k > 0: it shows the same picture as screen 0)
             Mon m;
             m.gdi = mi.szDevice; m.rc = mi.rcMonitor; m.orient = orient;
@@ -1802,9 +1847,11 @@ static void WorkerEnum() {
             if (k < pm.size()) {
                 m.phys = pm[k].hPhysicalMonitor;
                 if (m.name.empty() && !m.internal) m.name = pm[k].szPhysicalMonitorDescription;
+                setKey(m);
                 readPhys(m);
             }
             if (m.name.empty()) m.name = m.internal ? L"Built-in display" : L"Display";
+            setKey(m);
             if (k > 0) m.cloneOf = (int)first;
             w_mons.push_back(m);
         }
@@ -1815,7 +1862,7 @@ static void WorkerEnum() {
     int v = 0;
     if (cand >= 0 && WmiGet(v)) {
         auto& m = w_mons[cand];
-        m.wmi = true; m.ok = true; m.mn = 0; m.mx = 100; m.cur = v;
+        m.wmi = true; m.ok = true; m.canRead = true; m.state = ST_OK; m.mn = 0; m.mx = 100; m.cur = v;
         if (m.name == L"Display") m.name = L"Built-in display";
         if (m.detail.empty()) m.detail = L"Laptop panel";
     }
@@ -1826,7 +1873,8 @@ static void WorkerRead() {
         if (m.wmi) { int v; if (WmiGet(v)) m.cur = v; }
         else if (m.phys) {
             DWORD a, b, c;
-            if (m.vcpB) { DWORD cur, mx; if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x10, nullptr, &cur, &mx) && mx) { m.cur = cur; m.mx = mx; } }
+            if (m.sendOnly) {}   // can't be read: asking would only waste bus time
+            else if (m.vcpB) { DWORD cur, mx; if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x10, nullptr, &cur, &mx) && mx) { m.cur = cur; m.mx = mx; } }
             else if (GetMonitorBrightness(m.phys, &a, &b, &c) && c > a) { m.mn = a; m.cur = b; m.mx = c; }
             if (m.hasCon) {
                 if (m.vcpC) { DWORD cur, mx; if (GetVCPFeatureAndVCPFeatureReply(m.phys, 0x12, nullptr, &cur, &mx) && mx) { m.ccur = cur; m.cmx = mx; } }
@@ -1844,6 +1892,8 @@ static void WorkerPost(bool fromEnum) {
         u.hasCon = m.hasCon; u.orient = m.orient; u.rc = m.rc;
         u.pct = Pct(m.mn, m.mx, m.cur); u.con = Pct(m.cmn, m.cmx, m.ccur);
         u.inputs = m.inputs; u.input = m.input;
+        u.canRead = m.canRead; u.sendOnly = m.sendOnly; u.state = m.state; u.lastErr = m.lastErr; u.key = m.key; u.canTry = m.phys && !m.internal && !m.wmi;
+        { EnterCriticalSection(&g_bcs); u.worked = g_ddcWorked.count(m.name) > 0; LeaveCriticalSection(&g_bcs); }
         u.cloneOf = m.cloneOf; u.adapter = m.adapter; u.target = m.target; u.hdrOk = m.hdrOk; u.hdr = m.hdr;
         {   // refresh rates offered at the current resolution
             DEVMODEW cur = {}; cur.dmSize = sizeof(cur);
@@ -1866,13 +1916,23 @@ static DWORD WINAPI BrightProc(LPVOID) {
     for (;;) {
         WaitForSingleObject(g_bEvent, INFINITE);
         EnterCriticalSection(&g_bcs);
-        bool en = g_bEnumReq, rd = g_bReadReq, quit = g_bQuit;
+        bool en = g_bEnumReq, rd = g_bReadReq, quit = g_bQuit, rc = g_bRecheckReq;
         std::map<int, int> sets; sets.swap(g_bSets);
-        int setGen = g_bSetGen;
-        g_bEnumReq = g_bReadReq = false;
+        int setGen = g_bSetGen, tryIdx = g_bTryIdx, tryGen = g_bTryGen;
+        g_bEnumReq = g_bReadReq = g_bRecheckReq = false; g_bTryIdx = -1;
         LeaveCriticalSection(&g_bcs);
         if (quit) break;
-        if (en) { WorkerEnum(); w_gen++; WorkerPost(true); }
+        if (en) { WorkerEnum(); w_gen++; WorkerPost(true); rc = false; }
+        if (rc) {   // a monitor that didn't answer yet (hub waking, late DDC/CI): ask the failing ones again, nothing else
+            bool stale = false;
+            for (auto& m : w_mons) {
+                if (m.ok || m.internal || !m.phys || m.wmi) continue;
+                ReadPhys(m);
+                if (!m.ok && (m.lastErr == 0xC026258C || m.lastErr == 0xC026258D)) stale = true;
+            }
+            if (stale) { WorkerEnum(); w_gen++; WorkerPost(true); }
+            else WorkerPost(false);
+        }
         if (setGen == w_gen) {
             for (auto& kv : sets) {
                 int idx = kv.first / 4, type = kv.first % 4;
@@ -1894,7 +1954,14 @@ static DWORD WINAPI BrightProc(LPVOID) {
                 }
             }
         }
-        if (rd && !en) { WorkerRead(); WorkerPost(false); }
+        if (tryIdx >= 0 && tryGen == w_gen && tryIdx < (int)w_mons.size() && w_mons[tryIdx].phys) {   // "Try anyway": dim, wait, brighten, the user watches the screen
+            HANDLE p = w_mons[tryIdx].phys;
+            bool a = SetVCPFeature(p, 0x10, 20) != 0;
+            Sleep(1500);
+            bool b = SetVCPFeature(p, 0x10, 80) != 0;
+            if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 21, (WPARAM)tryIdx, (a || b) ? 1 : 0);
+        }
+        if (rd && !en && !rc) { WorkerRead(); WorkerPost(false); }
     }
     for (auto& m : w_mons) if (m.phys) DestroyPhysicalMonitor(m.phys);
     if (g_wmi) g_wmi->Release();
@@ -1907,6 +1974,23 @@ static void BrightRequest(bool enumReq, bool readReq) {
     if (readReq) g_bReadReq = true;
     LeaveCriticalSection(&g_bcs);
     SetEvent(g_bEvent);
+}
+static void BrightRecheck() {
+    EnterCriticalSection(&g_bcs); g_bRecheckReq = true; LeaveCriticalSection(&g_bcs);
+    SetEvent(g_bEvent);
+}
+static std::wstring g_tryKey; static int g_tryPhase = 0;   // "Try anyway" on one screen: 1 watching, 2 asking, 3 nothing changed
+static bool g_ddcArm = false;                               // the next enumeration may start the re-checks
+static bool g_ddcWait = false;                              // display-change re-checks are pending: failing screens read "Checking…"
+static int g_ddcStep = 0;
+static void DdcTryStart(int idx) {
+    if (idx < 0 || idx >= (int)g_mons.size()) return;
+    g_tryKey = g_mons[idx].key; g_tryPhase = 1;
+    EnterCriticalSection(&g_bcs); g_bTryIdx = idx; g_bTryGen = g_monGen; LeaveCriticalSection(&g_bcs);
+    SetEvent(g_bEvent);
+}
+static void DdcRearm(HWND h) {   // a display change starts the re-check schedule over; the first enumeration decides whether it is needed
+    KillTimer(h, TIMER_DDCRECHECK); g_ddcStep = 0; g_ddcWait = false; g_tryPhase = 0; g_tryKey.clear(); g_ddcArm = true;
 }
 static void MonSet(int idx, int type, int pct) {
     if (idx >= 0 && idx < (int)g_mons.size()) {
@@ -2301,7 +2385,7 @@ enum : wchar_t {
 // ---------------------------------------------------------------- layout model
 enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_MONNL, E_NOTE, E_DTOP, E_MONOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float LW = 380, TABH = 54, FTR = 44, PANEH = 470, ROWH = 78, ROWGAP = 3;
@@ -2358,7 +2442,7 @@ static void Layout() {
             if (i) y += S(14);
             y += S(4);
             g_els.push_back({E_MONHEAD, i, RectF(x, y, w, S(30)), L""}); y += S(30);
-            g_els.push_back({E_MONB, i, RectF(x, y, w, S(36)), L""}); y += S(36);
+            { float bh = MonTall(g_mons[i]) ? S(58) : S(36); g_els.push_back({E_MONB, i, RectF(x, y, w, bh), L""}); y += bh; }
             bool dimRow = g_mons[i].ok && (g_mons[i].pct == 0 || (g_dim.count(g_mons[i].name) && g_dim[g_mons[i].name] > 0)) && g_mons[i].cloneOf < 0;
             if (dimRow) { g_els.push_back({E_MONDIM, i, RectF(x, y, w, S(36)), L""}); y += S(36); }   // only at 0%: go darker than the monitor can
             if (g_mons[i].hasCon) { g_els.push_back({E_MONC, i, RectF(x, y, w, S(36)), L""}); y += S(36); }
@@ -2460,6 +2544,9 @@ static bool InRect(const RectF& r, float x, float y) { return x >= r.X && x < r.
 // ---- Display tab controls and their lists (in-panel popups, styled like the panel)
 static const wchar_t* ORIENT_NAMES[4] = {L"Landscape", L"Portrait", L"Landscape (flipped)", L"Portrait (flipped)"};
 static RectF OffExt(const El& e) { float w = S(18) + MeasureW(L"Extend", g_fSmall); return RectF(e.r.X + e.r.Width - S(10) - w, e.r.Y + S(2), w, S(30)); }
+static RectF DdcLink(const El& e) { float w = MeasureW(L"Try anyway", g_fSmall) + S(6); return RectF(e.r.X + S(42), e.r.Y + S(34), w, S(20)); }
+static RectF DdcYes(const El& e) { return RectF(e.r.X + S(42), e.r.Y + S(33), S(48), S(22)); }
+static RectF DdcNo(const El& e) { return RectF(e.r.X + S(98), e.r.Y + S(33), S(48), S(22)); }
 static RectF OffDup(const El& e) { float w = S(18) + MeasureW(L"Duplicate", g_fSmall); RectF x = OffExt(e); return RectF(x.X - S(6) - w, e.r.Y + S(2), w, S(30)); }
 static RectF DTopParty(const El& e) { float w = S(12) + S(14) + S(6) + MeasureW(L"Party", g_fSmall) + S(12); return RectF(e.r.X + e.r.Width - S(10) - w, e.r.Y, w, S(32)); }
 static RectF DTopOff(const El& e) {   // "Turn off", or the countdown with a × to cancel it
@@ -2624,7 +2711,13 @@ static Hit HitTest(float x, float y) {
             else if (InRect(OffDup(e), x, y)) h.h = H_OFFDUP;
         } else if (e.k == E_MONB || e.k == E_MONC || e.k == E_MONDIM || e.k == E_MONNL) {
             RectF sl = CtlSlider(e, SliderCy(e)); sl.X -= S(10); sl.Width += S(20);
-            if (InRect(sl, x, y) && (g_mons[e.idx].ok || e.k == E_MONNL || e.k == E_MONDIM)) h.h = H_SLIDER;
+            const MonUI& hm = g_mons[e.idx];
+            if (e.k == E_MONB && !hm.ok && hm.canTry) {
+                bool mine = g_tryKey == hm.key;
+                if (mine && g_tryPhase == 2) { if (InRect(DdcYes(e), x, y)) h.h = H_DDCYES; else if (InRect(DdcNo(e), x, y)) h.h = H_DDCNO; }
+                else if (!mine || g_tryPhase == 0) { if (hm.state != ST_CHECKING && InRect(DdcLink(e), x, y)) h.h = H_DDCTRY; }
+            }
+            else if (InRect(sl, x, y) && (hm.ok || e.k == E_MONNL || e.k == E_MONDIM)) h.h = H_SLIDER;
         } else if (e.k == E_MONO) {
             if (InRect(OrientBtn(e), x, y)) h.h = H_DROPDOWN;
             else if (HasInputs(e.idx) && InRect(InputBtn(e), x, y)) h.h = H_INPUTDD;
@@ -3497,7 +3590,35 @@ static void DrawEl(Graphics& g, int index) {
         } else DrawValue(g, vr, (int)lround(v * 100));
         return;
     }
-    if (!m.ok) { Text(g, L"Not available — turn on DDC/CI in the monitor menu", g_fSmall, T.t3, RectF(sl.X - S(8), sl.Y, sl.Width + S(46), sl.Height)); return; }
+    if (!m.ok) {
+        bool mine = g_tryKey == m.key && g_tryPhase > 0;
+        const wchar_t* msg;
+        if (m.state == ST_CHECKING) msg = L"Checking brightness control\u2026";
+        else if (mine && g_tryPhase == 1) msg = L"Watch the monitor\u2026";
+        else if (mine && g_tryPhase == 2) msg = L"Did the screen brightness change?";
+        else if (mine && g_tryPhase == 3) msg = L"This connection doesn't pass brightness control";
+        else if (m.worked && m.state != ST_DRIVER_REFUSED) msg = L"This monitor worked before \u2014 the hub or port may be blocking brightness control";
+        else if (m.state == ST_NO_ANSWER) msg = L"Monitor not answering \u2014 DDC/CI may be off in the monitor menu";
+        else if (m.state == ST_GARBLED) msg = L"Brightness control isn't getting through this connection";
+        else if (m.state == ST_DRIVER_REFUSED) msg = L"Can't read this monitor on this port";
+        else msg = L"Brightness control isn't available on this connection";
+        RectF mr(e.r.X + S(42), e.r.Y + (m.state == ST_CHECKING ? 0.f : S(3)), e.r.Width - S(52), m.state == ST_CHECKING ? e.r.Height : S(32));
+        if (m.state == ST_CHECKING) Text(g, msg, g_fSmall, T.t3, mr); else TextWrap(g, msg, g_fSmall, T.t3, mr);
+        if (m.canTry && m.state != ST_CHECKING) {
+            if (mine && g_tryPhase == 2) {
+                RectF yb = DdcYes(e), nb = DdcNo(e);
+                FillRound(g, hovEl && g_hover.h == H_DDCYES ? T.ddBtnHover : T.valBg, yb, S(8)); PillText(g, L"Yes", g_fSmall, T.accent, yb, StringAlignmentCenter);
+                FillRound(g, hovEl && g_hover.h == H_DDCNO ? T.ddBtnHover : T.valBg, nb, S(8)); PillText(g, L"No", g_fSmall, T.t1, nb, StringAlignmentCenter);
+            } else if (!mine) {
+                bool hv = hovEl && g_hover.h == H_DDCTRY;
+                Text(g, L"Try anyway", g_fSmall, hv ? T.t1 : (m.state == ST_NO_ANSWER && !m.worked ? T.t3 : T.accent), DdcLink(e));
+            }
+        }
+        return;
+    }
+    if (m.sendOnly) {   // can't be read: a small dot by the value, so it's clear the number is what Knob last sent
+        RectF vr = CtlVal(e, cy); FillRound(g, T.accent, RectF(vr.X - S(7), vr.Y + vr.Height / 2 - S(2), S(4), S(4)), S(2));
+    }
     float v = ElValue(e);
     int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
     DrawSlider(g, sl, v, false, st);
@@ -6132,7 +6253,7 @@ static float SegPos(int which, int target) {   // eases towards the selected opt
     return p;
 }   // open Settings dropdown: 1 call device, 2 during calls
 struct SItem { int kind; int id; RectF r; };
-enum { WM_APP_STARTEDIT = WM_APP + 20 };
+enum { WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21 };
 
 static HWND g_edit;
 static WNDPROC g_editProc;
@@ -6743,6 +6864,15 @@ static void PaintSettings(HDC hdc) {
             break;
         }
         case SP_DISPLAY: {
+            if (!g_sendOnly.empty()) {
+                h4(L"Monitors controlled without reading");
+                snote(L"Knob can send brightness to these but can't read it back, so changes made with the monitor's own buttons won't show here.");
+                top(0);
+                int n = 0;
+                std::vector<std::wstring> keys; { EnterCriticalSection(&g_bcs); keys.assign(g_sendOnly.begin(), g_sendOnly.end()); LeaveCriticalSection(&g_bcs); }
+                for (auto& k : keys) { std::wstring nm = k.substr(0, k.find(L'|')); btnCard(nm.c_str(), L"Controlled by sending only", SK_BUTTON, 90 + n, L"Reset"); n++; }
+                if (n > 1) btnCard(L"Forget all", L"Go back to showing these as not available", SK_BUTTON, 89, L"Forget all");
+            }
             switchCard(3, L"Restore display brightness", L"Put a monitor back to its last brightness and contrast when it reconnects or the PC wakes", g_restoreBright);
             if (std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal && m.rates.size() > 1; }))
                 switchCard(26, L"Lower refresh rate on battery", L"The laptop screen drops to 60 Hz on battery to last longer, and goes back to its highest when you plug in", g_rateBat, 9);
@@ -7306,6 +7436,13 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (it.id == 42) ScreenOffRequest();
             if (it.id == 70) ReportProblem();
+            if (it.id == 89 || (it.id >= 90 && it.id < 120)) {
+                EnterCriticalSection(&g_bcs);
+                if (it.id == 89) g_sendOnly.clear();
+                else { auto q = g_sendOnly.begin(); std::advance(q, std::min<size_t>(it.id - 90, g_sendOnly.size() - 1)); if (!g_sendOnly.empty()) g_sendOnly.erase(q); }
+                LeaveCriticalSection(&g_bcs);
+                SaveSettings(); BrightRequest(true, false);
+            }
             if (it.id == 30) PartyStart();
             if (it.id == 31) { g_arrOff = 0; g_arrDirty = true; g_arrMsg.clear(); }
             if (it.id == 32) { g_arrMsg = ArrApply() ? L"Done \u00B7 Windows has the new arrangement" : L"Windows didn't take the new arrangement"; BrightRequest(true, false); }
@@ -7509,6 +7646,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP + 33: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP + 34: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP_DDCTRY:
+        if (g_tryPhase == 1) { g_tryPhase = lp ? 2 : 3; if (g_visible) InvalidateRect(h, nullptr, FALSE); }
+        return 0;
     case WM_APP_CALDONE: {
         CalResult* r = (CalResult*)lp;
         InterlockedExchange(&g_calibrating, 0);
@@ -7592,12 +7732,23 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             for (auto& x : g_mons) before.insert(x.name);
             bool hadList = g_monsLoaded;
             g_mons = m->mons; g_monGen = m->gen; g_monsLoaded = true;
+            auto failing = [](const MonUI& u) { return !u.ok && !u.internal && u.cloneOf < 0 && u.state != ST_OK && u.state != ST_SENDONLY; };
+            for (auto& u : g_mons) if (u.sendOnly) { auto lm = g_lastMon.find(u.name); u.pct = lm != g_lastMon.end() && lm->second.first >= 0 ? lm->second.first : 50; }
+            if (g_ddcArm && m->fromEnum) {   // first look after a display change or wake: give a slow hub two more chances
+                g_ddcArm = false;
+                if (std::any_of(g_mons.begin(), g_mons.end(), failing)) { g_ddcWait = true; g_ddcStep = 0; SetTimer(h, TIMER_DDCRECHECK, 2000, nullptr); }
+            }
+            if (g_ddcWait) {
+                if (!std::any_of(g_mons.begin(), g_mons.end(), failing) || g_ddcStep >= 2) { g_ddcWait = false; KillTimer(h, TIMER_DDCRECHECK); }
+                else for (auto& u : g_mons) if (failing(u) && u.canTry) u.state = ST_CHECKING;
+            }
+            if (g_ddcDirty) { g_ddcDirty = false; SaveSettings(); }
             if (m->fromEnum && g_restoreBright && hadList) {   // a monitor that just (re)appeared gets its last brightness/contrast back
                 for (int i = 0; i < (int)g_mons.size(); i++) {
                     if (!g_mons[i].ok || (!g_restoreAllNext && before.count(g_mons[i].name))) continue;
                     auto it = g_lastMon.find(g_mons[i].name);
                     if (it == g_lastMon.end()) continue;
-                    if (it->second.first >= 0 && it->second.first != g_mons[i].pct) { g_mons[i].pct = it->second.first; MonSet(i, 0, it->second.first); }
+                    if (it->second.first >= 0 && (g_mons[i].sendOnly || it->second.first != g_mons[i].pct)) { g_mons[i].pct = it->second.first; MonSet(i, 0, it->second.first); }
                     if (g_mons[i].hasCon && it->second.second >= 0 && it->second.second != g_mons[i].con) { g_mons[i].con = it->second.second; MonSet(i, 1, it->second.second); }
                 }
             }
@@ -7669,6 +7820,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
+        else if (wp == TIMER_DDCRECHECK) {
+            KillTimer(h, TIMER_DDCRECHECK);
+            if (g_ddcStep == 0) { g_ddcStep = 1; SetTimer(h, TIMER_DDCRECHECK, 6000, nullptr); BrightRecheck(); }   // +2 s, then +8 s
+            else { g_ddcStep = 2; BrightRecheck(); }
+            return 0;
+        }
         else if (wp == TIMER_SCREENOFF) {
             KillTimer(h, TIMER_SCREENOFF);
             BlackoutStart();
@@ -7851,6 +8008,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetElValue(g_els[ht.el], SliderValueAt(g_els[ht.el], x));
             break;
         case H_MUTE: ToggleMute(g_els[ht.el]); break;
+        case H_DDCTRY: DdcTryStart(ht.idx); break;
+        case H_DDCNO: g_tryPhase = 3; break;
+        case H_DDCYES:
+            if (ht.idx >= 0 && ht.idx < (int)g_mons.size()) {
+                MonUI& u = g_mons[ht.idx];
+                EnterCriticalSection(&g_bcs); g_sendOnly.insert(u.key); LeaveCriticalSection(&g_bcs);
+                g_lastMon[u.name].first = 80;
+                u.ok = true; u.sendOnly = true; u.state = ST_SENDONLY; u.pct = 80;
+                g_tryPhase = 0; g_tryKey.clear();
+                SaveSettings(); BrightRequest(true, false);
+            }
+            break;
         case H_ROW: {
             El& e = g_els[ht.el];
             if (e.k == E_OUT) ClickOutput(e.idx);
@@ -7895,7 +8064,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Paint(dc); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_DPICHANGED: ApplyDpi(HIWORD(wp)); if (g_visible) PositionFlyout(); return 0;
-    case WM_DISPLAYCHANGE: BrightRequest(true, false); if (g_visible) PositionFlyout(); return 0;
+    case WM_DISPLAYCHANGE: DdcRearm(h); BrightRequest(true, false); if (g_visible) PositionFlyout(); return 0;
     case WM_SETTINGCHANGE:
         if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
             LoadTheme(); ApplyStyle(); UpdateTrayIcon(); AllowDarkMenus();
@@ -7906,7 +8075,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DWMCOLORIZATIONCOLORCHANGED: LoadTheme(); if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_POWERBROADCAST:
-        if (wp == PBT_APMRESUMEAUTOMATIC) { g_restoreAllNext = true; BrightRequest(true, false); PostMessageW(h, WM_APP_AUDIOCHANGED, 0, 0); }
+        if (wp == PBT_APMRESUMEAUTOMATIC) { g_restoreAllNext = true; DdcRearm(h); BrightRequest(true, false); PostMessageW(h, WM_APP_AUDIOCHANGED, 0, 0); }
         if (wp == PBT_APMPOWERSTATUSCHANGE) RateBatApply();   // plugged in or unplugged
         return TRUE;
     case WM_DESTROY:
@@ -8051,6 +8220,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     ULONG_PTR gtoken = 0;
     GdiplusStartup(&gtoken, &gsi, nullptr);
 
+    InitializeCriticalSection(&g_bcs);
     LoadSettings();
     RunFlagStart();
     if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy (and drop the old LiteMix entry)
@@ -8089,7 +8259,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     g_volCb = new VolCallback;
     if (g_enum) { g_notif = new NotifClient; g_enum->RegisterEndpointNotificationCallback(g_notif); }
-    InitializeCriticalSection(&g_bcs);
     InitializeCriticalSection(&g_mcs);
     g_bEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE bthread = CreateThread(nullptr, 0, BrightProc, nullptr, 0, nullptr);
