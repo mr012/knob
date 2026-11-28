@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.5"
+#define APP_VERSION L"1.43.6"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -2330,7 +2330,7 @@ static void LoadTheme() {
     T.subtle2 = d ? Color(23, 255, 255, 255) : Color(15, 0, 0, 0);
     T.subtle3 = d ? Color(31, 255, 255, 255) : Color(23, 0, 0, 0);
     {   // the same elements in both styles (as in the design); Solid only swaps the surface
-        T.surface = gl ? (d ? Color(40, 16, 16, 16) : Color(40, 250, 250, 250)) : (d ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
+        T.surface = gl ? (d ? Color(20, 16, 16, 16) : Color(20, 250, 250, 250)) : (d ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
         T.tabsBg = d ? Color(15, 255, 255, 255) : Color(10, 0, 0, 0);
         T.tabSel = d ? Color(33, 255, 255, 255) : Color(217, 255, 255, 255);
         T.badge = d ? Color(26, 255, 255, 255) : Color(15, 0, 0, 0);
@@ -4180,7 +4180,7 @@ static void ApplyStyle() {
     bool want = g_style == 1 && TransparencyOn();
     int none = 1; DwmSetWindowAttribute(g_hwnd, 38, &none, sizeof(none));   // no system backdrop; we blur ourselves
     // tint is AABBGGRR: dark ~45% #1C1C1C, light ~55% #F3F3F3
-    DWORD tint = T.dark ? 0xB8141414 : 0xA8F3F3F3;   // dark: ~72% #141414 so bright wallpapers can't wash it out; light: ~66%
+    DWORD tint = T.dark ? 0x8A181818 : 0x8CF3F3F3;   // ~54% so the wallpaper clearly shows through the blur (it was ~72%, which read as solid)
     T.glass = want && SetAccent(g_hwnd, 4 /*ACCENT_ENABLE_ACRYLICBLURBEHIND*/, tint);
     if (!T.glass) SetAccent(g_hwnd, 0, 0);
     MARGINS m = T.glass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
@@ -5445,7 +5445,7 @@ static void PopApplyStyle() {
     LONG want = wantGlass ? (ex & ~WS_EX_LAYERED) : (ex | WS_EX_LAYERED);
     if (want != ex) SetWindowLongW(g_pop, GWL_EXSTYLE, want);
     int none = 1; DwmSetWindowAttribute(g_pop, 38, &none, sizeof(none));
-    g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0xB8141414 : 0xA8F3F3F3);
+    g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0x8A181818 : 0x8CF3F3F3);
     if (!g_popGlass) SetAccent(g_pop, 0, 0);
     MARGINS mg = g_popGlass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pop, 20, &dark, sizeof(dark));
@@ -5633,6 +5633,8 @@ static ID3D11Device* g_pd3d = nullptr; static ID2D1Factory1* g_pf1 = nullptr; st
 static IDXGISwapChain1* g_psc = nullptr; static ID2D1Bitmap1* g_ptarget = nullptr, *g_pmid = nullptr; static ID2D1Effect* g_pblur = nullptr;
 static int g_pw = 0, g_ph = 0, g_pDir = 0, g_pA = 0;   // low-res size; fade direction and alpha
 static DWORD g_pT0 = 0, g_pTick = 0; static POINT g_pPt;
+static bool g_pvMode = false, g_pCurHid = false; static RECT g_pvMonRc = {0, 0, 0, 0};   // g_pvMode: the Party screen is a preview inside the preview panel (a click or Esc ends it, the cursor stays)
+static void PvClose();
 static float g_pTime = 0; static bool g_pLive = false;   // fully started (levels on, cursor hidden)
 static std::vector<float> g_pbuf;      // r g b per low-res pixel
 static std::wstring g_pInfoKey;
@@ -5961,7 +5963,7 @@ static LRESULT CALLBACK PartyProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND: { RECT r; GetClientRect(h, &r); FillRect((HDC)wp, &r, (HBRUSH)GetStockObject(BLACK_BRUSH)); return 1; }
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
-    case WM_SETCURSOR: SetCursor(nullptr); return TRUE;
+    case WM_SETCURSOR: SetCursor(g_pvMode ? LoadCursor(nullptr, IDC_ARROW) : nullptr); return TRUE;
     case WM_TIMER: {
         if (g_pDir != 0) {
             float k = std::min(1.f, (GetTickCount() - g_pT0) / (float)BLACK_FADE), e = k * k * (3 - 2 * k);
@@ -5973,12 +5975,13 @@ static LRESULT CALLBACK PartyProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEMOVE: {
-        if (g_partyClose == 1 || GetTickCount() - g_pTick < 800) return 0;   // Esc only, or ignore the click that started it
+        if (g_pvMode || g_partyClose == 1 || GetTickCount() - g_pTick < 800) return 0;   // Esc only, or ignore the click that started it
         POINT p; GetCursorPos(&p);
         if (abs(p.x - g_pPt.x) > 6 || abs(p.y - g_pPt.y) > 6) PartyEnd();
         return 0;
     }
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_MOUSEWHEEL:
+        if (g_pvMode) { if ((msg == WM_KEYDOWN && wp == VK_ESCAPE) || msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) { if (GetTickCount() - g_pTick > 300) PvClose(); } return 0; }   // a preview: Esc or a click ends it, whatever the real screen is set to
         if (g_partyClose == 1 && !(msg == WM_KEYDOWN && wp == VK_ESCAPE)) return 0;   // Esc only: other keys and the mouse do nothing
         if (GetTickCount() - g_pTick > 300) PartyEnd();
         return 0;
@@ -5987,7 +5990,7 @@ static LRESULT CALLBACK PartyProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PartyFree();
         if (g_d2f) { g_d2f->Release(); g_d2f = nullptr; }
         g_party = nullptr; g_pDir = 0;
-        if (g_pLive) { g_pLive = false; LevelsStop(); ShowCursor(TRUE); ApplyKeepAwake(); }   // the screen may sleep again (unless Keep awake is on)
+        if (g_pLive) { g_pLive = false; LevelsStop(); if (g_pCurHid) { ShowCursor(TRUE); g_pCurHid = false; } ApplyKeepAwake(); }   // the screen may sleep again (unless Keep awake is on)
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -6003,7 +6006,7 @@ static void PartyStart() {
         if (!cf || FAILED(cf(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, (void**)&g_d2f))) return;
     }
     MediaStart(); MediaRefresh();
-    HMONITOR hm = PickMonitor(g_partyScr);
+    HMONITOR hm = g_pvMode ? MonitorFromRect(&g_pvMonRc, MONITOR_DEFAULTTONEAREST) : PickMonitor(g_partyScr);
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT r = mi.rcMonitor; int w = r.right - r.left, h = r.bottom - r.top;
     g_party = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"KnobParty", L"", WS_POPUP, r.left, r.top, w, h, nullptr, nullptr, g_inst, nullptr);
@@ -6016,7 +6019,7 @@ static void PartyStart() {
     g_pw = 320; g_ph = std::max(90, 320 * h / std::max(1, w));
     g_pTime = 0; g_pInfoKey.clear();
     ShowWindow(g_party, SW_SHOW); SetForegroundWindow(g_party);
-    ShowCursor(FALSE);   // undone in WM_DESTROY (g_pLive)
+    if (!g_pvMode) { ShowCursor(FALSE); g_pCurHid = true; }   // undone in WM_DESTROY (g_pLive)
     GetCursorPos(&g_pPt); g_pTick = GetTickCount();
     g_pDir = 1; g_pT0 = GetTickCount(); g_pA = 0;
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);   // a party: the screen stays on
@@ -6162,43 +6165,238 @@ static void PaintClock(HWND h, HDC dc) {   // on the black screen
     SelectObject(mdc, old); DeleteObject(bm); DeleteDC(mdc);
 }
 
+static bool g_pvPanel_alive();
 static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintClock(h, dc); EndPaint(h, &ps); return 0; }
-    case WM_TIMER: if (!g_set || !IsWindow(g_set)) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or Settings closed
-    case WM_LBUTTONDOWN: DestroyWindow(h); return 0;
-    case WM_DESTROY:
-        KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr;
-        if (g_set && IsWindow(g_set)) {
-            if (g_setMoved) SetWindowPos(g_set, HWND_NOTOPMOST, g_setBeforePrev.left, g_setBeforePrev.top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);   // back where it was
-            else SetWindowPos(g_set, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            InvalidateRect(g_set, nullptr, FALSE);
-        }
-        g_setMoved = false;
-        return 0;
+    case WM_TIMER: if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
+    case WM_LBUTTONDOWN: PvClose(); return 0;   // a click on the preview ends it
+    case WM_DESTROY: KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
-static void ClockPreviewFull() {   // the clock screen over the whole monitor, with Settings kept above it so choices show up live
-    if (g_clockPrev) { DestroyWindow(g_clockPrev); return; }
-    static bool reg = false;
-    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ClockPrevProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobClockPrev"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
-    if (g_ckNow) MediaStart();
-    MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromWindow(g_set ? g_set : g_hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
-    RECT r = mi.rcMonitor;
-    g_clockPrev = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobClockPrev", L"", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_inst, nullptr);
-    if (!g_clockPrev) return;
-    SetWindowLongPtrW(g_clockPrev, GWLP_USERDATA, ((LONG_PTR)(GetTickCount() % 9409) << 1) | 1);
-    SetTimer(g_clockPrev, 1, 1000, nullptr);
-    ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
-    if (g_set) {   // Settings moves to the right edge so the clock in the middle of the screen stays visible
-        RECT sr; GetWindowRect(g_set, &sr); g_setBeforePrev = sr; g_setMoved = true;
-        int sw = sr.right - sr.left, sh = sr.bottom - sr.top, nx = r.right - sw - S(16), ny = r.top + ((r.bottom - r.top) - sh) / 2;
-        if (nx < r.left) nx = r.left;
-        SetWindowPos(g_set, HWND_TOPMOST, nx, ny, 0, 0, SWP_NOSIZE); InvalidateRect(g_set, nullptr, FALSE);
-    }
+// ---------------------------------------------------------------- the preview panel: one translucent panel over a full-screen preview of the clock screen or the Party screen,
+// with a Clock | Party switch. Every option of the shown screen is in it, so changes show up at once and nothing hides the picture (it can be hidden with the arrow).
+static HWND g_pvPanel = nullptr; static int g_pvView = 0;   // 0 clock, 1 party
+static bool g_pvHidden = false, g_pvManual = false, g_pvDrag = false, g_pvSlide = false;
+static int g_pvOpen = -1, g_pvHot = -1, g_pvW = 0, g_pvH = 0; static POINT g_pvPos = {0, 0}, g_pvDragOff = {0, 0};
+struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown, 2 switch, 3 slider, 4 note, 5 option of the open list
+static std::vector<PvRow> g_pvRows;
+static const wchar_t* PV_POS[10] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"};
+static void PvDestroyScenes();
+static void PvClose() {
+    if (!g_pvPanel && !g_pvMode) return;
+    HWND p = g_pvPanel; g_pvPanel = nullptr;
+    PvDestroyScenes(); g_pvMode = false;
+    if (p) DestroyWindow(p);
+    g_pvOpen = -1;
+    if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE);
 }
+static void PvDestroyScenes() {
+    if (g_clockPrev) DestroyWindow(g_clockPrev);
+    if (g_party) DestroyWindow(g_party);   // straight away: a preview doesn't fade out
+}
+static std::vector<std::wstring> PvOpts(int id) {
+    switch (id) {
+    case 40: return {L"Light", L"Bold", L"Stacked"};
+    case 41: return {L"Small", L"Medium", L"Large"};
+    case 42: return {L"Dim", L"Medium", L"Bright"};
+    case 43: return {L"Grey", L"Warm", L"Cool", L"Accent"};
+    case 44: return {L"Follow Windows", L"12-hour", L"24-hour"};
+    case 46: case 47: return std::vector<std::wstring>(PV_POS, PV_POS + 10);
+    case 19: return {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]};
+    }
+    return {};
+}
+static int PvCur(int id) {
+    switch (id) {
+    case 40: return g_ckStyle == 3 ? 2 : g_ckStyle == 1 ? 1 : 0;
+    case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour;
+    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 19: return g_partyLook;
+    }
+    return 0;
+}
+static void PvApply(int id, int k) {   // the same choices Settings makes
+    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) g_ckColour = k; else if (id == 44) g_ckHour = k;
+    else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
+    else if (id == 47) g_npPos = k; else if (id == 19) g_partyLook = k;
+    SaveSettings();
+}
+static float PvBuild() {   // lays the rows out (panel coordinates) and returns the height
+    g_pvRows.clear();
+    float W = S(300), pad = S(12), y = pad, rh = S(34), oh = S(30), iw = W - 2 * pad;
+    auto add = [&](int kind, int id, const std::wstring& label, const std::wstring& val, RectF r, bool on = false, int idx = 0) { g_pvRows.push_back({kind, id, idx, label, val, r, on}); };
+    add(10, 0, L"Clock", L"", RectF(pad, y, S(70), S(30)), g_pvView == 0); add(11, 0, L"Party", L"", RectF(pad + S(70), y, S(70), S(30)), g_pvView == 1);
+    float cw2 = S(60); add(13, 0, L"Close", L"", RectF(W - pad - cw2, y, cw2, S(30)));
+    add(12, 0, L"", L"", RectF(W - pad - cw2 - S(6) - S(30), y, S(30), S(30)), g_pvHidden);
+    y += S(30) + S(6);
+    if (g_pvHidden) return y + pad - S(6);
+    auto dd = [&](int id, const wchar_t* label) {
+        std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
+        add(1, id, label, o[cur], RectF(pad, y, iw, rh)); y += rh;
+        if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
+    };
+    auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
+    if (g_pvView == 0) {
+        dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours"); dd(46, L"Position");
+        sw(40, L"Show the date", g_ckDate); sw(41, L"Show what's playing", g_ckNow);
+        if (g_ckNow) dd(47, L"Playing position");
+        if (!g_picFile.empty() && g_picFull) { add(3, 100, L"Picture brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
+    } else {
+        dd(19, L"Look"); sw(28, L"Show what's playing", g_partyInfo);
+    }
+    const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
+    if (!(g_pvView == 0 && tgt == L"*")) {   // the screen it's set to may not be the one being previewed
+        HMONITOR want = PickMonitor(tgt), here = MonitorFromRect(&g_pvMonRc, MONITOR_DEFAULTTONEAREST);
+        if (want != here) { add(4, 0, L"Set to show on another screen; shown here for the preview", L"", RectF(pad, y + S(2), iw, S(30))); y += S(34); }
+    }
+    return y + pad - S(2);
+}
+static void PvPlace(int w, int h) {   // the side the picture isn't using; drag it to put it anywhere
+    int rcw = g_pvMonRc.right - g_pvMonRc.left, rch = g_pvMonRc.bottom - g_pvMonRc.top;
+    if (!g_pvManual) {
+        auto at = [](int p, int a, int b, int c) { return p == a || p == b || p == c; };
+        bool rc = false, lc = false;
+        if (g_pvView == 0) {
+            if (!g_ckDrift) { rc = at(g_ckPos, 4, 6, 8); lc = at(g_ckPos, 3, 5, 7); }
+            if (g_ckNow) { rc = rc || at(g_npPos, 4, 6, 8); lc = lc || at(g_npPos, 3, 5, 7); }
+        }
+        bool left = rc && !lc;
+        g_pvPos.x = left ? g_pvMonRc.left + S(24) : g_pvMonRc.right - w - S(24); g_pvPos.y = g_pvMonRc.top + S(56);
+    }
+    g_pvPos.x = std::max<long>(g_pvMonRc.left, std::min<long>(g_pvPos.x, g_pvMonRc.right - w));
+    g_pvPos.y = std::max<long>(g_pvMonRc.top, std::min<long>(g_pvPos.y, g_pvMonRc.bottom - h - S(8)));
+    (void)rcw; (void)rch;
+}
+static void PvRender() {
+    if (!g_pvPanel) return;
+    float hf = PvBuild(); int W = (int)lroundf(S(300)), H = (int)lroundf(hf);
+    PvPlace(W, H); g_pvW = W; g_pvH = H;
+    Bitmap bmp(W, H, PixelFormat32bppPARGB); Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+    g.Clear(Color(0, 0, 0, 0));
+    FillRound(g, Color(226, 24, 24, 27), RectF(0.5f, 0.5f, (float)W - 1, (float)H - 1), S(10));   // a bit see-through, so the picture shows faintly behind
+    { Pen bp(Color(70, 255, 255, 255), 1.f); GraphicsPath p; AddRound(p, RectF(0.5f, 0.5f, (float)W - 1, (float)H - 1), S(10)); g.DrawPath(&bp, &p); }
+    Color tx(240, 255, 255, 255), dim(150, 255, 255, 255);
+    for (int i = 0; i < (int)g_pvRows.size(); i++) {
+        const PvRow& r = g_pvRows[i]; bool hot = i == g_pvHot;
+        if (r.kind == 10 || r.kind == 11) {
+            FillRound(g, r.on ? WithAlpha(T.accent, 230) : (hot ? Color(40, 255, 255, 255) : Color(22, 255, 255, 255)), RectF(r.r.X + S(2), r.r.Y, r.r.Width - S(4), r.r.Height), S(7));
+            Text(g, r.label.c_str(), g_fName, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X, r.r.Y + S(5), r.r.Width, r.r.Height), StringAlignmentCenter);
+        } else if (r.kind == 13) {
+            FillRound(g, hot ? Color(60, 255, 255, 255) : Color(30, 255, 255, 255), r.r, S(7));
+            Text(g, r.label.c_str(), g_fSmall, tx, RectF(r.r.X, r.r.Y + S(6), r.r.Width, r.r.Height), StringAlignmentCenter);
+        } else if (r.kind == 12) {   // the hide arrow: points up to hide, down to bring the options back
+            FillRound(g, hot ? Color(60, 255, 255, 255) : Color(30, 255, 255, 255), r.r, S(7));
+            float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2, d = r.on ? 1.f : -1.f; Pen ap(tx, S(1.6f)); ap.SetLineJoin(LineJoinRound);
+            PointF pts[3] = {PointF(cx - S(5), cy - d * S(2.5f)), PointF(cx, cy + d * S(2.5f)), PointF(cx + S(5), cy - d * S(2.5f))}; g.DrawLines(&ap, pts, 3);
+        } else if (r.kind == 1) {
+            if (hot || g_pvOpen == r.id) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            float vw = MeasureW(r.val.c_str(), g_f11) + S(34), vx = r.r.X + r.r.Width - vw - S(2);
+            FillRound(g, Color(36, 255, 255, 255), RectF(vx, r.r.Y + S(4), vw, r.r.Height - S(8)), S(7));
+            Text(g, r.val.c_str(), g_f11, tx, RectF(vx + S(10), r.r.Y + S(9), vw, r.r.Height));
+            float cx = vx + vw - S(13), cy = r.r.Y + r.r.Height / 2; Pen ap(dim, S(1.4f)); PointF pts[3] = {PointF(cx - S(3.5f), cy - S(1.5f)), PointF(cx, cy + S(1.8f)), PointF(cx + S(3.5f), cy - S(1.5f))}; g.DrawLines(&ap, pts, 3);
+        } else if (r.kind == 5) {
+            if (hot || r.on) FillRound(g, r.on ? WithAlpha(T.accent, 70) : Color(26, 255, 255, 255), r.r, S(6));
+            Text(g, r.label.c_str(), g_fSmall, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X + S(10), r.r.Y + S(6), r.r.Width, r.r.Height));
+        } else if (r.kind == 2) {
+            if (hot) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            RectF tk(r.r.X + r.r.Width - S(46), r.r.Y + (r.r.Height - S(20)) / 2, S(40), S(20));
+            FillRound(g, r.on ? WithAlpha(T.accent, 255) : Color(60, 255, 255, 255), tk, S(10));
+            SolidBrush th(Color(255, 255, 255, 255)); float d = S(12); g.FillEllipse(&th, r.on ? tk.X + tk.Width - d - S(4) : tk.X + S(4), tk.Y + (tk.Height - d) / 2, d, d);
+        } else if (r.kind == 3) {
+            if (hot || g_pvSlide) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            float sx = r.r.X + r.r.Width - S(104), sw = S(70), cy = r.r.Y + r.r.Height / 2, f = std::max(0, std::min(100, g_picDim)) / 100.f;
+            FillRound(g, Color(70, 255, 255, 255), RectF(sx, cy - S(2), sw, S(4)), S(2)); FillRound(g, WithAlpha(T.accent, 255), RectF(sx, cy - S(2), sw * f, S(4)), S(2));
+            SolidBrush th(Color(255, 255, 255, 255)); g.FillEllipse(&th, sx + sw * f - S(7), cy - S(7), S(14), S(14));
+            Text(g, r.val.c_str(), g_f11, dim, RectF(r.r.X + r.r.Width - S(30), r.r.Y + S(9), S(28), r.r.Height));
+        } else if (r.kind == 4) {
+            Text(g, r.label.c_str(), g_f11, dim, r.r);
+        }
+    }
+    HBITMAP hb = nullptr; bmp.GetHBITMAP(Color(0, 0, 0, 0), &hb);
+    HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, hb);
+    POINT dst = g_pvPos, src = {0, 0}; SIZE sz = {W, H}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_pvPanel, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteDC(mdc); DeleteObject(hb); ReleaseDC(nullptr, sdc);
+}
+static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
+static int PvHit(int x, int y) {
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4) continue; if (x >= r.r.X && x < r.r.X + r.r.Width && y >= r.r.Y && y < r.r.Y + r.r.Height) return i; }
+    return -1;
+}
+static void PvSlideTo(int x) {
+    for (const PvRow& r : g_pvRows) if (r.kind == 3) { float sx = r.r.X + r.r.Width - S(104), sw = S(70); int v = (int)lroundf(std::max(0.f, std::min(1.f, (x - sx) / sw)) * 100); if (v != g_picDim) { g_picDim = v; SaveSettings(); PvChanged(); } }
+}
+static void PvStartScene() {   // the preview itself, on the screen Settings is on
+    if (g_pvView == 0) {
+        static bool reg = false;
+        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ClockPrevProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobClockPrev"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
+        if (g_ckNow) MediaStart();
+        RECT r = g_pvMonRc;
+        g_clockPrev = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobClockPrev", L"", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_inst, nullptr);
+        if (!g_clockPrev) return;
+        SetWindowLongPtrW(g_clockPrev, GWLP_USERDATA, ((LONG_PTR)(GetTickCount() % 9409) << 1) | 1);
+        SetTimer(g_clockPrev, 1, 1000, nullptr);
+        ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
+    } else PartyStart();
+    if (g_pvPanel) SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // the panel stays above whichever one just opened
+}
+static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE;
+    case WM_MOUSEMOVE: {
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+        if (g_pvSlide) { PvSlideTo(x); return 0; }
+        if (g_pvDrag) { POINT p; GetCursorPos(&p); g_pvPos.x = p.x - g_pvDragOff.x; g_pvPos.y = p.y - g_pvDragOff.y; g_pvManual = true; PvRender(); return 0; }
+        int hot = PvHit(x, y); if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
+        TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); return 0;
+    }
+    case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvDrag && !g_pvSlide) { g_pvHot = -1; PvRender(); } return 0;
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(lp), y = (short)HIWORD(lp), i = PvHit(x, y);
+        if (i < 0) { if (y < S(48)) { POINT p; GetCursorPos(&p); g_pvDragOff = {p.x - g_pvPos.x, p.y - g_pvPos.y}; g_pvDrag = true; SetCapture(h); } return 0; }   // the strip at the top moves it
+        PvRow r = g_pvRows[i];
+        if (r.kind == 13) { PvClose(); return 0; }
+        if (r.kind == 12) { g_pvHidden = !g_pvHidden; g_pvOpen = -1; PvRender(); return 0; }
+        if (r.kind == 10 || r.kind == 11) {
+            int v = r.kind == 11; if (v != g_pvView) { PvDestroyScenes(); g_pvView = v; g_pvOpen = -1; g_pvManual = false; PvStartScene(); PvChanged(); }
+            return 0;
+        }
+        if (r.kind == 1) { g_pvOpen = g_pvOpen == r.id ? -1 : r.id; PvRender(); return 0; }
+        if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
+        if (r.kind == 2) {
+            if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
+            SaveSettings(); PvChanged(); return 0;
+        }
+        if (r.kind == 3) { g_pvSlide = true; SetCapture(h); PvSlideTo(x); }
+        return 0;
+    }
+    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide) { g_pvDrag = g_pvSlide = false; ReleaseCapture(); PvRender(); } return 0;
+    case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; } break;
+    case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+static void PvOpen(int view) {
+    if (g_pvPanel) { PvClose(); return; }
+    g_pvView = view; g_pvHidden = false; g_pvOpen = -1; g_pvManual = false; g_pvHot = -1;
+    MONITORINFO mi = {sizeof(mi)}; HMONITOR hm = MonitorFromWindow(g_set ? g_set : g_hwnd, MONITOR_DEFAULTTOPRIMARY); GetMonitorInfoW(hm, &mi);
+    g_pvMonRc = mi.rcMonitor; g_pvMode = true;
+    static bool reg = false;
+    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = PvProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobPreviewPanel"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
+    g_pvPanel = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, L"KnobPreviewPanel", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, g_inst, nullptr);
+    if (!g_pvPanel) { g_pvMode = false; return; }
+    PvStartScene(); PvRender();
+    ShowWindow(g_pvPanel, SW_SHOW); SetForegroundWindow(g_pvPanel);   // so Esc reaches it
+}
+static bool g_pvPanel_alive() { return g_pvPanel != nullptr; }
 static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in miniature, for Settings; redrawn only when something about it changed
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
     SYSTEMTIME st; GetLocalTime(&st); MSess* m = MediaCur();
@@ -7090,7 +7288,7 @@ static void PaintSettings(HDC hdc) {
                         float ch = std::max(ph + S(28) + S(44), yEnd - mbEnd - y0);
                         RectF r(ox, y0, lw, ch); FillRound(g, card, r, S(6));
                         RectF pr(r.X + S(14), r.Y + (ch - ph - S(44)) / 2, pwid, ph);
-                        { const wchar_t* bl = g_clockPrev ? L"Close preview" : L"Full-screen preview"; float bw = sbtnW(bl); sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(10), bw, S(32)), bl); }
+                        { const wchar_t* bl = g_pvPanel ? L"Close preview" : L"Full-screen preview"; float bw = sbtnW(bl); sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(10), bw, S(32)), bl); }
                         if (Gdiplus::Bitmap* pv = ClockPreview((int)lroundf(pwid), (int)lroundf(ph))) {
                             GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
                             Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
@@ -7143,6 +7341,7 @@ static void PaintSettings(HDC hdc) {
                 ddCard(31, L"End the Party screen with", L"Esc only keeps it going when the mouse moves or other keys are pressed", {L"Any key or mouse move", L"Esc only"}, g_partyClose, -1);
                 ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]}, g_partyLook, -1);
                 switchCard(28, L"Show what's playing", L"The cover, title and artist, small in a corner", g_partyInfo);
+                btnCard(L"Preview", L"Try the looks with the music; change them live from a panel over the screen", SK_BUTTON, 30, g_pvPanel ? L"Close preview" : L"Preview");
             }
             h4(L"Profiles");
             snote(L"Save the brightness and contrast of every display, then switch with one click from the Display tab.");
@@ -7567,7 +7766,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 }
                 SaveSettings();
             }
-            if (it.id == 42) ClockPreviewFull();
+            if (it.id == 42) PvOpen(0);
             if (it.id == 70) ReportProblem();
             if (it.id == 89 || (it.id >= 90 && it.id < 120)) {
                 EnterCriticalSection(&g_bcs);
@@ -7576,7 +7775,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 LeaveCriticalSection(&g_bcs);
                 SaveSettings(); BrightRequest(true, false);
             }
-            if (it.id == 30) PartyStart();
+            if (it.id == 30) PvOpen(1);
             if (it.id == 31) { g_arrOff = 0; g_arrDirty = true; g_arrMsg.clear(); }
             if (it.id == 32) { g_arrMsg = ArrApply() ? L"Done \u00B7 Windows has the new arrangement" : L"Windows didn't take the new arrangement"; BrightRequest(true, false); }
             if (it.id == 2 && MessageBoxW(h, L"Reset all Knob settings to their defaults? Knob will restart.", APP_NAME, MB_YESNO | MB_ICONQUESTION) == IDYES) {
@@ -7659,7 +7858,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SYSKEYDOWN:
     case WM_KEYDOWN:
         if (HandleCaptureKey((UINT)wp)) { InvalidateRect(h, nullptr, FALSE); return 0; }
-        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_clockPrev) DestroyWindow(g_clockPrev); else DestroyWindow(h); return 0; }   // Esc ends the preview first, then Settings
+        if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (g_pvPanel) PvClose(); else DestroyWindow(h); return 0; }   // Esc ends the preview first, then Settings
         break;
     case WM_COMMAND:
         if (HIWORD(wp) == EN_KILLFOCUS && g_edit && (HWND)lp == g_edit) CommitRename(true);
