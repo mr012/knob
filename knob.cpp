@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.12"
+#define APP_VERSION L"1.43.13"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -374,7 +374,7 @@ static void LoadSettings() {
         auto gi = [&](const wchar_t* k, int d, int lo, int hi) { return std::max(lo, std::min(hi, (int)GetPrivateProfileIntW(L"main", k, d, g_iniPath.c_str()))); };
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
         g_offDelay = gi(L"offdelay", 0, 0, 4); g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
-        g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9);   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); g_ckHour = gi(L"ckhour", 0, 0, 2);
+        g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9);   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
@@ -6363,7 +6363,7 @@ static std::vector<std::wstring> PvOpts(int id) {
     case 41: return {L"Small", L"Medium", L"Large"};
     case 42: return {L"Dim", L"Medium", L"Bright"};
     case 43: return {L"Grey", L"Warm", L"Cool", L"Accent"};
-    case 44: return {L"Follow Windows", L"12-hour", L"24-hour"};
+    case 44: return {L"12-hour", L"24-hour"};
     case 46: case 47: return std::vector<std::wstring>(PV_POS, PV_POS + 10);
     case 19: return {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]};
     }
@@ -6372,13 +6372,13 @@ static std::vector<std::wstring> PvOpts(int id) {
 static int PvCur(int id) {
     switch (id) {
     case 40: return g_ckStyle == 3 ? 2 : g_ckStyle == 1 ? 1 : 0;
-    case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour;
+    case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour == 2 ? 1 : 0;
     case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 19: return g_partyLook;
     }
     return 0;
 }
 static void PvApply(int id, int k) {   // the same choices Settings makes
-    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { if (k == 8 && !PickCustomColour(g_pvPanel)) return; g_ckColour = k; } else if (id == 44) g_ckHour = k;
+    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { if (k == 8 && !PickCustomColour(g_pvPanel)) return; g_ckColour = k; } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
     else if (id == 47) g_npPos = k; else if (id == 19) g_partyLook = k;
     SaveSettings();
@@ -7526,7 +7526,7 @@ static void PaintSettings(HDC hdc) {
                         ddCard(41, L"Size", L"", {L"Small", L"Medium", L"Large"}, g_ckSize, -1);
                         ddCard(42, L"Brightness", L"", {L"Dim", L"Medium", L"Bright"}, g_ckBright, -1);
                         ddCard(43, L"Colour", L"", {L"Grey", L"Warm", L"Cool", L"Accent"}, g_ckColour, -1);
-                        ddCard(44, L"Hours", L"", {L"Follow Windows", L"12-hour", L"24-hour"}, g_ckHour, -1);
+                        ddCard(44, L"Hours", L"", {L"12-hour", L"24-hour"}, g_ckHour == 2 ? 1 : 0, -1);
                         ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_ckDrift ? 9 : g_ckPos, -1);
                         switchCard(40, L"Show the date", L"", g_ckDate);
                         switchCard(41, L"Show what's playing", L"", g_ckNow);
@@ -7946,6 +7946,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 int* v[8] = {&g_ckStyle, &g_ckSize, &g_ckBright, &g_ckColour, &g_ckHour, &g_picDim, nullptr, &g_npPos};
                 if (dd == 40) g_ckStyle = k == 2 ? 3 : k;
                 else if (dd == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
+                else if (dd == 44) g_ckHour = k + 1;
                 else if (dd == 43) { if (k != 8 || PickCustomColour(h)) g_ckColour = k; }
                 else *v[dd - 40] = k;
                 SaveSettings();
