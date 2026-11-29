@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.26"
+#define APP_VERSION L"1.43.27"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6238,6 +6238,20 @@ static Gdiplus::Bitmap* ClockPic(int slot) {   // a chosen picture (0 full scree
     }
     return bmp[slot];
 }
+static Gdiplus::Bitmap* ClockPicLow(int slot) {   // a small copy (at most 480 px) for previews and the editor: dragging stays smooth
+    static Gdiplus::Bitmap* low[2] = {}; static std::wstring from[2]; static Gdiplus::Bitmap* src[2] = {};
+    Gdiplus::Bitmap* full = ClockPic(slot);
+    const std::wstring& f = slot ? g_picFile2 : g_picFile;
+    if (!full) { delete low[slot]; low[slot] = nullptr; from[slot].clear(); src[slot] = nullptr; return nullptr; }
+    if (!low[slot] || from[slot] != f || src[slot] != full) {
+        delete low[slot]; from[slot] = f; src[slot] = full;
+        float k = std::min(1.f, 480.f / (float)std::max(full->GetWidth(), full->GetHeight()));
+        int nw = std::max(1, (int)(full->GetWidth() * k)), nh = std::max(1, (int)(full->GetHeight() * k));
+        low[slot] = new Gdiplus::Bitmap(nw, nh, PixelFormat32bppPARGB);
+        Graphics gg(low[slot]); gg.SetInterpolationMode(InterpolationModeHighQualityBicubic); gg.SetPixelOffsetMode(PixelOffsetModeHalf); gg.DrawImage(full, RectF(0, 0, (float)nw, (float)nh), 0, 0, (float)full->GetWidth(), (float)full->GetHeight(), UnitPixel);
+    }
+    return low[slot];
+}
 static RectF PicDest(int slot, float pw, float ph, RectF fr, float extra) {   // where a picture goes so it fills its frame: zoomed, then moved by what the person set (never leaving a gap)
     float z = std::max(1.f, g_picZ[slot] / 100.f), k = std::max(fr.Width / pw, fr.Height / ph) * z * extra, iw = pw * k, ih = ph * k;
     float ox = (iw - fr.Width) / 2 * g_picX[slot] / 100.f, oy = (ih - fr.Height) / 2 * g_picY[slot] / 100.f;
@@ -6274,7 +6288,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         float psx = 0, psy = 0;   // pixel shift: a slow Lissajous path, whole pixels, never more than ~0.6% of the width, so no stroke stays on the same pixels
         if (g_ckShift && !preview) PixelShiftAt((float)w, psx, psy);
         float dx = w * (gridX[gp] - 0.5f) + wx + psx, dy = hh * (gridY[gp] - 0.5f) + wy + psy;
-        Gdiplus::Bitmap* picF = ClockPic(0), *picS = ClockPic(1);
+        Gdiplus::Bitmap* picF = preview ? ClockPicLow(0) : ClockPic(0), *picS = preview ? ClockPicLow(1) : ClockPic(1);
         if (picF && g_picFull) {   // the picture over the whole screen, cropped to fit, dimmed
             float pw = (float)picF->GetWidth(), ph = (float)picF->GetHeight(), k = 0;   // (a little over when shifting, so shifting never shows an edge)
             (void)k; g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
@@ -6540,11 +6554,10 @@ static void PeLayout(RectF& fr, RectF& zs, RectF& rs, RectF& hint, RectF& reset,
     H = (int)lroundf(y);
 }
 static RectF PeSlider(const RectF& row) { return RectF(row.X + S(80), row.Y + S(3), row.Width - S(80) - S(54), S(24)); }
-static void PeChanged(HWND h) {
-    SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
-    if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE);
-    if (g_pvPanel) PvRender();
+static bool g_pePend = false;
+static void PeChanged(HWND h) {   // the editor redraws at once; the screens behind it follow a few times a second, and the file is saved when the drag ends
     InvalidateRect(h, nullptr, FALSE);
+    if (!g_pePend) { g_pePend = true; SetTimer(h, 1, 200, nullptr); }
 }
 static void PePaint(HWND h, HDC dc) {
     RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H);
@@ -6556,8 +6569,8 @@ static void PePaint(HWND h, HDC dc) {
     float rad = g_peSlot ? fr.Width * g_pipRound / 100.f : S(6);
     GraphicsPath cp; AddRound(cp, fr, rad);
     { SolidBrush fb(T.subtle2); g.FillPath(&fb, &cp); }
-    if (Gdiplus::Bitmap* pic = ClockPic(g_peSlot)) {
-        GraphicsState gs = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+    if (Gdiplus::Bitmap* pic = ClockPicLow(g_peSlot)) {
+        GraphicsState gs = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeBilinear);
         RectF d = PicDest(g_peSlot, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f); g.DrawImage(pic, d.X, d.Y, d.Width, d.Height); g.Restore(gs);
     }
     { Pen op(T.subtle3, 1.f); g.DrawPath(&op, &cp); }
@@ -6578,7 +6591,7 @@ static void PePaint(HWND h, HDC dc) {
 static void PeDrag(HWND h, int x, int y) {
     RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H); int sl = g_peSlot;
     if (g_peDrag == 1) {
-        Gdiplus::Bitmap* pic = ClockPic(sl); if (!pic) return;
+        Gdiplus::Bitmap* pic = ClockPicLow(sl); if (!pic) return;
         RectF d = PicDest(sl, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
         float ox = (d.Width - fr.Width) / 2, oy = (d.Height - fr.Height) / 2;
         if (ox > 0.5f) g_picX[sl] = std::max(-100, std::min(100, g_picX[sl] + (int)lroundf((x - g_peLast.x) / ox * 100.f)));
@@ -6603,11 +6616,17 @@ static LRESULT CALLBACK PeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEMOVE: if (g_peDrag) PeDrag(h, (short)LOWORD(lp), (short)HIWORD(lp)); else InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_LBUTTONUP: if (g_peDrag) { g_peDrag = 0; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); } return 0;
+    case WM_TIMER:
+        KillTimer(h, 1); g_pePend = false;
+        if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
+        if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE);
+        if (g_pvPanel) PvRender();
+        return 0;
+    case WM_LBUTTONUP: if (g_peDrag) { g_peDrag = 0; ReleaseCapture(); SaveSettings(); InvalidateRect(h, nullptr, FALSE); } return 0;
     case WM_MOUSEWHEEL: { int dl = GET_WHEEL_DELTA_WPARAM(wp) / 120; g_picZ[g_peSlot] = std::max(100, std::min(400, g_picZ[g_peSlot] + dl * 10)); PeChanged(h); return 0; }
     case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && !g_peDrag) DestroyWindow(h); return 0;
     case WM_KEYDOWN: if (wp == VK_ESCAPE || wp == VK_RETURN) { DestroyWindow(h); return 0; } break;
-    case WM_DESTROY: if (g_pe == h) g_pe = nullptr; return 0;
+    case WM_DESTROY: if (g_pe == h) g_pe = nullptr; KillTimer(h, 1); g_pePend = false; SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); if (g_pvPanel) PvRender(); return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -7056,7 +7075,7 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
@@ -7076,6 +7095,7 @@ static WNDPROC g_editProc;
 static HFONT g_editFont;
 static HBRUSH g_editBrush;
 static int g_setPage = SP_GENERAL, g_editProfile = -1, g_sDragDelay = -1, g_sDragColor = 0;   // 1 hue, 2 intensity
+static bool g_sDragPv = false; static float g_sPvLX = 0, g_sPvLY = 0; static RectF g_sPvRect;   // dragging the small preview moves the background; the wheel zooms it
 static int g_sDragStep = 0;   // the size or brightness slider being dragged (its card id)
 static bool g_sDragPic = false;   // the picture brightness slider being dragged
 static int g_sDragNl = -1;   // night light strength slider being dragged (screen index)
@@ -7846,9 +7866,11 @@ static void PaintSettings(HDC hdc) {
                         float yEnd = y, mbEnd = mb;
                         x0 = ox; cw = ocw;
                         float pwid = lw - S(28), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = pwid * sh0 / sw0;
-                        float ch = ph + S(28) + S(44);   // just the preview: Background and PiP go under it, in the space the options column leaves
+                        bool pvEdit = !g_picFile.empty() && g_picFull;
+                        float ch = ph + S(28) + S(44) + (pvEdit ? S(18) : 0);   // just the preview: Background and PiP go under it, in the space the options column leaves
                         RectF r(ox, y0, lw, ch); FillRound(g, card, r, S(6));
                         RectF pr(r.X + S(14), r.Y + (ch - ph - S(44)) / 2, pwid, ph);
+                        g_sPvRect = RectF(); if (pvEdit) { g_sPvRect = pr; add(SK_PVIEW, 0, pr); Text(g, L"Drag to move, scroll to zoom", &fDesc, T.t3, RectF(r.X, pr.Y + ph + S(46), r.Width, S(16)), StringAlignmentCenter); }
                         { const wchar_t* bl = g_pvPanel ? L"Close preview" : L"Full-screen preview"; float bw = sbtnW(bl); sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(10), bw, S(32)), bl); }
                         if (Gdiplus::Bitmap* pv = ClockPreview((int)lroundf(pwid), (int)lroundf(ph))) {
                             GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
@@ -8137,6 +8159,14 @@ static void SettingsPicAt(float x) {
         return;
     }
 }
+static void SettingsPvDrag(float x, float y) {
+    Gdiplus::Bitmap* pic = ClockPicLow(0); if (!pic || g_sPvRect.Width <= 0) return;
+    RectF fr(0, 0, g_sPvRect.Width, g_sPvRect.Height), d = PicDest(0, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
+    float ox = (d.Width - fr.Width) / 2, oy = (d.Height - fr.Height) / 2;
+    if (ox > 0.5f) g_picX[0] = std::max(-100, std::min(100, g_picX[0] + (int)lroundf((x - g_sPvLX) / ox * 100.f)));
+    if (oy > 0.5f) g_picY[0] = std::max(-100, std::min(100, g_picY[0] + (int)lroundf((y - g_sPvLY) / oy * 100.f)));
+    g_sPvLX = x; g_sPvLY = y; if (g_set) InvalidateRect(g_set, nullptr, FALSE);
+}
 static void SettingsStepAt(float x) {   // size and brightness: the slider snaps to its stops
     for (auto& it : g_sItems) if (it.kind == SK_STEPSL && it.id == g_sDragStep) {
         float x0 = it.r.X + S(14), wd = it.r.Width - S(28);
@@ -8195,6 +8225,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_sDragNl >= 0) { SettingsNlAt(x); return 0; }
         if (g_sDragPic) { SettingsPicAt(x); return 0; }
         if (g_sDragStep) { SettingsStepAt(x); return 0; }
+        if (g_sDragPv) { SettingsPvDrag(x, y); return 0; }
         if (g_arrDrag) {   // the other screen follows the mouse, snapping to the main screen's nearest side
             float cx = g_arrGrabC.X + (x - g_arrGrab.X), cy = g_arrGrabC.Y + (y - g_arrGrab.Y);
             float mx = (cx - (g_arrRMain.X + g_arrRMain.Width / 2)) / g_arrScale, my = (cy - (g_arrRMain.Y + g_arrRMain.Height / 2)) / g_arrScale;
@@ -8388,6 +8419,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case SK_NLSL: g_sDragNl = it.id; SetCapture(h); SettingsNlAt(x); return 0;
         case SK_PICSL: g_sDragPic = true; SetCapture(h); SettingsPicAt(x); return 0;
         case SK_STEPSL: g_sDragStep = it.id; SetCapture(h); SettingsStepAt(x); return 0;
+        case SK_PVIEW: g_sDragPv = true; g_sPvLX = x; g_sPvLY = y; SetCapture(h); return 0;
         case SK_ARR: {   // pick up the other screen
             g_arrDrag = true; g_arrGrab = PointF(x, y);
             g_arrGrabC = PointF(g_arrROther.X + g_arrROther.Width / 2, g_arrROther.Y + g_arrROther.Height / 2);
@@ -8422,6 +8454,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_sDragNl >= 0) { g_sDragNl = -1; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragPic) { g_sDragPic = false; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragStep) { g_sDragStep = 0; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
+        if (g_sDragPv) { g_sDragPv = false; ReleaseCapture(); SaveSettings(); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
         if (g_arrDrag) { g_arrDrag = false; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_MOUSEWHEEL:
@@ -8432,6 +8465,13 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 InvalidateRect(h, nullptr, FALSE);
             }
             return 0;
+        }
+        {   // over the preview with a background set, the wheel zooms the background instead of scrolling the page
+            POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ScreenToClient(h, &pt);
+            if (g_sPvRect.Width > 0 && g_sPvRect.Contains((float)pt.x, (float)pt.y)) {
+                g_picZ[0] = std::max(100, std::min(400, g_picZ[0] + GET_WHEEL_DELTA_WPARAM(wp) / 120 * 10));
+                SaveSettings(); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); return 0;
+            }
         }
         SetPageScroll(g_setScroll - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(60));
         InvalidateRect(h, nullptr, FALSE);
