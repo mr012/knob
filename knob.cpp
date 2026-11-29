@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.42"
+#define APP_VERSION L"1.43.43"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6808,7 +6808,6 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
             y = sy + sh; return;
         }
         add(1, id, label, o[cur], RectF(pad, y, iw, rh)); y += rh;
-        if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
     };
     auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
     auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its folding name and a switch; its three actions sit under it when it's open
@@ -6884,6 +6883,7 @@ static void PvPlace(int w, int h) {   // the side the picture isn't using; drag 
     g_pvPos.y = std::max<long>(g_pvMonRc.top, std::min<long>(g_pvPos.y, g_pvMonRc.bottom - h - S(8)));
     (void)rcw; (void)rch;
 }
+static void PvDropSync();
 static void PvRender() {
     if (!g_pvPanel) return;
     float hf = PvBuild(); int W = (int)lroundf(S(PV_W)), H = (int)lroundf(hf);
@@ -6978,8 +6978,66 @@ static void PvRender() {
     POINT dst = g_pvPos, src = {0, 0}; SIZE sz = {W, H}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     UpdateLayeredWindow(g_pvPanel, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteDC(mdc); DeleteObject(hb); ReleaseDC(nullptr, sdc);
+    PvDropSync();
 }
 static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
+static HWND g_pvDrop = nullptr; static int g_pvDropHot = -1, g_pvDropId = -1;
+static LRESULT CALLBACK PvDropProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   // the list of a dropdown: a small window of its own, so it can reach past the panel
+    switch (msg) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE;
+    case WM_MOUSEMOVE: {
+        int i = ((short)HIWORD(lp) - (int)S(4)) / (int)S(28); if ((short)HIWORD(lp) < S(4)) i = -1;
+        if (i != g_pvDropHot) { g_pvDropHot = i; PvDropSync(); }
+        TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); return 0;
+    }
+    case WM_MOUSELEAVE: if (g_pvDropHot != -1) { g_pvDropHot = -1; PvDropSync(); } return 0;
+    case WM_LBUTTONDOWN: {
+        int y = (short)HIWORD(lp), i = y < S(4) ? -1 : (y - (int)S(4)) / (int)S(28);
+        if (i >= 0 && i < (int)PvOpts(g_pvDropId).size()) { int id = g_pvDropId; PvApply(id, i); g_pvOpen = -1; PvChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
+        return 0;
+    }
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+static void PvDropSync() {   // shows, moves or hides the open dropdown's list to match the panel
+    const PvRow* row = nullptr;
+    if (g_pvOpen >= 0 && g_pvPanel) for (auto& r : g_pvRows) if (r.kind == 1 && r.id == g_pvOpen && r.r.Y >= g_pvHeadH - S(4) && r.r.Y + r.r.Height <= g_pvViewH + S(4)) { row = &r; break; }
+    if (!row) { if (g_pvDrop) ShowWindow(g_pvDrop, SW_HIDE); g_pvDropHot = -1; return; }
+    if (!g_pvDrop) {
+        static bool reg = false;
+        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = PvDropProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobPvDrop"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
+        g_pvDrop = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"KnobPvDrop", L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, g_inst, nullptr);
+        if (!g_pvDrop) return;
+    }
+    g_pvDropId = row->id;
+    std::vector<std::wstring> o = PvOpts(row->id); int cur = PvCur(row->id);
+    float w = S(150); for (auto& t : o) w = std::max(w, MeasureW(t.c_str(), g_f11) + S(44));
+    w = std::max(w, row->r.Width * 0.45f);
+    float ih = S(28), hgt = o.size() * ih + S(8);
+    int W = (int)lroundf(w), H = (int)lroundf(hgt);
+    int x = g_pvPos.x + (int)lroundf(row->r.X + row->r.Width) - W, y = g_pvPos.y + (int)lroundf(row->r.Y + row->r.Height + S(2));
+    if (y + H > g_pvMonRc.bottom - S(8)) { int up = g_pvPos.y + (int)lroundf(row->r.Y - S(2)) - H; y = up >= g_pvMonRc.top + S(8) ? up : (int)(g_pvMonRc.bottom - S(8)) - H; }
+    x = std::max<int>(g_pvMonRc.left + (int)S(8), std::min<int>(x, g_pvMonRc.right - W - (int)S(8))); y = std::max<int>(g_pvMonRc.top + (int)S(8), y);
+    Bitmap bmp(W, H, PixelFormat32bppPARGB); Graphics g(&bmp);
+    g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAlias); g.Clear(Color(0, 0, 0, 0));
+    RectF all(0.5f, 0.5f, (float)W - 1.f, (float)H - 1.f);
+    FillRound(g, T.dark ? Color(246, 38, 38, 42) : Color(250, 250, 250, 252), all, S(9));
+    { GraphicsPath gp; AddRound(gp, all, S(9)); Pen bp(T.dark ? Color(60, 255, 255, 255) : Color(50, 0, 0, 0), 1.f); g.DrawPath(&bp, &gp); }
+    for (int i = 0; i < (int)o.size(); i++) {
+        RectF ir(S(4), S(4) + i * ih, (float)W - S(8), ih);
+        if (i == cur) FillRound(g, T.selRow[i == g_pvDropHot ? 1 : 0], ir, S(6)); else if (i == g_pvDropHot) FillRound(g, T.subtle3, ir, S(6));
+        Text(g, o[i].c_str(), g_f11, T.t1, RectF(ir.X + S(12), ir.Y, ir.Width - S(24), ir.Height));
+    }
+    HBITMAP hb = nullptr; bmp.GetHBITMAP(Color(0, 0, 0, 0), &hb);
+    HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, hb);
+    POINT dst = {x, y}, src = {0, 0}; SIZE sz = {W, H}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_pvDrop, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteDC(mdc); DeleteObject(hb); ReleaseDC(nullptr, sdc);
+    SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
 static int PvHit(int x, int y) {
     for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18 || r.kind == 25) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
     return -1;
@@ -7048,13 +7106,14 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         else if (wp == 7) {   // Esc works wherever the focus is (a click on the picture or another window took it away), and the panel never ends up under the preview
             static DWORD up = 0; DWORD now = GetTickCount();
-            if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_pvDrop && IsWindowVisible(g_pvDrop)) SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             static bool was = false; bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
             if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; }   // (Settings in front handles its own Esc)
             was = down;
         }
         return 0;
     case WM_MOUSEWHEEL: {
+        if (g_pvOpen >= 0) { g_pvOpen = -1; PvDropSync(); }
         if (g_pvContentH <= g_pvViewH + 0.5f) return 0;
         g_pvScrollT = std::max(0.f, std::min(g_pvContentH - g_pvViewH, g_pvScrollT - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(70)));
         SetTimer(h, 8, 15, nullptr); return 0;
@@ -7082,6 +7141,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (r.kind == 9 || r.kind == 16) { PvApply(r.id, r.idx); PvChanged(); return 0; }
         if (r.kind == 1 || r.kind == 7) { g_pvOpen = g_pvOpen == r.id ? -1 : r.id; PvRender(); return 0; }
+        if (g_pvOpen >= 0) g_pvOpen = -1;   // any other click folds the list (the click still counts)
         if (r.kind == 22 || r.kind == 23) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
         if (r.kind == 2 || r.kind == 20) {
@@ -7095,7 +7155,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep || g_pvSb) { g_pvSb = 0; if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
     case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; } break;
-    case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; return 0;
+    case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; if (g_pvDrop) { DestroyWindow(g_pvDrop); g_pvDrop = nullptr; } return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
