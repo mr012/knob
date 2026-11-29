@@ -55,7 +55,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.7"
+#define APP_VERSION L"1.43.8"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -1819,6 +1819,10 @@ static void ReadPhys(Mon& m) {   // brightness, contrast and inputs of one physi
     else if (m.canRead || m.hasCon) {
         DWORD cur = 0, mx = 0;
         if (RawVcp(m.phys, 0x12, cur, mx, cerr)) { m.cmn = 0; m.ccur = cur; m.cmx = mx; m.hasCon = true; m.vcpC = true; }
+        else {   // reads fail but the monitor may still list contrast as a feature: show it, 0-100, starting at the middle
+            DWORD caps = 0, temps = 0;
+            if (GetMonitorCapabilities(m.phys, &caps, &temps) && (caps & MC_CAPS_CONTRAST)) { m.cmn = 0; m.ccur = 50; m.cmx = 100; m.hasCon = true; m.vcpC = false; }
+        }
     }
 }
 static void WorkerEnum() {
