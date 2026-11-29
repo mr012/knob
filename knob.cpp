@@ -42,6 +42,7 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <algorithm>
+#include <cstdarg>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
@@ -55,7 +56,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.8"
+#define APP_VERSION L"1.43.9"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -1772,6 +1773,30 @@ static std::map<std::wstring, std::vector<DcName>> QueryDisplayNames() {   // GD
 
 static BOOL CALLBACK EnumMonProc(HMONITOR h, HDC, LPRECT, LPARAM l) { ((std::vector<HMONITOR>*)l)->push_back(h); return TRUE; }
 
+static std::wstring DdcFile(const wchar_t* name) {   // %LOCALAPPDATA%\Knob\<name>
+    wchar_t p[MAX_PATH] = {};
+    SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, p);
+    std::wstring d = std::wstring(p) + L"\\Knob";
+    CreateDirectoryW(d.c_str(), nullptr);
+    return d + L"\\" + name;
+}
+static void DdcLog(const wchar_t* fmt, ...) {   // one line per display call: what was asked, whether it worked, Windows' error code
+    static CRITICAL_SECTION cs; static bool init = false;
+    if (!init) { InitializeCriticalSection(&cs); init = true; }
+    wchar_t buf[600]; va_list ap; va_start(ap, fmt); _vsnwprintf(buf, 599, fmt, ap); va_end(ap); buf[599] = 0;
+    SYSTEMTIME t; GetLocalTime(&t);
+    wchar_t line[700]; _snwprintf(line, 699, L"%02d:%02d:%02d.%03d  %s\r\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, buf); line[699] = 0;
+    char u8[2200]; int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), nullptr, nullptr);
+    if (n <= 1) return;
+    EnterCriticalSection(&cs);
+    std::wstring f = DdcFile(L"ddc-log.txt");
+    HANDLE h = CreateFileW(f.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        LARGE_INTEGER sz; if (GetFileSizeEx(h, &sz) && sz.QuadPart > 400000) { SetFilePointer(h, 0, nullptr, FILE_BEGIN); SetEndOfFile(h); }   // keep it small: start over
+        DWORD w; WriteFile(h, u8, n - 1, &w, nullptr); CloseHandle(h);
+    }
+    LeaveCriticalSection(&cs);
+}
 static bool RawVcp(HANDLE p, BYTE code, DWORD& cur, DWORD& mx, DWORD& err) {   // a raw VCP read with paced retries on errors that can clear
     static const int waits[3] = {100, 300, 1000};
     for (int i = 0;; i++) {
@@ -1792,10 +1817,13 @@ static void ReadPhys(Mon& m) {   // brightness, contrast and inputs of one physi
     SetLastError(0);
     bool ok = GetMonitorBrightness(m.phys, &a, &b, &c);
     if (!ok) { err = GetLastError(); Sleep(60); ok = GetMonitorBrightness(m.phys, &a, &b, &c); if (!ok) err = GetLastError(); }
+    DdcLog(L"%s  read brightness (high-level): %s  err=0x%08X  min=%u cur=%u max=%u", m.name.c_str(), ok ? L"ok" : L"FAILED", ok ? 0 : (unsigned)err, a, b, c);
     if (ok && c > a) { m.mn = a; m.cur = b; m.mx = c; m.ok = true; m.canRead = true; m.vcpB = false; }
     if (!m.canRead) {   // many monitors only answer raw VCP requests (what PowerToys uses)
         DWORD cur = 0, mx = 0;
-        if (RawVcp(m.phys, 0x10, cur, mx, err)) { m.mn = 0; m.cur = cur; m.mx = mx; m.ok = true; m.canRead = true; m.vcpB = true; }
+        bool rv = RawVcp(m.phys, 0x10, cur, mx, err);
+        DdcLog(L"%s  read brightness (raw VCP 0x10): %s  err=0x%08X  cur=%u max=%u", m.name.c_str(), rv ? L"ok" : L"FAILED", (unsigned)err, cur, mx);
+        if (rv) { m.mn = 0; m.cur = cur; m.mx = mx; m.ok = true; m.canRead = true; m.vcpB = true; }
         else m.lastErr = err;
     }
     if (m.canRead) {
@@ -1815,13 +1843,20 @@ static void ReadPhys(Mon& m) {   // brightness, contrast and inputs of one physi
         else m.inputs.clear();
     }
     DWORD ca = 0, cb = 0, ccx = 0, cerr = 0;
-    if (GetMonitorContrast(m.phys, &ca, &cb, &ccx) && ccx > ca) { m.cmn = ca; m.ccur = cb; m.cmx = ccx; m.hasCon = true; m.vcpC = false; }
+    SetLastError(0);
+    bool cok = GetMonitorContrast(m.phys, &ca, &cb, &ccx) != 0;
+    DdcLog(L"%s  read contrast (high-level): %s  err=0x%08X  min=%u cur=%u max=%u", m.name.c_str(), cok ? L"ok" : L"FAILED", cok ? 0 : (unsigned)GetLastError(), ca, cb, ccx);
+    if (cok && ccx > ca) { m.cmn = ca; m.ccur = cb; m.cmx = ccx; m.hasCon = true; m.vcpC = false; }
     else if (m.canRead || m.hasCon) {
         DWORD cur = 0, mx = 0;
-        if (RawVcp(m.phys, 0x12, cur, mx, cerr)) { m.cmn = 0; m.ccur = cur; m.cmx = mx; m.hasCon = true; m.vcpC = true; }
+        bool rv = RawVcp(m.phys, 0x12, cur, mx, cerr);
+        DdcLog(L"%s  read contrast (raw VCP 0x12): %s  err=0x%08X  cur=%u max=%u", m.name.c_str(), rv ? L"ok" : L"FAILED", (unsigned)cerr, cur, mx);
+        if (rv) { m.cmn = 0; m.ccur = cur; m.cmx = mx; m.hasCon = true; m.vcpC = true; }
         else {   // reads fail but the monitor may still list contrast as a feature: show it, 0-100, starting at the middle
             DWORD caps = 0, temps = 0;
-            if (GetMonitorCapabilities(m.phys, &caps, &temps) && (caps & MC_CAPS_CONTRAST)) { m.cmn = 0; m.ccur = 50; m.cmx = 100; m.hasCon = true; m.vcpC = false; }
+            bool gc = GetMonitorCapabilities(m.phys, &caps, &temps) != 0;
+            DdcLog(L"%s  capabilities flags: %s  caps=0x%X (contrast bit %s)", m.name.c_str(), gc ? L"ok" : L"FAILED", caps, (caps & MC_CAPS_CONTRAST) ? L"set" : L"not set");
+            if (gc && (caps & MC_CAPS_CONTRAST)) { m.cmn = 0; m.ccur = 50; m.cmx = 100; m.hasCon = true; m.vcpC = false; }
         }
     }
 }
@@ -1920,6 +1955,49 @@ static void WorkerPost(bool fromEnum) {
     }
     if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP_MONITORS, 0, (LPARAM)msg)) delete msg;
 }
+static volatile LONG g_bProbeReq = 0;
+static void WorkerProbe() {   // asks every external monitor what it supports and writes ddc-report.txt
+    std::wstring out = L"Knob " APP_VERSION L" monitor test\r\n\r\n";
+    wchar_t b[400];
+    for (auto& m : w_mons) {
+        if (m.internal || m.wmi) continue;
+        _snwprintf(b, 399, L"=== %s  (%s)  key=%s  handle=%s\r\n", m.name.c_str(), m.detail.c_str(), m.key.c_str(), m.phys ? L"yes" : L"NONE"); out += b;
+        if (!m.phys) { out += L"  no physical monitor handle: Windows gave Knob nothing to talk to\r\n\r\n"; continue; }
+        DWORD caps = 0, temps = 0; SetLastError(0);
+        bool gc = GetMonitorCapabilities(m.phys, &caps, &temps) != 0;
+        _snwprintf(b, 399, L"  capability flags: %s  0x%X  (brightness %s, contrast %s)  err=0x%08X\r\n", gc ? L"ok" : L"FAILED", caps, (caps & MC_CAPS_BRIGHTNESS) ? L"yes" : L"no", (caps & MC_CAPS_CONTRAST) ? L"yes" : L"no", gc ? 0 : (unsigned)GetLastError()); out += b;
+        DWORD len = 0; SetLastError(0);
+        if (GetCapabilitiesStringLength(m.phys, &len) && len > 0 && len < 8192) {
+            std::string cs(len, '\0');
+            if (CapabilitiesRequestAndCapabilitiesReply(m.phys, &cs[0], len)) { std::wstring w(cs.begin(), cs.end()); out += L"  capabilities string: "; out += w; out += L"\r\n"; }
+            else { _snwprintf(b, 399, L"  capabilities string: read FAILED  err=0x%08X\r\n", (unsigned)GetLastError()); out += b; }
+        } else { _snwprintf(b, 399, L"  capabilities string: not available  err=0x%08X\r\n", (unsigned)GetLastError()); out += b; }
+        static const struct { BYTE c; const wchar_t* n; } V[] = {{0x10, L"brightness"}, {0x12, L"contrast"}, {0x14, L"colour preset"}, {0x16, L"red gain"}, {0x18, L"green gain"}, {0x1A, L"blue gain"},
+            {0x60, L"input source"}, {0x62, L"speaker volume"}, {0x8D, L"audio mute"}, {0xD6, L"power mode"}, {0xDC, L"display mode"}, {0xDF, L"VCP version"}, {0xC0, L"usage hours"}, {0xC8, L"controller"}, {0xCA, L"OSD"}};
+        DWORD c10 = 0, c12 = 0; bool ok10 = false, ok12 = false;
+        for (auto& v : V) {
+            DWORD cur = 0, mx = 0, ty = 0; SetLastError(0);
+            bool r = GetVCPFeatureAndVCPFeatureReply(m.phys, v.c, (LPMC_VCP_CODE_TYPE)&ty, &cur, &mx) != 0;
+            DWORD e = r ? 0 : GetLastError();
+            _snwprintf(b, 399, L"  VCP 0x%02X %-14s %s  cur=%u max=%u  err=0x%08X\r\n", v.c, v.n, r ? L"ok    " : L"FAILED", cur, mx, (unsigned)e); out += b;
+            if (v.c == 0x10 && r) { ok10 = true; c10 = cur; }
+            if (v.c == 0x12 && r) { ok12 = true; c12 = cur; }
+            Sleep(60);
+        }
+        if (ok10) { SetLastError(0); BOOL r = SetVCPFeature(m.phys, 0x10, c10); _snwprintf(b, 399, L"  write test, brightness set to its own value %u: %s  err=0x%08X\r\n", c10, r ? L"ok" : L"FAILED", r ? 0 : (unsigned)GetLastError()); out += b; }
+        if (ok12) { SetLastError(0); BOOL r = SetVCPFeature(m.phys, 0x12, c12); _snwprintf(b, 399, L"  write test, contrast set to its own value %u: %s  err=0x%08X\r\n", c12, r ? L"ok" : L"FAILED", r ? 0 : (unsigned)GetLastError()); out += b; }
+        out += L"\r\n";
+    }
+    if (out.find(L"===") == std::wstring::npos) out += L"No external monitors were found.\r\n";
+    char* u8 = nullptr; int n = WideCharToMultiByte(CP_UTF8, 0, out.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (n > 1 && (u8 = (char*)malloc(n))) {
+        WideCharToMultiByte(CP_UTF8, 0, out.c_str(), -1, u8, n, nullptr, nullptr);
+        HANDLE h = CreateFileW(DdcFile(L"ddc-report.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, u8, n - 1, &w, nullptr); CloseHandle(h); }
+        free(u8);
+    }
+    if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 40, 0, 0);
+}
 static DWORD WINAPI BrightProc(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     for (;;) {
@@ -1955,11 +2033,17 @@ static DWORD WINAPI BrightProc(LPVOID) {
                     if (m.wmi) WmiSet(pct);
                     else if (m.phys) {
                         DWORD val = m.mn + (DWORD)lround((double)pct * (m.mx - m.mn) / 100.0);
-                        if (m.vcpB ? SetVCPFeature(m.phys, 0x10, val) : SetMonitorBrightness(m.phys, val)) m.cur = val;
+                        SetLastError(0);
+                        BOOL sok = m.vcpB ? SetVCPFeature(m.phys, 0x10, val) : SetMonitorBrightness(m.phys, val);
+                        DdcLog(L"%s  SET brightness %u via %s: %s  err=0x%08X", m.name.c_str(), (unsigned)val, m.vcpB ? L"raw VCP" : L"high-level", sok ? L"ok" : L"FAILED", sok ? 0 : (unsigned)GetLastError());
+                        if (sok) m.cur = val;
                     }
                 } else if (m.hasCon && m.phys) {
                     DWORD val = m.cmn + (DWORD)lround((double)pct * (m.cmx - m.cmn) / 100.0);
-                    if (m.vcpC ? SetVCPFeature(m.phys, 0x12, val) : SetMonitorContrast(m.phys, val)) m.ccur = val;
+                    SetLastError(0);
+                    BOOL sok = m.vcpC ? SetVCPFeature(m.phys, 0x12, val) : SetMonitorContrast(m.phys, val);
+                    DdcLog(L"%s  SET contrast %u via %s: %s  err=0x%08X", m.name.c_str(), (unsigned)val, m.vcpC ? L"raw VCP" : L"high-level", sok ? L"ok" : L"FAILED", sok ? 0 : (unsigned)GetLastError());
+                    if (sok) m.ccur = val;
                 }
             }
         }
@@ -1970,6 +2054,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
             bool b = SetVCPFeature(p, 0x10, 80) != 0;
             if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 21, (WPARAM)tryIdx, (a || b) ? 1 : 0);
         }
+        if (InterlockedExchange(&g_bProbeReq, 0)) WorkerProbe();
         if (rd && !en && !rc) { WorkerRead(); WorkerPost(false); }
     }
     for (auto& m : w_mons) if (m.phys) DestroyPhysicalMonitor(m.phys);
@@ -7180,6 +7265,8 @@ static void PaintSettings(HDC hdc) {
                 for (auto& k : keys) { std::wstring nm = k.substr(0, k.find(L'|')); btnCard(nm.c_str(), L"Controlled by sending only", SK_BUTTON, 90 + n, L"Reset"); n++; }
                 if (n > 1) btnCard(L"Forget all", L"Go back to showing these as not available", SK_BUTTON, 89, L"Forget all");
             }
+            btnCard(L"Monitor test", L"Asks each monitor what it supports and tries a harmless write; opens a text file you can send me", SK_BUTTON, 87, L"Run test");
+            btnCard(L"Monitor log", L"Every brightness and contrast call Knob makes, with Windows' answer; change a slider, then open it", SK_BUTTON, 86, L"Open log");
             switchCard(3, L"Restore display brightness", L"Put a monitor back to its last brightness and contrast when it reconnects or the PC wakes", g_restoreBright);
             if (std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal && m.rates.size() > 1; }))
                 switchCard(26, L"Lower refresh rate on battery", L"The laptop screen drops to 60 Hz on battery to last longer, and goes back to its highest when you plug in", g_rateBat, 9);
@@ -7772,6 +7859,8 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (it.id == 42) PvOpen(0);
             if (it.id == 70) ReportProblem();
+            if (it.id == 87) { InterlockedExchange(&g_bProbeReq, 1); SetEvent(g_bEvent); g_dispStatus = L"Testing the monitors, this takes a few seconds…"; }
+            if (it.id == 86) { std::wstring f = DdcFile(L"ddc-log.txt"); ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
             if (it.id == 89 || (it.id >= 90 && it.id < 120)) {
                 EnterCriticalSection(&g_bcs);
                 if (it.id == 89) g_sendOnly.clear();
@@ -7984,6 +8073,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP + 33: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP + 34: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP + 40: {
+        g_dispStatus = L"";
+        std::wstring f = DdcFile(L"ddc-report.txt");
+        ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+        return 0;
+    }
     case WM_APP_DDCTRY:
         if (g_tryPhase == 1) { g_tryPhase = lp ? 2 : 3; if (g_visible) InvalidateRect(h, nullptr, FALSE); }
         return 0;
