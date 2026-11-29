@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.28"
+#define APP_VERSION L"1.43.29"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6645,11 +6645,11 @@ static void OpenPicEditor(int slot) {   // zoom and move a picture inside its fr
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pe, 20, &dark, sizeof(dark));
     ShowWindow(g_pe, SW_SHOW); SetForegroundWindow(g_pe);
 }
-static void PvApply(int id, int k) {   // the same choices Settings makes
+static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
     if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
     else if (id == 47) g_npPos = k; else if (id == 49) g_pipPos = std::max(0, std::min(2, k)); else if (id == 19) g_partyLook = k;
-    SaveSettings();
+    if (save) SaveSettings();
 }
 static const float PV_W = 320.f;
 static int StepSnap(int v) { for (int p : {0, 50, 100}) if (std::abs(v - p) <= 3) return p; return v; }   // a slider is free, but the three old presets pull a little so they're easy to hit
@@ -6838,7 +6838,7 @@ static void PvStepTo(int x) {
     for (const PvRow& r : g_pvRows) if (r.kind == 30 && r.id == g_pvStep) {
         RectF sl = PvStepRect(r.r);
         int k = StepSnap((int)lroundf(std::max(0.f, std::min(1.f, (x - sl.X) / sl.Width)) * 100));
-        if (k != PvCur(r.id)) { PvApply(r.id, k); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); }
+        if (k != PvCur(r.id)) { PvApply(r.id, k, false); PvChanged(); }
         return;
     }
 }
@@ -6911,7 +6911,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 3) { g_pvSlide = true; SetCapture(h); PvSlideTo(x); }
         return 0;
     }
-    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep) { g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
+    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep) { if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
     case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; } break;
     case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; return 0;
     }
@@ -8171,7 +8171,7 @@ static void SettingsStepAt(float x) {   // size and brightness: the slider snaps
     for (auto& it : g_sItems) if (it.kind == SK_STEPSL && it.id == g_sDragStep) {
         float x0 = it.r.X + S(14), wd = it.r.Width - S(28);
         int k = StepSnap((int)lroundf(std::max(0.f, std::min(1.f, (x - x0) / wd)) * 100));
-        if (k != PvCur(it.id)) { PvApply(it.id, k); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); if (g_pvPanel) PvRender(); }
+        if (k != PvCur(it.id)) { PvApply(it.id, k, false); SettingsChanged(); if (g_set) UpdateWindow(g_set); if (g_pvPanel) PvRender(); }
         return;
     }
 }
