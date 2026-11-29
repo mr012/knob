@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.34"
+#define APP_VERSION L"1.43.35"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5845,6 +5845,7 @@ static int g_pw = 0, g_ph = 0, g_pDir = 0, g_pA = 0;   // low-res size; fade dir
 static DWORD g_pT0 = 0, g_pTick = 0; static POINT g_pPt;
 static bool g_pvMode = false, g_pCurHid = false; static RECT g_pvMonRc = {0, 0, 0, 0};   // g_pvMode: the Party screen is a preview inside the preview panel (a click or Esc ends it, the cursor stays)
 static void PvClose();
+static void PvRaise();
 static float g_pTime = 0; static bool g_pLive = false;   // fully started (levels on, cursor hidden)
 static std::vector<float> g_pbuf;      // r g b per low-res pixel
 static std::wstring g_pInfoKey;
@@ -6195,7 +6196,7 @@ static LRESULT CALLBACK PartyProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN: case WM_MOUSEWHEEL:
-        if (g_pvMode) { if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (GetTickCount() - g_pTick > 300) PvClose(); } return 0; }   // a preview: Esc or a click ends it, whatever the real screen is set to
+        if (g_pvMode) { if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) PvRaise(); if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { if (GetTickCount() - g_pTick > 300) PvClose(); } return 0; }   // a preview: Esc or a click ends it, whatever the real screen is set to
         if (g_partyClose == 1 && !(msg == WM_KEYDOWN && wp == VK_ESCAPE)) return 0;   // Esc only: other keys and the mouse do nothing
         if (GetTickCount() - g_pTick > 300) PartyEnd();
         return 0;
@@ -6435,6 +6436,7 @@ static void PaintClock(HWND h, HDC dc) {   // on the black screen
 }
 
 static bool g_pvPanel_alive();
+static void PvRaise();
 static DWORD g_ckFadeT0 = 0;
 static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -6443,8 +6445,10 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
         if (wp == 2) { float t = std::min(1.f, (GetTickCount() - g_ckFadeT0) / 260.f); SetLayeredWindowAttributes(h, 0, (BYTE)(255 * t), LWA_ALPHA); if (t >= 1) KillTimer(h, 2); return 0; }
         if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, g_pvEdit ? IDC_SIZEALL : IDC_ARROW)); return TRUE;
-    case WM_LBUTTONDOWN: if (g_pvEdit) { g_pvDragging = true; g_pvDragLast = {(short)LOWORD(lp), (short)HIWORD(lp)}; SetCapture(h); } return 0;   // a click does nothing; only Close or Esc ends the preview
+    case WM_LBUTTONDOWN: PvRaise();   // the panel stays on top and keeps the keys
+        if (g_pvEdit) { g_pvDragging = true; g_pvDragLast = {(short)LOWORD(lp), (short)HIWORD(lp)}; SetCapture(h); } return 0;   // a click does nothing; only Close or Esc ends the preview
     case WM_MOUSEMOVE:
         if (g_pvDragging && g_pvEdit) {
             int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); float dx = (float)(mx - g_pvDragLast.x), dy = (float)(my - g_pvDragLast.y); g_pvDragLast = {mx, my};
@@ -6473,6 +6477,7 @@ struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool
 static std::vector<PvRow> g_pvRows;
 static const wchar_t* PV_POS[10] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"};
 static void PvDestroyScenes();
+static DWORD g_pvOpenT = 0;
 static HWND g_pvOld = nullptr;   // the scene being left stays under the new one until it has faded in
 static void PvFlushOld() { if (g_pvOld && IsWindow(g_pvOld)) DestroyWindow(g_pvOld); g_pvOld = nullptr; if (g_pvPanel) KillTimer(g_pvPanel, 5); }
 static void PvClose() {
@@ -6951,7 +6956,16 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int hot = PvHit(x, y); if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
         TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); return 0;
     }
-    case WM_TIMER: if (wp == 5) { KillTimer(h, 5); PvFlushOld(); } return 0;
+    case WM_TIMER:
+        if (wp == 5) { KillTimer(h, 5); PvFlushOld(); }
+        else if (wp == 7) {   // Esc works wherever the focus is (a click on the picture or another window took it away), and the panel never ends up under the preview
+            static DWORD up = 0; DWORD now = GetTickCount();
+            if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            static bool was = false; bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+            if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; }   // (Settings in front handles its own Esc)
+            was = down;
+        }
+        return 0;
     case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvDrag && !g_pvSlide && !g_pvStep) { g_pvHot = -1; PvRender(); } return 0;
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp), i = PvHit(x, y);
@@ -6999,8 +7013,10 @@ static void PvOpen(int view) {
     if (!g_pvPanel) { g_pvMode = false; return; }
     PvStartScene(); PvRender();
     ShowWindow(g_pvPanel, SW_SHOW); SetForegroundWindow(g_pvPanel);   // so Esc reaches it
+    g_pvOpenT = GetTickCount(); SetTimer(g_pvPanel, 7, 40, nullptr);
 }
 static bool g_pvPanel_alive() { return g_pvPanel != nullptr; }
+static void PvRaise() { if (g_pvPanel) { SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); SetFocus(g_pvPanel); } }
 static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in miniature, for Settings; redrawn only when something about it changed
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
     SYSTEMTIME st; GetLocalTime(&st); MSess* m = MediaCur();
