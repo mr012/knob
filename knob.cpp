@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.37"
+#define APP_VERSION L"1.43.38"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6801,17 +6801,18 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
         if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
     };
     auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
-    auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its folding name, the picture, a switch
-        add(24, sec, title, L"", RectF(pad, y, S(120), rh), g_pvSecOpen[sec]);
-        float right = pad + iw - S(4); const wchar_t* cl = file.empty() ? L"Choose…" : L"Change…";
-        float bw = MeasureW(cl, g_f11) + S(18), bh = S(26), by = y + (rh - bh) / 2;
-        if (!file.empty()) {
-            add(20, swId, L"", L"", RectF(right - S(40), y + (rh - S(20)) / 2, S(40), S(20)), on); right -= S(40) + S(10);
-            add(23, clearId, L"Remove", L"", RectF(right - S(28), by, S(28), bh)); right -= S(28) + S(6);
-            add(22, editId, L"", L"pencil", RectF(right - S(28), by, S(28), bh)); right -= S(28) + S(6);
-        }
-        if (file.empty()) add(22, pickId, cl, L"", RectF(right - bw, by, bw, bh)); else add(22, pickId, L"", L"image", RectF(right - S(28), by, S(28), bh));
+    auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its folding name and a switch; its three actions sit under it when it's open
+        add(24, sec, title, L"", RectF(pad, y, S(150), rh), g_pvSecOpen[sec]);
+        if (file.empty()) { const wchar_t* cl = L"Choose…"; float bw = MeasureW(cl, g_f11) + S(22); add(22, pickId, cl, L"", RectF(pad + iw - S(4) - bw, y + (rh - S(26)) / 2, bw, S(26))); }
+        else add(20, swId, L"", L"", RectF(pad + iw - S(4) - S(40), y + (rh - S(20)) / 2, S(40), S(20)), on);
         y += rh;
+        if (g_pvSecOpen[sec] && !file.empty()) {
+            float gap = S(6), bw = (iw - 2 * gap) / 3;
+            add(22, pickId, L"Change", L"", RectF(pad, y + S(1), bw, S(28)));
+            add(22, editId, L"Edit", L"", RectF(pad + bw + gap, y + S(1), bw, S(28)), g_pvEdit == sec);
+            add(23, clearId, L"Remove", L"", RectF(pad + 2 * (bw + gap), y + S(1), bw, S(28)));
+            y += S(36);
+        }
     };
     if (g_pvView == 0) {
         section(0, L"Clock");
@@ -6946,12 +6947,10 @@ static void PvRender() {
                 DrawSwitch(g, r.r.X + r.r.Width - S(4) - S(40), r.r.Y + r.r.Height / 2, r.on);
             } else DrawSwitch(g, r.r.X, r.r.Y + r.r.Height / 2, r.on);
         } else if (r.kind == 22) {
-            if (r.val.empty()) btn(r.r, hot, r.label);
+            if (r.val.empty()) { if (r.on) { FillRound(g, sel, r.r, S(6)); Text(g, r.label.c_str(), &fB, T.t1, r.r, StringAlignmentCenter); } else btn(r.r, hot, r.label); }
             else { FillRound(g, hot ? T.subtle3 : T.subtle2, r.r, S(6)); std::string nm(r.val.begin(), r.val.end()); Icon(g, nm.c_str(), S(15), T.t1, r.r.X + r.r.Width / 2, r.r.Y + r.r.Height / 2); }
-        } else if (r.kind == 23) {   // remove: a small cross
-            FillRound(g, hot ? T.subtle3 : T.subtle2, r.r, S(6));
-            Pen xp(T.t1, S(1.5f)); float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2, d = S(4.5f);
-            g.DrawLine(&xp, cx - d, cy - d, cx + d, cy + d); g.DrawLine(&xp, cx - d, cy + d, cx + d, cy - d);
+        } else if (r.kind == 23) {   // remove
+            btn(r.r, hot, r.label);
         } else if (r.kind == 3) {
             if (hot || g_pvSlide) FillRound(g, T.subtle, r.r, S(7));
             Text(g, r.label.c_str(), g_fName, T.t1, RectF(r.r.X + S(6), r.r.Y, S(94), r.r.Height));
@@ -7010,7 +7009,7 @@ static void PvPick(HWND owner, int id) {   // choose or remove one of the two bl
     wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)};
     of.hwndOwner = owner; of.lpstrFilter = L"Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Background picture for the black screen" : L"PiP picture for the black screen";
-    if (GetOpenFileNameW(&of)) { dst = f; on = true; }
+    if (GetOpenFileNameW(&of)) { dst = f; on = true; g_pvSecOpen[id == 59 ? 1 : 2] = true; }
 }
 static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -7924,15 +7923,6 @@ static void PaintSettings(HDC hdc) {
             break;
         }
         case SP_DISPLAY: {
-            if (!g_sendOnly.empty()) {
-                h4(L"Monitors controlled without reading");
-                snote(L"Knob can set brightness here but can't read it back, so the monitor's own buttons won't show.");
-                top(0);
-                int n = 0;
-                std::vector<std::wstring> keys; { EnterCriticalSection(&g_bcs); keys.assign(g_sendOnly.begin(), g_sendOnly.end()); LeaveCriticalSection(&g_bcs); }
-                for (auto& k : keys) { std::wstring nm = k.substr(0, k.find(L'|')); btnCard(nm.c_str(), L"Controlled by sending only", SK_BUTTON, 90 + n, L"Reset"); n++; }
-                if (n > 1) btnCard(L"Forget all", L"Go back to showing these as not available", SK_BUTTON, 89, L"Forget all");
-            }
             btnCard(L"Monitor test", L"Asks each monitor what it supports and tries a harmless write; opens a text file you can send me", SK_BUTTON, 87, L"Run test");
             btnCard(L"Log", L"What Knob does with flyouts, media and your monitors, with timings and Windows' answers; use it, then open the log and send it to me", SK_BUTTON, 86, L"Open log");
             switchCard(3, L"Restore display brightness", L"Puts a monitor back to its last brightness when it reconnects or the PC wakes", g_restoreBright);
@@ -7979,43 +7969,6 @@ static void PaintSettings(HDC hdc) {
                 Text(g, g_arrMsg.c_str(), &fDesc, T.t3, RectF(r.X + S(18), by, r.Width - S(36) - aw - cw2 - S(20), S(32)));
                 after(r.Height, S(4));
             }
-            h4(L"Colour");
-            snote(L"Per screen. Night light adds a soft orange tint that's easier on the eyes; set how strong it is here, and switch it on from the moon button in the Display tab or by schedule.");
-            for (int i = 0; i < (int)g_mons.size(); i++) {
-                MonUI& m = g_mons[i];
-                if (m.cloneOf >= 0) continue;   // a duplicate shares its source's colour
-                top(0);
-                RectF r(x0, y, cw, S(84)); FillRound(g, card, r, S(6));
-                float ix = r.X + S(18), iw = r.Width - S(36), yy = r.Y + S(10);
-                {   // number, name, connection
-                    RectF nb(ix, yy, S(22), S(22)); FillRound(g, T.subtle2, nb, S(6));
-                    { GraphicsPath gp; AddRound(gp, RectF(nb.X + S(0.75f), nb.Y + S(0.75f), nb.Width - S(1.5f), nb.Height - S(1.5f)), S(5.25f)); Pen pp(T.t1, S(1.5f)); g.DrawPath(&pp, &gp); }
-                    wchar_t num[4]; swprintf(num, 4, L"%d", i + 1); Text(g, num, &fNum11, T.t1, nb, StringAlignmentCenter);
-                    float nw = std::min(iw - S(140), tw(m.name.c_str(), &fBold14));
-                    Text(g, m.name.c_str(), &fBold14, T.t1, RectF(ix + S(32), yy, nw + S(4), S(22)));
-                    Text(g, m.detail.c_str(), &fSmall115, T.t3, RectF(ix + S(32) + nw + S(10), yy + S(1), iw - nw - S(42), S(22)));
-                }
-                {   // HDR sits on the name row, at the right (only screens that can)
-                    if (m.hdrOk) {
-                        RectF hr(ix + iw - S(150), yy - S(4), S(150), S(30));
-                        add(SK_SWITCH, 100 + i, hr);
-                        DrawSwitch(g, hr.X + hr.Width - S(40), hr.Y + hr.Height / 2, m.hdr);
-                        Text(g, m.hdr ? L"HDR on" : L"HDR off", &fBody13, T.t1, RectF(hr.X, hr.Y, hr.Width - S(40) - S(12), hr.Height), StringAlignmentFar);
-                    } else Text(g, L"No HDR", &fSmall115, T.t3, RectF(ix + iw - S(100), yy, S(100), S(22)), StringAlignmentFar);
-                }
-                yy += S(22) + S(6);
-                {   // night light strength
-                    int str = g_night.count(m.name) ? g_night[m.name].str : 40;
-                    Text(g, L"Night light", &fDesc, T.t2, RectF(ix, yy, S(80), S(32)));
-                    RectF sl(ix + S(80), yy, iw - S(80) - S(78), S(32));
-                    add(SK_NLSL, i, RectF(sl.X - S(10), sl.Y, sl.Width + S(20), sl.Height));
-                    DrawSlider(g, sl, str / 100.f, false, g_sDragNl == i ? 2 : (isHover(SK_NLSL, i) ? 1 : 0), true);
-                    wchar_t t[8]; swprintf(t, 8, L"%d", str);
-                    Text(g, t, &fDesc600, T.t1, RectF(ix + iw - S(56), yy, S(56), S(32)), StringAlignmentFar);
-                }
-                after(r.Height, S(4));
-            }
-            ddCard(5, L"Turn night light on automatically", L"Screens with night light switched on follow this", {L"Never — only with the moon button", L"Evenings (7 pm – 7 am)", L"Sunset to sunrise"}, g_nightAuto, 5);
             {   // Screen off
                 h4(L"Screen off");
                 snote(L"What happens when you turn your screens off.");
@@ -8128,6 +8081,47 @@ static void PaintSettings(HDC hdc) {
             {
                 bool can = (int)g_prof.size() < MAX_PROFILES;
                 btnCard(can ? L"New profile from the current settings" : L"You can keep up to 8 profiles", L"", SK_PNEW, 0, L"+ New profile", true, can);
+            }
+            h4(L"Colour");
+            snote(L"Per screen. Night light adds a soft orange tint that's easier on the eyes; set how strong it is here, and switch it on from the moon button in the Display tab or by schedule.");
+            for (int i = 0; i < (int)g_mons.size(); i++) {
+                MonUI& m = g_mons[i];
+                if (m.cloneOf >= 0) continue;   // a duplicate shares its source's colour
+                top(0);
+                RectF r(x0, y, cw, S(84)); FillRound(g, card, r, S(6));
+                float ix = r.X + S(18), iw = r.Width - S(36), yy = r.Y + S(10);
+                {   // number, name, connection
+                    RectF nb(ix, yy, S(22), S(22)); FillRound(g, T.subtle2, nb, S(6));
+                    { GraphicsPath gp; AddRound(gp, RectF(nb.X + S(0.75f), nb.Y + S(0.75f), nb.Width - S(1.5f), nb.Height - S(1.5f)), S(5.25f)); Pen pp(T.t1, S(1.5f)); g.DrawPath(&pp, &gp); }
+                    wchar_t num[4]; swprintf(num, 4, L"%d", i + 1); Text(g, num, &fNum11, T.t1, nb, StringAlignmentCenter);
+                    float nw = std::min(iw - S(140), tw(m.name.c_str(), &fBold14));
+                    Text(g, m.name.c_str(), &fBold14, T.t1, RectF(ix + S(32), yy, nw + S(4), S(22)));
+                    Text(g, m.detail.c_str(), &fSmall115, T.t3, RectF(ix + S(32) + nw + S(10), yy + S(1), iw - nw - S(42), S(22)));
+                }
+                {   // HDR sits on the name row, at the right (only screens that can)
+                    if (m.hdrOk) {
+                        RectF hr(ix + iw - S(150), yy - S(4), S(150), S(30));
+                        add(SK_SWITCH, 100 + i, hr);
+                        DrawSwitch(g, hr.X + hr.Width - S(40), hr.Y + hr.Height / 2, m.hdr);
+                        Text(g, m.hdr ? L"HDR on" : L"HDR off", &fBody13, T.t1, RectF(hr.X, hr.Y, hr.Width - S(40) - S(12), hr.Height), StringAlignmentFar);
+                    } else Text(g, L"No HDR", &fSmall115, T.t3, RectF(ix + iw - S(100), yy, S(100), S(22)), StringAlignmentFar);
+                }
+                yy += S(22) + S(6);
+                {   // night light strength
+                    int str = g_night.count(m.name) ? g_night[m.name].str : 40;
+                    Text(g, L"Night light", &fDesc, T.t2, RectF(ix, yy, S(80), S(32)));
+                    RectF sl(ix + S(80), yy, iw - S(80) - S(78), S(32));
+                    add(SK_NLSL, i, RectF(sl.X - S(10), sl.Y, sl.Width + S(20), sl.Height));
+                    DrawSlider(g, sl, str / 100.f, false, g_sDragNl == i ? 2 : (isHover(SK_NLSL, i) ? 1 : 0), true);
+                    wchar_t t[8]; swprintf(t, 8, L"%d", str);
+                    Text(g, t, &fDesc600, T.t1, RectF(ix + iw - S(56), yy, S(56), S(32)), StringAlignmentFar);
+                }
+                after(r.Height, S(4));
+            }
+            ddCard(5, L"Turn night light on automatically", L"Screens with night light switched on follow this", {L"Never — only with the moon button", L"Evenings (7 pm – 7 am)", L"Sunset to sunrise"}, g_nightAuto, 5);
+            if (!g_sendOnly.empty()) {   // at the bottom, one card: it is rarely needed
+                std::wstring names; { EnterCriticalSection(&g_bcs); for (auto& k : g_sendOnly) { if (!names.empty()) names += L" \u00B7 "; names += k.substr(0, k.find(L'|')); } LeaveCriticalSection(&g_bcs); }
+                btnCard(L"Controlled by sending only", (names + L" \u2014 brightness is set but can't be read back, so the monitor's own buttons won't show").c_str(), SK_BUTTON, 89, L"Reset");
             }
             break;
         }
