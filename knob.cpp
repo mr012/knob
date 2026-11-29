@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.39"
+#define APP_VERSION L"1.43.40"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6500,7 +6500,7 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_pvDragging && g_pvEdit) {
             int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); float dx = (float)(mx - g_pvDragLast.x), dy = (float)(my - g_pvDragLast.y); g_pvDragLast = {mx, my};
             RECT cr; GetClientRect(h, &cr); float cw = (float)cr.right, ch = (float)cr.bottom;
-            if (g_pvEdit == 2 && !g_pvPipCrop) { g_pipPos = 3; g_pipFX = std::max(0, std::min(100, g_pipFX + (int)lroundf(dx / cw * 100.f))); g_pipFY = std::max(0, std::min(100, g_pipFY + (int)lroundf(dy / ch * 100.f))); if (std::fabs(dx) < cw * 0.002f && std::fabs(dy) < ch * 0.002f) {} }
+            if (g_pvEdit == 2 && !g_pvPipCrop && g_pipPos == 3) { g_pipFX = std::max(0, std::min(100, g_pipFX + (int)lroundf(dx / cw * 100.f))); g_pipFY = std::max(0, std::min(100, g_pipFY + (int)lroundf(dy / ch * 100.f))); if (std::fabs(dx) < cw * 0.002f && std::fabs(dy) < ch * 0.002f) {} }
             else {
                 int sl = g_pvEdit == 1 ? 0 : 1; RectF fr = sl == 0 ? RectF(0, 0, cw, ch) : g_scPipRc;
                 float k = std::max(fr.Width / g_scPw[sl], fr.Height / g_scPh[sl]) * std::max(0.25f, g_picZ[sl] / 100.f), rx = std::max(1.f, fabsf(g_scPw[sl] * k - fr.Width) / 2), ry = std::max(1.f, fabsf(g_scPh[sl] * k - fr.Height) / 2);
@@ -6841,7 +6841,8 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
         if (g_pvEdit && !(g_pvEdit == 1 ? g_picFile : g_picFile2).empty()) {   // the editing section: one place to move and zoom either picture, on the preview itself
             divider(); hdr(g_pvEdit == 1 ? L"Editing the background" : L"Editing the PiP");
             if (g_pvEdit == 1) { add(4, 0, L"Drag on the screen to move it.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
-            else { dd(51, L"Drag"); add(4, 0, g_pvPipCrop ? L"Drag moves the picture inside the PiP." : L"Drag moves the PiP anywhere on the screen.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
+            else if (g_pipPos == 3) { dd(51, L"Drag"); add(4, 0, g_pvPipCrop ? L"Drag moves the picture inside the PiP." : L"Drag moves the PiP anywhere on the screen.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
+            else { add(4, 0, L"Drag moves the picture inside the PiP.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); add(4, 0, L"To place the PiP anywhere, set its Position to Free.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
             add(4, 0, L"Scroll to zoom out or in.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18);
             if (g_pvEdit == 2) dd(50, L"Corners");
             add(22, 69, L"Reset", L"", RectF(pad, y + S(6), S(80), S(30))); add(22, 68, L"Done", L"", RectF(pad + iw - S(80), y + S(6), S(80), S(30))); y += S(42);
