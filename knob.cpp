@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.10"
+#define APP_VERSION L"1.43.11"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -159,6 +159,7 @@ static bool g_partyInfo = true;         // the cover, title and artist small in 
 static bool g_rateBat = false;          // the laptop screen drops to 60 Hz on battery and goes back to its highest on power
 // flyouts (Settings › Flyouts): off until you switch them on, so they never double up with another flyout app
 static bool g_popMedia = false, g_popNext = false, g_popLock = false;
+static bool g_coverOnline = true;   // look a song up online when its player gives no cover
 static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;   // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 0, g_fGlow = 1, g_lkKeys = 15;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8
 static bool g_fCover = true, g_fCentre = true, g_fPlayer = true;
@@ -374,7 +375,7 @@ static void LoadSettings() {
         g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9);   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 3); g_ckHour = gi(L"ckhour", 0, 0, 2);
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
-        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1);
+        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout", 0, 0, 1); { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; g_fGlow = gi(L"fglow2", og, 0, 4); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = gi(L"fcentre", 1, 0, 1); g_fPlayer = gi(L"fplayer", 1, 0, 1);
@@ -455,7 +456,7 @@ static void SaveSettingsImpl() {
         wi(L"ckstyle", g_ckStyle); wi(L"cksize", g_ckSize); wi(L"ckbright", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
-        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
+        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout", g_fLayout); wi(L"fglow2", g_fGlow); wi(L"lkkeys", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
@@ -2264,10 +2265,10 @@ static void SetDisplayMode(int idx, int dupOf) {   // dupOf -1 = extend, else sh
 // night light: a warm tint through the screen's gamma ramp; strength 0-100
 static std::set<std::wstring> g_gammaSet;          // GDI sources Knob has tinted (put back on exit)
 // "Sunset to sunrise": where you are comes from your internet address (looked up once a week, only with that schedule on)
-static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status);
+static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs);
 static DWORD WINAPI GeoProc(void*) {
     std::string js;
-    if (HttpGet(L"https://ipapi.co/json/", js, L"", nullptr)) {
+    if (HttpGet(L"https://ipapi.co/json/", js, L"", nullptr, 0)) {
         auto num = [&](const char* k) { size_t p = js.find(std::string("\"") + k + "\""); if (p == std::string::npos) return 999.0; p = js.find(':', p); return p == std::string::npos ? 999.0 : atof(js.c_str() + p + 1); };
         double la = num("latitude"), lo = num("longitude");
         if (la > -90 && la < 90 && lo > -180 && lo < 180) {   // handed to the main thread, which owns these values
@@ -4621,13 +4622,14 @@ static int ParseVer(const std::wstring& v) {   // "v1.10.2" -> packed number
     swscanf(v.c_str() + (v.size() && (v[0] == L'v' || v[0] == L'V') ? 1 : 0), L"%d.%d.%d", &a, &b, &c);
     return (a << 16) | (b << 8) | c;
 }
-static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo = L"", DWORD* status = nullptr) {
+static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs) {
     URL_COMPONENTS uc = {sizeof(uc)};
     wchar_t host[256] = {}, path[2048] = {};
     uc.lpszHostName = host; uc.dwHostNameLength = 256; uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
     HINTERNET ses = WinHttpOpen(L"Knob/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) return false;
+    if (timeoutMs > 0) WinHttpSetTimeouts(ses, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
     bool ok = false;
     HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
     HINTERNET req = con ? WinHttpOpenRequest(con, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
@@ -4668,7 +4670,7 @@ static DWORD WINAPI UpdateCheckProc(LPVOID) {
     std::wstring base = UPDATE_RAW;
     {
         std::string api;
-        if (HttpGet(L"https://api.github.com/repos/" UPDATE_REPO L"/commits/main", api)) {
+        if (HttpGet(L"https://api.github.com/repos/" UPDATE_REPO L"/commits/main", api, L"", nullptr, 0)) {
             size_t a = api.find("\"sha\":\""), b = a == std::string::npos ? a : api.find('"', a + 7);
             if (a != std::string::npos && b != std::string::npos && b - (a + 7) == 40) {
                 std::string sha = api.substr(a + 7, 40);
@@ -4676,7 +4678,7 @@ static DWORD WINAPI UpdateCheckProc(LPVOID) {
             }
         }
     }
-    if (HttpGet(base + L"version.txt", j, L"", &code)) {
+    if (HttpGet(base + L"version.txt", j, L"", &code, 0)) {
         std::string v;
         for (char c : j) if ((c >= '0' && c <= '9') || c == '.') v += c; else if (!v.empty()) break;
         if (!v.empty()) info = new UpdInfo{std::wstring(v.begin(), v.end()), base + L"Knob.exe"};
@@ -4705,8 +4707,8 @@ static DWORD WINAPI UpdateDownloadProc(LPVOID p) {   // like G-Helper: download,
     std::wstring file = std::wstring(tmp) + L"Knob-update-" + std::to_wstring(GetTickCount()) + L".exe";   // fresh name: an old copy can't block it
     std::string dummy;
     DWORD code = 0;
-    bool ok = HttpGet(*url, dummy, file, &code);
-    if (!ok) { Sleep(1500); ok = HttpGet(*url, dummy, file, &code); }   // one retry
+    bool ok = HttpGet(*url, dummy, file, &code, 0);
+    if (!ok) { Sleep(1500); ok = HttpGet(*url, dummy, file, &code, 0); }   // one retry
     delete url;
     std::wstring err;
     if (!ok) err = code ? L"GitHub answered HTTP " + std::to_wstring(code) : L"Couldn't download it";
@@ -4973,6 +4975,52 @@ static Gdiplus::Bitmap* ReadCover(void* s) {   // the cover, squared and kept sm
     Rel(mp);
     return out;
 }
+static std::wstring g_onlineKey;   // the song whose cover came from the online lookup (guarded by g_mcs)
+struct OnlineCoverMsg { std::wstring key; Gdiplus::Bitmap* bmp; };
+static std::string UrlEnc(const std::wstring& w) {
+    std::string u8(WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr), '\0');
+    if (u8.empty()) return "";
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &u8[0], (int)u8.size(), nullptr, nullptr); u8.resize(u8.size() - 1);
+    std::string o; char b[4];
+    for (unsigned char c : u8) { if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(b, 4, "%%%02X", c); o += b; } }
+    return o;
+}
+static Gdiplus::Bitmap* OnlineCover(std::wstring title, const std::wstring& artist) {   // a song's cover from Apple's music search, squared to 128 px
+    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 2) title = title.substr(0, bar);   // "Song | Channel | Season 2" -> "Song"
+    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 2) title = title.substr(0, a); }
+    std::string term = UrlEnc(title + L" " + artist);
+    std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=" + std::wstring(term.begin(), term.end());
+    std::string js; DWORD code = 0;
+    if (!HttpGet(url, js, L"", &code, 4000)) return nullptr;
+    size_t a = js.find("\"artworkUrl100\":\""); if (a == std::string::npos) return nullptr;
+    a += 18; size_t e = js.find('"', a); if (e == std::string::npos) return nullptr;
+    std::string art = js.substr(a, e - a);
+    size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
+    std::string img;
+    if (!HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000) || img.size() < 200) return nullptr;
+    IStream* st = SHCreateMemStream((const BYTE*)img.data(), (UINT)img.size());
+    if (!st) return nullptr;
+    Gdiplus::Bitmap* out = nullptr; Gdiplus::Bitmap* b = Gdiplus::Bitmap::FromStream(st);
+    if (b && b->GetLastStatus() == Ok && b->GetWidth() > 0 && b->GetHeight() > 0) {
+        UINT w = b->GetWidth(), h = b->GetHeight(), sq = std::min(w, h);
+        out = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB);
+        Graphics g(out); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.DrawImage(b, Rect(0, 0, 128, 128), (INT)(w - sq) / 2, (INT)(h - sq) / 2, (INT)sq, (INT)sq, UnitPixel);
+    }
+    delete b; st->Release();
+    return out;
+}
+struct OnlineJob { std::wstring key, title, artist; };
+static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a slow network never delays the play and pause buttons
+    OnlineJob* j = (OnlineJob*)p;
+    Gdiplus::Bitmap* b = OnlineCover(j->title, j->artist);
+    if (b) {
+        EnterCriticalSection(&g_mcs); g_onlineKey = j->key; LeaveCriticalSection(&g_mcs);
+        OnlineCoverMsg* m = new OnlineCoverMsg{j->key, b};
+        if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP + 41, 0, (LPARAM)m)) { delete b; delete m; }
+    }
+    delete j; return 0;
+}
 static DWORD WINAPI MediaProc(LPVOID) {
     RoInitialize(RO_INIT_MULTITHREADED);
     MSG msg; PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);   // a queue for the events and the buttons
@@ -4991,7 +5039,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
     struct Sub { void* s; INT64 t1, t2; };
     std::vector<Sub> subs;
     int shown = -1;
-    std::wstring coverKey, lastTitle, lastId;
+    std::wstring coverKey, lastTitle, lastId, onlineAsked;
     auto resub = [&]() {   // every player, so the list in the flyout and Up next stay right
         for (auto& x : subs) { ((PFN_REM)Vt(x.s)[28])(x.s, x.t1); ((PFN_REM)Vt(x.s)[30])(x.s, x.t2); Rel(x.s); }
         subs.clear(); shown = -1;
@@ -5023,9 +5071,14 @@ static DWORD WINAPI MediaProc(LPVOID) {
         if (m->cur >= 0) {
             MSess& c = m->s[m->cur];
             std::wstring key = c.aumid + L"|" + c.title + L"|" + c.artist;
-            if (key != coverKey && !c.title.empty()) {
-                m->cover = ReadCover(subs[m->cur].s); m->newCover = true;
-                if (m->cover) coverKey = key;   // no cover yet (it often arrives a moment after the title): try again next time
+            bool haveOnline; { EnterCriticalSection(&g_mcs); haveOnline = g_onlineKey == key; LeaveCriticalSection(&g_mcs); }
+            if (!c.title.empty() && (key != coverKey || haveOnline)) {
+                Gdiplus::Bitmap* cv = ReadCover(subs[m->cur].s);   // the player's own cover always wins over an online one
+                if (cv) { m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); } }
+                else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
+                    m->newCover = true;
+                    if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist}, 0, nullptr)); }
+                }
             }
             if (!c.title.empty()) {
                 bool newSong = c.aumid == lastId && !lastTitle.empty() && c.title != lastTitle;
@@ -6327,6 +6380,22 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
     if (g_pvHidden) return y + pad - S(6);
     auto dd = [&](int id, const wchar_t* label) {
         std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
+        if (id == 43) {   // colour: the colours themselves
+            add(14, id, label, L"", RectF(pad, y, iw, rh));
+            for (int i = 0; i < 4; i++) add(16, id, L"", L"", RectF(pad + iw - S(4) - (4 - i) * S(28) + S(2), y + (rh - S(22)) / 2, S(22), S(22)), i == cur, i);
+            y += rh; return;
+        }
+        if (o.size() <= 3) {   // two or three choices sit side by side: beside the label when they fit, under it when not
+            float need = S(3) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(20);
+            std::vector<float> ws; for (auto& t : o) { float w = std::max(S(44), MeasureW(t.c_str(), g_f11) + S(20)); ws.push_back(w); need += w; }
+            bool one = lw + need + S(8) <= iw;
+            float sy = y, sh = rh;
+            if (one) { add(14, id, label, L"", RectF(pad, y, iw, rh)); }
+            else { add(14, id, label, L"", RectF(pad, y, iw, S(24))); sy = y + S(24); sh = S(34); }
+            float sx = one ? pad + iw - need : pad + S(8), scale = one ? 1.f : (iw - S(16) - S(3) * (o.size() - 1)) / (need - S(3) * (o.size() - 1));
+            for (int i = 0; i < (int)o.size(); i++) { float w = ws[i] * scale; add(9, id, o[i], L"", RectF(sx, sy + S(4), w, sh - S(8)), i == cur, i); sx += w + S(3); }
+            y = sy + sh; return;
+        }
         add(1, id, label, o[cur], RectF(pad, y, iw, rh)); y += rh;
         if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
     };
@@ -6335,7 +6404,19 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
         dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours"); dd(46, L"Position");
         sw(40, L"Show the date", g_ckDate); sw(41, L"Show what's playing", g_ckNow);
         if (g_ckNow) dd(47, L"Playing position");
-        if (!g_picFile.empty() && g_picFull) { add(3, 100, L"Picture brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
+        {   // pictures for the black screen: a full-screen one and a small one above the clock
+            const wchar_t* sm = g_picFull && !g_picFile.empty() ? (g_picSmall && !g_picFile2.empty() ? L"Full + small" : L"Full-screen") : (g_picSmall && !g_picFile2.empty() ? L"Small" : L"None");
+            add(7, 200, L"Pictures", sm, RectF(pad, y, iw, rh)); y += rh;
+            if (g_pvOpen == 200) {
+                float ix = pad + S(8), iw2 = iw - S(8);
+                auto ind = [&](int kind, int id, const wchar_t* label, const std::wstring& val, bool on = false) { add(kind, id, label, val, RectF(ix, y, iw2, rh), on); y += rh; };
+                ind(6, 59, L"Full-screen picture", g_picFile.empty() ? L"Choose…" : L"Change…");
+                if (!g_picFile.empty()) { ind(2, 42, L"Show it", L"", g_picFull); ind(3, 100, L"Brightness", std::to_wstring(g_picDim)); ind(6, 61, L"Remove picture", L"Remove"); }
+                ind(6, 63, L"Small picture", g_picFile2.empty() ? L"Choose…" : L"Change…");
+                if (!g_picFile2.empty()) { ind(2, 43, L"Show it", L"", g_picSmall); ind(6, 65, L"Remove picture", L"Remove"); }
+                y += S(4);
+            }
+        }
     } else {
         dd(19, L"Look"); sw(28, L"Show what's playing", g_partyInfo);
     }
@@ -6370,43 +6451,57 @@ static void PvRender() {
     g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAlias);
     g.Clear(Color(0, 0, 0, 0));
     FillRound(g, Color(226, 24, 24, 27), RectF(0.5f, 0.5f, (float)W - 1, (float)H - 1), S(10));   // a bit see-through, so the picture shows faintly behind
-    { Pen bp(Color(70, 255, 255, 255), 1.f); GraphicsPath p; AddRound(p, RectF(0.5f, 0.5f, (float)W - 1, (float)H - 1), S(10)); g.DrawPath(&bp, &p); }
     Color tx(240, 255, 255, 255), dim(150, 255, 255, 255);
     for (int i = 0; i < (int)g_pvRows.size(); i++) {
         const PvRow& r = g_pvRows[i]; bool hot = i == g_pvHot;
         if (r.kind == 10 || r.kind == 11) {
             FillRound(g, r.on ? WithAlpha(T.accent, 230) : (hot ? Color(40, 255, 255, 255) : Color(22, 255, 255, 255)), RectF(r.r.X + S(2), r.r.Y, r.r.Width - S(4), r.r.Height), S(7));
-            Text(g, r.label.c_str(), g_fName, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X, r.r.Y + S(5), r.r.Width, r.r.Height), StringAlignmentCenter);
+            Text(g, r.label.c_str(), g_fName, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X, r.r.Y, r.r.Width, r.r.Height), StringAlignmentCenter);
         } else if (r.kind == 13) {
             FillRound(g, hot ? Color(60, 255, 255, 255) : Color(30, 255, 255, 255), r.r, S(7));
-            Text(g, r.label.c_str(), g_fSmall, tx, RectF(r.r.X, r.r.Y + S(6), r.r.Width, r.r.Height), StringAlignmentCenter);
+            Text(g, r.label.c_str(), g_fSmall, tx, RectF(r.r.X, r.r.Y, r.r.Width, r.r.Height), StringAlignmentCenter);
         } else if (r.kind == 12) {   // the hide arrow: points up to hide, down to bring the options back
             FillRound(g, hot ? Color(60, 255, 255, 255) : Color(30, 255, 255, 255), r.r, S(7));
             float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2, d = r.on ? 1.f : -1.f; Pen ap(tx, S(1.6f)); ap.SetLineJoin(LineJoinRound);
             PointF pts[3] = {PointF(cx - S(5), cy - d * S(2.5f)), PointF(cx, cy + d * S(2.5f)), PointF(cx + S(5), cy - d * S(2.5f))}; g.DrawLines(&ap, pts, 3);
-        } else if (r.kind == 1) {
+        } else if (r.kind == 14) {   // a label with its options drawn beside or under it
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
+        } else if (r.kind == 9) {   // one tab of a 2-3 way choice
+            FillRound(g, r.on ? WithAlpha(T.accent, 230) : (hot ? Color(44, 255, 255, 255) : Color(24, 255, 255, 255)), r.r, S(7));
+            Text(g, r.label.c_str(), g_f11, r.on ? Color(255, 255, 255, 255) : tx, r.r, StringAlignmentCenter);
+        } else if (r.kind == 16) {   // one colour
+            static const Color sc[3] = {Color(255, 200, 200, 200), Color(255, 255, 199, 140), Color(255, 184, 217, 255)};
+            SolidBrush sb(r.idx < 3 ? sc[r.idx] : T.accent); g.FillEllipse(&sb, r.r.X, r.r.Y, r.r.Width, r.r.Height);
+            if (r.on || hot) { Pen rp(r.on ? Color(255, 255, 255, 255) : Color(140, 255, 255, 255), S(1.8f)); g.DrawEllipse(&rp, r.r.X - S(3), r.r.Y - S(3), r.r.Width + S(6), r.r.Height + S(6)); }
+        } else if (r.kind == 6) {   // a button on the right of its label
+            if (hot) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
+            float vw = MeasureW(r.val.c_str(), g_f11) + S(26), vx = r.r.X + r.r.Width - vw - S(2);
+            FillRound(g, hot ? Color(60, 255, 255, 255) : Color(36, 255, 255, 255), RectF(vx, r.r.Y + S(4), vw, r.r.Height - S(8)), S(7));
+            Text(g, r.val.c_str(), g_f11, tx, RectF(vx, r.r.Y + S(4), vw, r.r.Height - S(8)), StringAlignmentCenter);
+        } else if (r.kind == 1 || r.kind == 7) {
             if (hot || g_pvOpen == r.id) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
-            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
             float vw = MeasureW(r.val.c_str(), g_f11) + S(34), vx = r.r.X + r.r.Width - vw - S(2);
             FillRound(g, Color(36, 255, 255, 255), RectF(vx, r.r.Y + S(4), vw, r.r.Height - S(8)), S(7));
-            Text(g, r.val.c_str(), g_f11, tx, RectF(vx + S(10), r.r.Y + S(9), vw, r.r.Height));
+            Text(g, r.val.c_str(), g_f11, tx, RectF(vx + S(10), r.r.Y + S(4), vw - S(24), r.r.Height - S(8)));
             float cx = vx + vw - S(13), cy = r.r.Y + r.r.Height / 2; Pen ap(dim, S(1.4f)); PointF pts[3] = {PointF(cx - S(3.5f), cy - S(1.5f)), PointF(cx, cy + S(1.8f)), PointF(cx + S(3.5f), cy - S(1.5f))}; g.DrawLines(&ap, pts, 3);
         } else if (r.kind == 5) {
             if (hot || r.on) FillRound(g, r.on ? WithAlpha(T.accent, 70) : Color(26, 255, 255, 255), r.r, S(6));
-            Text(g, r.label.c_str(), g_fSmall, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X + S(10), r.r.Y + S(6), r.r.Width, r.r.Height));
+            Text(g, r.label.c_str(), g_fSmall, r.on ? Color(255, 255, 255, 255) : tx, RectF(r.r.X + S(10), r.r.Y, r.r.Width - S(10), r.r.Height));
         } else if (r.kind == 2) {
             if (hot) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
-            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
             RectF tk(r.r.X + r.r.Width - S(46), r.r.Y + (r.r.Height - S(20)) / 2, S(40), S(20));
             FillRound(g, r.on ? WithAlpha(T.accent, 255) : Color(60, 255, 255, 255), tk, S(10));
             SolidBrush th(Color(255, 255, 255, 255)); float d = S(12); g.FillEllipse(&th, r.on ? tk.X + tk.Width - d - S(4) : tk.X + S(4), tk.Y + (tk.Height - d) / 2, d, d);
         } else if (r.kind == 3) {
             if (hot || g_pvSlide) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
-            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y + S(7), r.r.Width, r.r.Height));
+            Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
             float sx = r.r.X + r.r.Width - S(104), sw = S(70), cy = r.r.Y + r.r.Height / 2, f = std::max(0, std::min(100, g_picDim)) / 100.f;
             FillRound(g, Color(70, 255, 255, 255), RectF(sx, cy - S(2), sw, S(4)), S(2)); FillRound(g, WithAlpha(T.accent, 255), RectF(sx, cy - S(2), sw * f, S(4)), S(2));
             SolidBrush th(Color(255, 255, 255, 255)); g.FillEllipse(&th, sx + sw * f - S(7), cy - S(7), S(14), S(14));
-            Text(g, r.val.c_str(), g_f11, dim, RectF(r.r.X + r.r.Width - S(30), r.r.Y + S(9), S(28), r.r.Height));
+            Text(g, r.val.c_str(), g_f11, dim, RectF(r.r.X + r.r.Width - S(36), r.r.Y, S(30), r.r.Height), StringAlignmentFar);
         } else if (r.kind == 4) {
             Text(g, r.label.c_str(), g_f11, dim, r.r);
         }
@@ -6419,7 +6514,7 @@ static void PvRender() {
 }
 static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
 static int PvHit(int x, int y) {
-    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4) continue; if (x >= r.r.X && x < r.r.X + r.r.Width && y >= r.r.Y && y < r.r.Y + r.r.Height) return i; }
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14) continue; if (x >= r.r.X && x < r.r.X + r.r.Width && y >= r.r.Y && y < r.r.Y + r.r.Height) return i; }
     return -1;
 }
 static void PvSlideTo(int x) {
@@ -6438,6 +6533,15 @@ static void PvStartScene() {   // the preview itself, on the screen Settings is 
         ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
     } else PartyStart();
     if (g_pvPanel) SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // the panel stays above whichever one just opened
+}
+static void PvPick(HWND owner, int id) {   // choose or remove one of the two black-screen pictures
+    if (id == 61) { g_picFile.clear(); g_picFull = false; return; }
+    if (id == 65) { g_picFile2.clear(); g_picSmall = false; return; }
+    std::wstring& dst = id == 59 ? g_picFile : g_picFile2; bool& on = id == 59 ? g_picFull : g_picSmall;
+    wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)};
+    of.hwndOwner = owner; of.lpstrFilter = L"Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Full-screen picture for the black screen" : L"Small picture for the black screen";
+    if (GetOpenFileNameW(&of)) { dst = f; on = true; }
 }
 static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -6462,11 +6566,14 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             int v = r.kind == 11; if (v != g_pvView) { PvDestroyScenes(); g_pvView = v; g_pvOpen = -1; g_pvManual = false; PvStartScene(); PvChanged(); }
             return 0;
         }
-        if (r.kind == 1) { g_pvOpen = g_pvOpen == r.id ? -1 : r.id; PvRender(); return 0; }
+        if (r.kind == 9 || r.kind == 16) { PvApply(r.id, r.idx); PvChanged(); return 0; }
+        if (r.kind == 1 || r.kind == 7) { g_pvOpen = g_pvOpen == r.id ? -1 : r.id; PvRender(); return 0; }
+        if (r.kind == 6) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
         if (r.kind == 2) {
             if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
-            SaveSettings(); PvChanged(); return 0;
+            else if (r.id == 42) g_picFull = !g_picFull; else if (r.id == 43) g_picSmall = !g_picSmall;
+            SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0;
         }
         if (r.kind == 3) { g_pvSlide = true; SetCapture(h); PvSlideTo(x); }
         return 0;
@@ -6996,7 +7103,37 @@ static void PaintSettings(HDC hdc) {
             if (open) { ddPopBtn = b; ddPopOpts = opts; ddPopCur = cur; ddPopId = id; }
         };
         auto ddCard = [&](int id, const wchar_t* t, const wchar_t* d, const std::vector<std::wstring>& opts, int cur, int newBit) {
-            RectF r; auto draw = cardStart(t, d, S(210), newBit, r); draw(r, card);
+            if (id == 43) {   // the clock colour: the colours themselves
+                RectF r; auto draw = cardStart(t, d, S(4 * 26 + 3 * 10), newBit, r); draw(r, card);
+                Color sc[4] = {Color(255, 200, 200, 200), Color(255, 255, 199, 140), Color(255, 184, 217, 255), T.accent};
+                for (int i = 0; i < 4; i++) {
+                    RectF c(r.X + r.Width - S(18) - S(4 * 26 + 3 * 10) + i * S(36), r.Y + r.Height / 2 - S(13), S(26), S(26));
+                    add(SK_DDOPT, id * 100 + i, c);
+                    SolidBrush sb(sc[i]); g.FillEllipse(&sb, c.X, c.Y, c.Width, c.Height);
+                    if (cur == i) { Pen rp(T.t1, S(2.f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
+                    else if (isHover(SK_DDOPT, id * 100 + i)) { Pen rp(T.t3, S(1.5f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
+                }
+                cardEnd(r); return;
+            }
+            bool seg = id != 1 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
+            float segW2 = 0;
+            if (seg) { segW2 = S(6) + S(2) * (opts.size() - 1); for (auto& o : opts) segW2 += std::max(S(64), S(20) + tw(o.c_str(), &fDesc600)); if (segW2 > S(400)) seg = false; }
+            RectF r; auto draw = cardStart(t, d, seg ? segW2 : S(210), newBit, r); draw(r, card);
+            if (seg) {
+                RectF box(r.X + r.Width - S(18) - segW2, r.Y + r.Height / 2 - S(16), segW2, S(32));
+                FillRound(g, T.subtle, box, S(8));
+                float bx = box.X + S(3);
+                for (size_t i = 0; i < opts.size(); i++) {
+                    float w = std::max(S(64), S(20) + tw(opts[i].c_str(), &fDesc600));
+                    RectF b(bx, box.Y + S(3), w, S(26)); bx += w + S(2);
+                    add(SK_DDOPT, id * 100 + (int)i, b);
+                    bool on = cur == (int)i;
+                    if (on) FillRound(g, T.dark ? T.subtle3 : Color(255, 255, 255, 255), b, S(6));
+                    else if (isHover(SK_DDOPT, id * 100 + (int)i)) FillRound(g, T.subtle, b, S(6));
+                    Text(g, opts[i].c_str(), on ? &fDesc600 : &fDesc, on ? T.t1 : T.t2, b, StringAlignmentCenter);
+                }
+                cardEnd(r); return;
+            }
             RectF b(r.X + r.Width - S(18) - S(210), r.Y + r.Height / 2 - S(16), S(210), S(32));
             ddButton(id, b, cur >= 0 && cur < (int)opts.size() ? opts[cur] : L"", opts, cur);
             cardEnd(r);
@@ -7465,6 +7602,7 @@ static void PaintSettings(HDC hdc) {
             switchCard(20, L"Media", L"When you press a media key: what's playing, its player, the controls and where you are in the song", g_popMedia, 11);
             switchCard(21, L"Up next", L"When the next song starts on its own. Pressing next or previous shows Media instead", g_popNext, 12);
             switchCard(22, L"Lock keys", L"When Caps Lock, Num Lock, Scroll Lock or Insert is pressed", g_popLock, 13);
+            switchCard(47, L"Find missing album covers online", L"When a player gives no cover, the song is looked up by its title and artist (sent to Apple's music search)", g_coverOnline);
             {   // try them
                 float b1 = sbtnW(L"Media"), b2 = sbtnW(L"Song ends"), b3 = sbtnW(L"Lock keys");
                 RectF r; auto draw = cardStart(L"Try them", L"Pressing the keys works too", b1 + b2 + b3 + S(20), -1, r); draw(r, card);
@@ -7826,7 +7964,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 42) g_picFull = !g_picFull;
             else if (it.id == 43) g_picSmall = !g_picSmall;
             else if (it.id == 44) g_ckDrift = g_ckDrift ? 0 : 1;
-            else if (it.id == 45) g_crashLog = !g_crashLog;
+            else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
             SaveSettings();
             break;
         case SK_LINK:
@@ -8081,6 +8219,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_dispStatus = L"";
         std::wstring f = DdcFile(L"ddc-report.txt");
         ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+        return 0;
+    }
+    case WM_APP + 41: {   // an online cover arrived: used only if that song is still the one shown and the player gave none
+        OnlineCoverMsg* m = (OnlineCoverMsg*)lp;
+        MSess* c = MediaCur();
+        if (c && m && m->key == c->aumid + L"|" + c->title + L"|" + c->artist && g_coverOnline) {
+            delete g_cover; g_coverGen++; g_cover = m->bmp; m->bmp = nullptr; CoverColours(); BuildGlows();
+            if (g_party) PartyInfoBitmap();
+            if (g_popShown && g_pop) InvalidateRect(g_pop, nullptr, FALSE);
+        }
+        if (m) { delete m->bmp; delete m; }
         return 0;
     }
     case WM_APP_DDCTRY:
