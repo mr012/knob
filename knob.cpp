@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.13"
+#define APP_VERSION L"1.43.14"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -7132,7 +7132,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r); return;
             }
-            bool seg = id != 1 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
+            bool seg = id != 1 && id != 17 && id != 18 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
             float segW2 = 0;
             if (seg) { segW2 = S(6) + S(2) * (opts.size() - 1); for (auto& o : opts) segW2 += std::max(S(64), S(20) + tw(o.c_str(), &fDesc600)); if (segW2 > S(400)) seg = false; }
             RectF r; auto draw = cardStart(t, d, seg ? segW2 : S(210), newBit, r); draw(r, card);
