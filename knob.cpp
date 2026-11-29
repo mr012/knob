@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.14"
+#define APP_VERSION L"1.43.15"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6400,7 +6400,7 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
             for (int n = 0; n < 9; n++) add(16, id, L"", L"", RectF(pad + S(8) + n * (S(22) + gap), y + S(26), S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
             y += S(24) + S(36); return;
         }
-        if (o.size() <= 3) {   // two or three choices sit side by side: beside the label when they fit, under it when not
+        if (o.size() <= 3 && id != 19) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(3) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(20);
             std::vector<float> ws; for (auto& t : o) { float w = std::max(S(44), MeasureW(t.c_str(), g_f11) + S(20)); ws.push_back(w); need += w; }
             bool one = lw + need + S(8) <= iw;
@@ -7132,7 +7132,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r); return;
             }
-            bool seg = id != 1 && id != 17 && id != 18 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
+            bool seg = id != 1 && id != 17 && id != 18 && id != 19 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
             float segW2 = 0;
             if (seg) { segW2 = S(6) + S(2) * (opts.size() - 1); for (auto& o : opts) segW2 += std::max(S(64), S(20) + tw(o.c_str(), &fDesc600)); if (segW2 > S(400)) seg = false; }
             RectF r; auto draw = cardStart(t, d, seg ? segW2 : S(210), newBit, r); draw(r, card);
