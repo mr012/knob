@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.40"
+#define APP_VERSION L"1.43.41"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -382,7 +382,7 @@ static void LoadSettings() {
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
         { int od = gi(L"offdelay2", -1, -1, 6); if (od < 0) { int old = gi(L"offdelay", 0, 0, 4); static const int mapOld[5] = {0, 3, 4, 5, 6}; od = mapOld[old]; } g_offDelay = od; } g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
         g_ckStyle = gi(L"ckstyle", 0, 0, 3); { int v = gi(L"cksz", -1, -1, 100); g_ckSize = v >= 0 ? v : gi(L"cksize", 1, 0, 2) * 50; } if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx", 50, 0, 100); g_pipFY = gi(L"pipfy", 20, 0, 100); g_pipRound = gi(L"piprnd", 20, 0, 50);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 25, 400); g_picX[q] = gi(kx, 0, -100, 100); g_picY[q] = gi(ky, 0, -100, 100); }   // the old "Small" style is Light at the small size { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 25, 400); { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); g_picX[q] = gi(mx, -9999, -9999, 1000); g_picY[q] = gi(my, -9999, -9999, 1000); if (g_picX[q] == -9999) g_picX[q] = gi(kx, 0, -100, 100) * 10; if (g_picY[q] == -9999) g_picY[q] = gi(ky, 0, -100, 100) * 10; } }   // the old "Small" style is Light at the small size { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
@@ -466,7 +466,7 @@ static void SaveSettingsImpl() {
         wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
         wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); WritePrivateProfileStringW(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", g_pipFX); wi(L"pipfy", g_pipFY); wi(L"piprnd", g_pipRound);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); wi(kx, g_picX[q]); wi(ky, g_picY[q]); } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, g_picX[q]); wi(my, g_picY[q]); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout", g_fLayout); wi(L"fglow2", g_fGlow); wi(L"lkkeys", g_lkKeys);
@@ -6297,9 +6297,9 @@ static Gdiplus::Bitmap* ClockPicLow(int slot) {   // a small copy (at most 480 p
     }
     return low[slot];
 }
-static RectF PicDest(int slot, float pw, float ph, RectF fr, float extra) {   // where a picture goes so it fills its frame: zoomed, then moved by what the person set (never leaving a gap)
+static RectF PicDest(int slot, float pw, float ph, RectF fr, float extra) {   // where a picture goes so it fills its frame: zoomed, then moved by what the person set (it can be moved anywhere, leaving blank space)
     float z = std::max(0.25f, g_picZ[slot] / 100.f), k = std::max(fr.Width / pw, fr.Height / ph) * z * extra, iw = pw * k, ih = ph * k;   // below 100 % the picture is smaller than its frame, so all of it can be brought in
-    float ox = fabsf(iw - fr.Width) / 2 * g_picX[slot] / 100.f, oy = fabsf(ih - fr.Height) / 2 * g_picY[slot] / 100.f;
+    float ox = fr.Width * g_picX[slot] / 1000.f, oy = fr.Height * g_picY[slot] / 1000.f;   // free, in tenths of a percent: 1000 moves it a whole frame, so it can leave blank space behind
     return RectF(fr.X + (fr.Width - iw) / 2 + ox, fr.Y + (fr.Height - ih) / 2 + oy, iw, ih);
 }
 static void DrawDimmed(Graphics& g, Gdiplus::Bitmap* b, RectF dst, float k) {   // a picture at a fraction of its brightness
@@ -6503,8 +6503,8 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_pvEdit == 2 && !g_pvPipCrop && g_pipPos == 3) { g_pipFX = std::max(0, std::min(100, g_pipFX + (int)lroundf(dx / cw * 100.f))); g_pipFY = std::max(0, std::min(100, g_pipFY + (int)lroundf(dy / ch * 100.f))); if (std::fabs(dx) < cw * 0.002f && std::fabs(dy) < ch * 0.002f) {} }
             else {
                 int sl = g_pvEdit == 1 ? 0 : 1; RectF fr = sl == 0 ? RectF(0, 0, cw, ch) : g_scPipRc;
-                float k = std::max(fr.Width / g_scPw[sl], fr.Height / g_scPh[sl]) * std::max(0.25f, g_picZ[sl] / 100.f), rx = std::max(1.f, fabsf(g_scPw[sl] * k - fr.Width) / 2), ry = std::max(1.f, fabsf(g_scPh[sl] * k - fr.Height) / 2);
-                g_picX[sl] = std::max(-100, std::min(100, g_picX[sl] + (int)lroundf(dx / rx * 100.f))); g_picY[sl] = std::max(-100, std::min(100, g_picY[sl] + (int)lroundf(dy / ry * 100.f)));
+                float rx = std::max(1.f, fr.Width), ry = std::max(1.f, fr.Height);
+                g_picX[sl] = std::max(-1000, std::min(1000, g_picX[sl] + (int)lroundf(dx / rx * 1000.f))); g_picY[sl] = std::max(-1000, std::min(1000, g_picY[sl] + (int)lroundf(dy / ry * 1000.f)));
             }
             InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
         }
@@ -6561,7 +6561,7 @@ static int PvCur(int id) {
     switch (id) {
     case 40: return g_ckStack; case 52: return g_ckWt; case 53: return CkFontIdx();
     case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour == 2 ? 1 : 0;
-    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 51: return g_pvPipCrop;
+    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 54: case 55: return (int)lroundf(logf(std::max(25, g_picZ[id - 54]) / 25.f) / logf(16.f) * 100.f); case 51: return g_pvPipCrop;
     }
     return 0;
 }
@@ -6709,9 +6709,8 @@ static void PeDrag(HWND h, int x, int y) {
     if (g_peDrag == 1) {
         Gdiplus::Bitmap* pic = ClockPicLow(sl); if (!pic) return;
         RectF d = PicDest(sl, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-        float ox = (d.Width - fr.Width) / 2, oy = (d.Height - fr.Height) / 2;
-        if (ox > 0.5f) g_picX[sl] = std::max(-100, std::min(100, g_picX[sl] + (int)lroundf((x - g_peLast.x) / ox * 100.f)));
-        if (oy > 0.5f) g_picY[sl] = std::max(-100, std::min(100, g_picY[sl] + (int)lroundf((y - g_peLast.y) / oy * 100.f)));
+        (void)d; g_picX[sl] = std::max(-1000, std::min(1000, g_picX[sl] + (int)lroundf((x - g_peLast.x) / std::max(1.f, fr.Width) * 1000.f)));
+        g_picY[sl] = std::max(-1000, std::min(1000, g_picY[sl] + (int)lroundf((y - g_peLast.y) / std::max(1.f, fr.Height) * 1000.f)));
         g_peLast.x = x; g_peLast.y = y;
     } else if (g_peDrag == 2) { RectF s2 = PeSlider(zs); g_picZ[sl] = 100 + 5 * (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 60); }
     else if (g_peDrag == 3) { RectF s2 = PeSlider(rs); g_pipRound = (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 50); }
@@ -6764,7 +6763,7 @@ static void OpenPicEditor(int slot) {   // zoom and move a picture inside its fr
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
     if (id == 40) g_ckStack = k; else if (id == 52) g_ckWt = std::max(0, std::min(5, k)); else if (id == 53) { auto& fl = CkFonts(); if (k >= 0 && k < (int)fl.size()) g_ckFont = fl[k]; } else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
-    else if (id == 47) g_npPos = k; else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k;
+    else if (id == 47) g_npPos = k; else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 54 || id == 55) g_picZ[id - 54] = std::max(25, std::min(400, (int)lroundf(25.f * powf(16.f, k / 100.f)))); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k;
     if (save) SaveSettings();
 }
 static const float PV_W = 320.f;
@@ -6793,7 +6792,7 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
             for (int n = 0; n < CK_N; n++) add(16, id, L"", L"", RectF(x0 + n * S(30), y + (rh - S(22)) / 2, S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
             y += rh; return;
         }
-        if (id == 41 || id == 42 || id == 50) { add(30, id, label, L"", RectF(pad, y, iw, S(42)), false, cur); y += S(42); return; }   // size, brightness: a slider with a stop for each choice
+        if (id == 41 || id == 42 || id == 50 || id == 54 || id == 55) { add(30, id, label, L"", RectF(pad, y, iw, S(42)), false, cur); y += S(42); return; }   // size, brightness: a slider with a stop for each choice
         if ((o.size() <= 3 || id == 49) && id != 19) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(2) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(14);
             std::vector<float> ws; for (auto& t : o) { float w = std::max(S(48), MeasureW(t.c_str(), g_f11) + S(22)); ws.push_back(w); need += w; }
@@ -6834,10 +6833,10 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
         }
         divider();
         feat(1, L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
-        if (g_pvSecOpen[1] && !g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
+        if (g_pvSecOpen[1] && !g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; dd(54, L"Zoom"); }
         divider();
         feat(2, L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
-        if (g_pvSecOpen[2]) dd(49, L"Position");
+        if (g_pvSecOpen[2]) { dd(49, L"Position"); if (!g_picFile2.empty()) dd(55, L"Zoom"); }
         if (g_pvEdit && !(g_pvEdit == 1 ? g_picFile : g_picFile2).empty()) {   // the editing section: one place to move and zoom either picture, on the preview itself
             divider(); hdr(g_pvEdit == 1 ? L"Editing the background" : L"Editing the PiP");
             if (g_pvEdit == 1) { add(4, 0, L"Drag on the screen to move it.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
@@ -6991,7 +6990,7 @@ static void PvStepTo(int x) {
     for (const PvRow& r : g_pvRows) if (r.kind == 30 && r.id == g_pvStep) {
         RectF sl = PvStepRect(r.r);
         int k = StepSnap((int)lroundf(std::max(0.f, std::min(1.f, (x - sl.X) / sl.Width)) * 100));
-        if (k != PvCur(r.id)) { PvApply(r.id, k, false); PvChanged(); }
+        if (k != PvCur(r.id)) { PvApply(r.id, k, false); PvChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
         return;
     }
 }
@@ -8006,7 +8005,6 @@ static void PaintSettings(HDC hdc) {
                         ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_ckDrift ? 9 : g_ckPos, -1);
                         switchCard(40, L"Show the date", L"", g_ckDate);
                         switchCard(41, L"Show what's playing", L"", g_ckNow);
-                        if (g_ckNow) ddCard(47, L"Playing position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_npPos, -1);
                         float yEnd = y, mbEnd = mb;
                         x0 = ox; cw = ocw;
                         float pwid = lw - S(28), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = pwid * sh0 / sw0;
@@ -8053,6 +8051,7 @@ static void PaintSettings(HDC hdc) {
                         }
                         picRow(L"PiP", L"A small picture that stays with the clock, above it or beside it", g_picFile2, 63, 65, 43, g_picSmall, 67);
                         ddCard(49, L"PiP position", L"", {L"Above", L"Left", L"Right", L"Free"}, g_pipPos, -1);
+                        if (g_ckNow) ddCard(47, L"Playing position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_npPos, -1);
                     }
                         float yL = y, mbL = mb; x0 = ox; cw = ocw;
                         if (yEnd >= yL) { y = yEnd; mb = mbEnd; } else { y = yL; mb = mbL; }
@@ -8348,9 +8347,8 @@ static void SettingsPicAt(float x) {
 static void SettingsPvDrag(float x, float y) {
     Gdiplus::Bitmap* pic = ClockPicLow(0); if (!pic || g_sPvRect.Width <= 0) return;
     RectF fr(0, 0, g_sPvRect.Width, g_sPvRect.Height), d = PicDest(0, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-    float ox = (d.Width - fr.Width) / 2, oy = (d.Height - fr.Height) / 2;
-    if (ox > 0.5f) g_picX[0] = std::max(-100, std::min(100, g_picX[0] + (int)lroundf((x - g_sPvLX) / ox * 100.f)));
-    if (oy > 0.5f) g_picY[0] = std::max(-100, std::min(100, g_picY[0] + (int)lroundf((y - g_sPvLY) / oy * 100.f)));
+    (void)d; g_picX[0] = std::max(-1000, std::min(1000, g_picX[0] + (int)lroundf((x - g_sPvLX) / std::max(1.f, fr.Width) * 1000.f)));
+    g_picY[0] = std::max(-1000, std::min(1000, g_picY[0] + (int)lroundf((y - g_sPvLY) / std::max(1.f, fr.Height) * 1000.f)));
     g_sPvLX = x; g_sPvLY = y; if (g_set) InvalidateRect(g_set, nullptr, FALSE);
 }
 static void SettingsStepAt(float x) {   // size and brightness: the slider snaps to its stops
