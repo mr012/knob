@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.35"
+#define APP_VERSION L"1.43.36"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5708,7 +5708,7 @@ static void PopShow(int kind) {
     InvalidateRect(g_pop, nullptr, FALSE);
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
-    if (!g_popMedia || g_visible || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) {   // Settings open behind another window doesn't stop it
+    if (!g_popMedia || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) {   // Settings open behind another window doesn't stop it
         KLog(L"FLY", L"volume changed, no flyout: media flyout %s, panel %s, Settings in front %s, player %s", g_popMedia ? L"on" : L"off", g_visible ? L"open" : L"closed", (g_set && GetForegroundWindow() == g_set) ? L"yes" : L"no", MediaCur() ? L"known" : L"none");
         return;
     }
@@ -8751,10 +8751,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INPUT: {   // flyouts: a media key or a lock key, heard without taking it
         RAWINPUT ri; UINT sz = sizeof(ri);
         if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEKEYBOARD) {
-            static std::set<USHORT> down;   // held keys repeat: only the first press counts
-            USHORT vk = ri.data.keyboard.VKey;
+            static std::map<USHORT, DWORD> down;   // held keys repeat: only the first press counts (a key whose release was never heard counts again after a moment)
+            USHORT vk = ri.data.keyboard.VKey; DWORD now = GetTickCount();
             if (ri.data.keyboard.Flags & RI_KEY_BREAK) down.erase(vk);
-            else if (down.insert(vk).second) FlyoutKey(vk);
+            else if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) { FlyoutKey(vk); }   // volume keys: every press and repeat keeps the flyout up
+            else { auto it = down.find(vk); if (it == down.end() || now - it->second > 700) { down[vk] = now; FlyoutKey(vk); } }
         }
         return DefWindowProcW(h, msg, wp, lp);
     }
@@ -8882,7 +8883,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) ScreenOffNow();
             return 0;
-        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); if (!g_visible && !(g_set && GetForegroundWindow() == g_set)) { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
+        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); if (!(g_set && GetForegroundWindow() == g_set)) { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
