@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.33"
+#define APP_VERSION L"1.43.34"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5503,7 +5503,7 @@ static void PaintPop(HDC hdc) {
                 float tw0 = TextW(g, L"00:00", &fTime);
                 Text(g, a0.c_str(), &fTime, T.t3, RectF(S(14), S(130), tw0, S(16)));
                 Text(g, a1.c_str(), &fTime, T.t3, RectF(W - S(14) - tw0, S(130), tw0, S(16)), StringAlignmentFar);
-                if (m->canSeek || m->end > 0) bar(RectF(S(14) + tw0 + S(8), S(136), W - 2 * (S(14) + tw0 + S(8)), S(4)));
+                if (m->canSeek || m->end > 0) bar(RectF(S(14) + tw0 + S(8), S(136), W - 2 * (S(14) + tw0 + S(8)), S(3)));
                 if (g_fStayMs == 0) {   // stays until you close it
                     RectF xr(W - S(10) - S(22), S(8), S(22), S(22)); g_popHits.push_back({8, xr});
                     if (g_popHot == 8) FillRound(g, T.subtle2, xr, S(6));
@@ -5533,7 +5533,7 @@ static void PaintPop(HDC hdc) {
                 x += S(36);
                 { RectF pr(x, cy - S(17), S(34), S(34)); g_popHits.push_back({3, pr}); SolidBrush pb(acc); g.FillEllipse(&pb, pr); Icon(g, playing ? "mPause" : "mPlay", S(15), Color(255, 255, 255, 255), pr.X + pr.Width / 2 + (playing ? 0 : S(1)), pr.Y + pr.Height / 2); }
                 x += S(38); PopIconBtn(g, 4, RectF(x, cy - S(16), S(32), S(32)), "mNext", T.t2, m->canNext);
-                if (m->end > 0) bar(RectF(S(12), H - S(7) - S(2), W - S(24), S(4)));
+                if (m->end > 0) bar(RectF(S(12), H - S(7) - S(2), W - S(24), S(3)));
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22)); SolidBrush nb(acc); g.FillEllipse(&nb, nx);
