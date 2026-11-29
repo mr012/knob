@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.19"
+#define APP_VERSION L"1.43.20"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -115,7 +115,7 @@ enum { UPD_NONE, UPD_AVAILABLE, UPD_DOWNLOADING, UPD_FAILED };
 static int g_updState = UPD_NONE;
 static std::wstring g_updVersion, g_updUrl, g_updStatus = L"";
 static volatile LONG g_updBusy = 0;
-static Gdiplus::RectF g_verRect;
+static Gdiplus::RectF g_verRect, g_verClick;   // g_verClick: the name and version in the footer, a button to the About page
 static int g_capture = -1;      // shortcut row waiting for a key combo
 static int g_step = 5;          // volume step for shortcuts (%)
 
@@ -2484,7 +2484,7 @@ enum : wchar_t {
 // ---------------------------------------------------------------- layout model
 enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_MONNL, E_NOTE, E_DTOP, E_MONOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float LW = 380, TABH = 54, FTR = 44, PANEH = 470, ROWH = 78, ROWGAP = 3;
@@ -2789,6 +2789,7 @@ static Hit HitTest(float x, float y) {
     if (InRect(RefreshRect(), x, y)) { h.h = H_REFRESH; return h; }
     if (InRect(MicAllRect(), x, y)) { h.h = H_MICALL; return h; }
     if (g_updState == UPD_AVAILABLE || g_updState == UPD_FAILED) { if (InRect(g_verRect, x, y)) { h.h = H_UPDATE; return h; } }
+    if (g_updState == UPD_NONE && InRect(g_verClick, x, y)) { h.h = H_VERSION; return h; }
     if (y < PaneTop() || y >= PaneBottom()) return h;
     for (int i = 0; i < (int)g_els.size(); i++) {
         El& e = g_els[i];
@@ -4103,12 +4104,14 @@ static void Paint(HDC hdc) {
             else if (g_updState == UPD_FAILED) vt = L"Update failed \u00B7 retry";
             float vw = TextW(g, vt.c_str(), g_fSmall);
             if (upd) {
-                g_verRect = RectF(nx - S(6), fy + S(1), vw + S(12), S(17));
+                g_verRect = RectF(nx - S(6), fy + S(1), vw + S(12), S(17)); g_verClick = RectF();
                 bool hov = g_hover.h == H_UPDATE;
                 FillRound(g, Color((BYTE)(hov ? 80 : 50), 232, 72, 72), g_verRect, S(8.5f));
                 Text(g, vt.c_str(), g_fSmall, Color(255, 240, 90, 90), g_verRect, StringAlignmentCenter);
             } else {
                 g_verRect = RectF();
+                g_verClick = RectF(nx - S(6), fy - S(17), S(130), S(35));
+                if (g_hover.h == H_VERSION) FillRound(g, T.subtle2, g_verClick, S(6));
                 Text(g, vt.c_str(), g_f11, T.t3, RectF(nx, fy + S(1), vw + S(8), S(14)));
             }
         }
@@ -8708,6 +8711,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_TAB: SetTab(ht.idx); return 0;
         case H_MICALL: MicToggleMute(); break;
         case H_UPDATE: StartUpdate(); break;
+        case H_VERSION: g_updStatus = L"Checking\u2026"; CheckForUpdates(); OpenSettings(SP_ABOUT, false); return 0;   // the About page, and look for an update right away
         case H_DELAYCHIP: g_delayOpen = ht.idx; break;
         case H_DLMINUS: case H_DLPLUS:
             NudgeDelay(g_delayOpen, ht.h == H_DLPLUS ? 5 : -5); SaveSettings();
