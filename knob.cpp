@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.20"
+#define APP_VERSION L"1.43.21"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5562,7 +5562,7 @@ static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' 
 }
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
-    SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy - g_popLift, g_popW, g_popH, SWP_NOACTIVATE | (atRest ? 0 : SWP_NOSIZE));
+    SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy - g_popLift, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
     if (!g_popGlass) SetLayeredWindowAttributes(g_pop, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, k))), LWA_ALPHA);
 }
 static void PopTimer() {
