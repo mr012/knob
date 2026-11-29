@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.15"
+#define APP_VERSION L"1.43.16"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6326,11 +6326,14 @@ static void PaintClock(HWND h, HDC dc) {   // on the black screen
 }
 
 static bool g_pvPanel_alive();
+static DWORD g_ckFadeT0 = 0;
 static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintClock(h, dc); EndPaint(h, &ps); return 0; }
-    case WM_TIMER: if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
+    case WM_TIMER:
+        if (wp == 2) { float t = std::min(1.f, (GetTickCount() - g_ckFadeT0) / 260.f); SetLayeredWindowAttributes(h, 0, (BYTE)(255 * t), LWA_ALPHA); if (t >= 1) KillTimer(h, 2); return 0; }
+        if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
     case WM_LBUTTONDOWN: PvClose(); return 0;   // a click on the preview ends it
     case WM_DESTROY: KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
     }
@@ -6345,6 +6348,8 @@ struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool
 static std::vector<PvRow> g_pvRows;
 static const wchar_t* PV_POS[10] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"};
 static void PvDestroyScenes();
+static HWND g_pvOld = nullptr;   // the scene being left stays under the new one until it has faded in
+static void PvFlushOld() { if (g_pvOld && IsWindow(g_pvOld)) DestroyWindow(g_pvOld); g_pvOld = nullptr; if (g_pvPanel) KillTimer(g_pvPanel, 5); }
 static void PvClose() {
     if (!g_pvPanel && !g_pvMode) return;
     HWND p = g_pvPanel; g_pvPanel = nullptr;
@@ -6354,6 +6359,7 @@ static void PvClose() {
     if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE);
 }
 static void PvDestroyScenes() {
+    PvFlushOld();
     if (g_clockPrev) DestroyWindow(g_clockPrev);
     if (g_party) DestroyWindow(g_party);   // straight away: a preview doesn't fade out
 }
@@ -6395,10 +6401,9 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
     auto dd = [&](int id, const wchar_t* label) {
         std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
         if (id == 43) {   // colour: the colours themselves
-            add(14, id, label, L"", RectF(pad, y, iw, S(24)));
-            float gap = (iw - S(16) - 9 * S(22)) / 8;
-            for (int n = 0; n < 9; n++) add(16, id, L"", L"", RectF(pad + S(8) + n * (S(22) + gap), y + S(26), S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
-            y += S(24) + S(36); return;
+            add(14, id, label, L"", RectF(pad, y, iw, rh));
+            for (int n = 0; n < 9; n++) add(16, id, L"", L"", RectF(pad + iw - S(6) - 9 * S(18) - 8 * S(6) + n * S(24), y + (rh - S(18)) / 2, S(18), S(18)), CK_ORDER[n] == cur, CK_ORDER[n]);
+            y += rh; return;
         }
         if (o.size() <= 3 && id != 19) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(3) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(20);
@@ -6415,25 +6420,27 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
         if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
     };
     auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
+    auto hdr = [&](const wchar_t* t) { y += S(8); add(17, 0, t, L"", RectF(pad, y, iw, S(22))); y += S(22); };   // a small heading: what the rows below are about
     if (g_pvView == 0) {
-        dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours"); dd(46, L"Position");
-        sw(40, L"Show the date", g_ckDate); sw(41, L"Show what's playing", g_ckNow);
-        if (g_ckNow) dd(47, L"Playing position");
+        hdr(L"Clock face"); dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
+        hdr(L"Show"); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
+        hdr(L"Where"); dd(46, L"Clock"); if (g_ckNow) dd(47, L"What's playing");
+        hdr(L"Pictures");
         {   // pictures for the black screen: a full-screen one and a small one above the clock
-            const wchar_t* sm = g_picFull && !g_picFile.empty() ? (g_picSmall && !g_picFile2.empty() ? L"Full + small" : L"Full-screen") : (g_picSmall && !g_picFile2.empty() ? L"Small" : L"None");
-            add(7, 200, L"Pictures", sm, RectF(pad, y, iw, rh)); y += rh;
+            const wchar_t* sm = g_picFull && !g_picFile.empty() ? (g_picSmall && !g_picFile2.empty() ? L"Background + PiP" : L"Background") : (g_picSmall && !g_picFile2.empty() ? L"PiP" : L"None");
+            add(7, 200, L"Add pictures", sm, RectF(pad, y, iw, rh)); y += rh;
             if (g_pvOpen == 200) {
                 float ix = pad + S(8), iw2 = iw - S(8);
                 auto ind = [&](int kind, int id, const wchar_t* label, const std::wstring& val, bool on = false) { add(kind, id, label, val, RectF(ix, y, iw2, rh), on); y += rh; };
-                ind(6, 59, L"Full-screen picture", g_picFile.empty() ? L"Choose…" : L"Change…");
+                ind(6, 59, L"Background", g_picFile.empty() ? L"Choose…" : L"Change…");
                 if (!g_picFile.empty()) { ind(2, 42, L"Show it", L"", g_picFull); ind(3, 100, L"Brightness", std::to_wstring(g_picDim)); ind(6, 61, L"Remove picture", L"Remove"); }
-                ind(6, 63, L"Small picture", g_picFile2.empty() ? L"Choose…" : L"Change…");
+                ind(6, 63, L"PiP (small picture)", g_picFile2.empty() ? L"Choose…" : L"Change…");
                 if (!g_picFile2.empty()) { ind(2, 43, L"Show it", L"", g_picSmall); ind(6, 65, L"Remove picture", L"Remove"); }
                 y += S(4);
             }
         }
     } else {
-        dd(19, L"Look"); sw(28, L"Show what's playing", g_partyInfo);
+        hdr(L"Party screen"); dd(19, L"Look"); hdr(L"Show"); sw(28, L"What's playing", g_partyInfo);
     }
     const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
     if (!(g_pvView == 0 && tgt == L"*")) {   // the screen it's set to may not be the one being previewed
@@ -6479,6 +6486,8 @@ static void PvRender() {
             FillRound(g, hot ? Color(60, 255, 255, 255) : Color(30, 255, 255, 255), r.r, S(7));
             float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2, d = r.on ? 1.f : -1.f; Pen ap(tx, S(1.6f)); ap.SetLineJoin(LineJoinRound);
             PointF pts[3] = {PointF(cx - S(5), cy - d * S(2.5f)), PointF(cx, cy + d * S(2.5f)), PointF(cx + S(5), cy - d * S(2.5f))}; g.DrawLines(&ap, pts, 3);
+        } else if (r.kind == 17) {   // a section heading
+            Text(g, r.label.c_str(), g_f11, WithAlpha(T.accent, 235), RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
         } else if (r.kind == 14) {   // a label with its options drawn beside or under it
             Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
         } else if (r.kind == 9) {   // one tab of a 2-3 way choice
@@ -6487,7 +6496,7 @@ static void PvRender() {
         } else if (r.kind == 16) {   // one colour
             SolidBrush sb(CkSwatch(r.idx, g_ckColour == 8)); g.FillEllipse(&sb, r.r.X, r.r.Y, r.r.Width, r.r.Height);
             if (r.idx == 8 && g_ckColour != 8) { Pen pp(dim, S(1.5f)); float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2; g.DrawLine(&pp, cx - S(5), cy, cx + S(5), cy); g.DrawLine(&pp, cx, cy - S(5), cx, cy + S(5)); }
-            if (r.on || hot) { Pen rp(r.on ? Color(255, 255, 255, 255) : Color(140, 255, 255, 255), S(1.8f)); g.DrawEllipse(&rp, r.r.X - S(3), r.r.Y - S(3), r.r.Width + S(6), r.r.Height + S(6)); }
+            if (r.on || hot) { Pen rp(r.on ? Color(255, 255, 255, 255) : Color(140, 255, 255, 255), S(1.6f)); g.DrawEllipse(&rp, r.r.X - S(2.5f), r.r.Y - S(2.5f), r.r.Width + S(5), r.r.Height + S(5)); }
         } else if (r.kind == 6) {   // a button on the right of its label
             if (hot) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
             Text(g, r.label.c_str(), g_fName, tx, RectF(r.r.X + S(8), r.r.Y, r.r.Width - S(16), r.r.Height));
@@ -6529,7 +6538,7 @@ static void PvRender() {
 }
 static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
 static int PvHit(int x, int y) {
-    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14) continue; if (x >= r.r.X && x < r.r.X + r.r.Width && y >= r.r.Y && y < r.r.Y + r.r.Height) return i; }
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17) continue; if (x >= r.r.X && x < r.r.X + r.r.Width && y >= r.r.Y && y < r.r.Y + r.r.Height) return i; }
     return -1;
 }
 static void PvSlideTo(int x) {
@@ -6541,10 +6550,11 @@ static void PvStartScene() {   // the preview itself, on the screen Settings is 
         if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ClockPrevProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobClockPrev"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
         if (g_ckNow) MediaStart();
         RECT r = g_pvMonRc;
-        g_clockPrev = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobClockPrev", L"", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_inst, nullptr);
+        g_clockPrev = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"KnobClockPrev", L"", WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, nullptr, nullptr, g_inst, nullptr);
         if (!g_clockPrev) return;
         SetWindowLongPtrW(g_clockPrev, GWLP_USERDATA, ((LONG_PTR)(GetTickCount() % 9409) << 1) | 1);
         SetTimer(g_clockPrev, 1, 1000, nullptr);
+        SetLayeredWindowAttributes(g_clockPrev, 0, 0, LWA_ALPHA); g_ckFadeT0 = GetTickCount(); SetTimer(g_clockPrev, 2, 15, nullptr);   // fades in over whatever was showing
         ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
     } else PartyStart();
     if (g_pvPanel) SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // the panel stays above whichever one just opened
@@ -6555,7 +6565,7 @@ static void PvPick(HWND owner, int id) {   // choose or remove one of the two bl
     std::wstring& dst = id == 59 ? g_picFile : g_picFile2; bool& on = id == 59 ? g_picFull : g_picSmall;
     wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)};
     of.hwndOwner = owner; of.lpstrFilter = L"Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
-    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Full-screen picture for the black screen" : L"Small picture for the black screen";
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Background picture for the black screen" : L"PiP picture for the black screen";
     if (GetOpenFileNameW(&of)) { dst = f; on = true; }
 }
 static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -6570,6 +6580,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int hot = PvHit(x, y); if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
         TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); return 0;
     }
+    case WM_TIMER: if (wp == 5) { KillTimer(h, 5); PvFlushOld(); } return 0;
     case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvDrag && !g_pvSlide) { g_pvHot = -1; PvRender(); } return 0;
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp), i = PvHit(x, y);
@@ -6578,7 +6589,13 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 13) { PvClose(); return 0; }
         if (r.kind == 12) { g_pvHidden = !g_pvHidden; g_pvOpen = -1; PvRender(); return 0; }
         if (r.kind == 10 || r.kind == 11) {
-            int v = r.kind == 11; if (v != g_pvView) { PvDestroyScenes(); g_pvView = v; g_pvOpen = -1; g_pvManual = false; PvStartScene(); PvChanged(); }
+            int v = r.kind == 11;
+            if (v != g_pvView) {
+                PvFlushOld();
+                g_pvOld = v == 1 ? g_clockPrev : g_party;
+                g_pvView = v; g_pvOpen = -1; g_pvManual = false; PvStartScene(); PvChanged();
+                SetTimer(h, 5, 500, nullptr);   // then the old one goes
+            }
             return 0;
         }
         if (r.kind == 9 || r.kind == 16) { PvApply(r.id, r.idx); PvChanged(); return 0; }
@@ -7550,7 +7567,7 @@ static void PaintSettings(HDC hdc) {
                         float ox = x0, ocw = cw, gap = S(10), colW = std::floor((ocw - gap) / 2);
                         float y0 = y, mb0 = mb, yL, mbL;
                         cw = colW;
-                        h4(L"Full-screen picture");
+                        h4(L"Background");
                         btnCard(L"Picture", g_picFile.empty() ? L"None chosen" : nm(g_picFile).c_str(), SK_BUTTON, 59, g_picFile.empty() ? L"Choose…" : L"Change…");
                         if (!g_picFile.empty()) {
                             switchCard(42, L"Show it", L"", g_picFull);
@@ -7567,7 +7584,7 @@ static void PaintSettings(HDC hdc) {
                         }
                         yL = y; mbL = mb;
                         y = y0; mb = mb0; x0 = ox + colW + gap;
-                        h4(L"Small picture");
+                        h4(L"PiP");
                         btnCard(L"Picture", g_picFile2.empty() ? L"None chosen" : nm(g_picFile2).c_str(), SK_BUTTON, 63, g_picFile2.empty() ? L"Choose…" : L"Change…");
                         if (!g_picFile2.empty()) {
                             switchCard(43, L"Show it", L"", g_picSmall);
@@ -7587,7 +7604,7 @@ static void PaintSettings(HDC hdc) {
                     for (auto& n : names) { o.push_back(n); if (n == g_partyScr) cur = (int)o.size() - 1; }
                     ddCard(18, L"Party screen shows on", L"", o, cur, -1);
                 }
-                ddCard(31, L"End the Party screen with", L"Esc only keeps it going when the mouse moves or other keys are pressed", {L"Any key or mouse move", L"Esc only"}, g_partyClose, -1);
+                switchCard(31, L"Only Esc ends the Party screen", L"Off: any key or moving the mouse ends it", g_partyClose != 0);
                 ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]}, g_partyLook, -1);
                 switchCard(28, L"Show what's playing", L"The cover, title and artist, small in a corner", g_partyInfo);
                 btnCard(L"Preview", L"Try the looks with the music; change them live from a panel over the screen", SK_BUTTON, 30, g_pvPanel ? L"Close preview" : L"Preview");
@@ -7983,7 +8000,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 42) g_picFull = !g_picFull;
             else if (it.id == 43) g_picSmall = !g_picSmall;
             else if (it.id == 44) g_ckDrift = g_ckDrift ? 0 : 1;
-            else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
+            else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
             SaveSettings();
             break;
         case SK_LINK:
@@ -8011,9 +8028,9 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (GetOpenFileNameW(&of)) { dst = f; on = true; }
                 };
                 switch (it.id) {
-                case 59: pick(g_picFile, g_picFull, L"Full-screen picture for the black screen"); break;
+                case 59: pick(g_picFile, g_picFull, L"Background picture for the black screen"); break;
                 case 61: g_picFile.clear(); g_picFull = false; break;
-                case 63: pick(g_picFile2, g_picSmall, L"Small picture for the black screen"); break;
+                case 63: pick(g_picFile2, g_picSmall, L"PiP picture for the black screen"); break;
                 case 65: g_picFile2.clear(); g_picSmall = false; break;
                 }
                 SaveSettings();
