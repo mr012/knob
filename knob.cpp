@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.21"
+#define APP_VERSION L"1.43.22"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -1785,22 +1785,29 @@ static std::wstring DdcFile(const wchar_t* name) {   // %LOCALAPPDATA%\Knob\<nam
     CreateDirectoryW(d.c_str(), nullptr);
     return d + L"\\" + name;
 }
-static void DdcLog(const wchar_t* fmt, ...) {   // one line per display call: what was asked, whether it worked, Windows' error code
+static void LogLine(const wchar_t* tag, const wchar_t* buf) {   // one line in knob-log.txt: time, area, what happened
     static CRITICAL_SECTION cs; static bool init = false;
     if (!init) { InitializeCriticalSection(&cs); init = true; }
-    wchar_t buf[600]; va_list ap; va_start(ap, fmt); _vsnwprintf(buf, 599, fmt, ap); va_end(ap); buf[599] = 0;
     SYSTEMTIME t; GetLocalTime(&t);
-    wchar_t line[700]; _snwprintf(line, 699, L"%02d:%02d:%02d.%03d  %s\r\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, buf); line[699] = 0;
-    char u8[2200]; int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), nullptr, nullptr);
+    wchar_t line[800]; _snwprintf(line, 799, L"%02d:%02d:%02d.%03d  %-5s %s\r\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, tag, buf); line[799] = 0;
+    char u8[2600]; int n = WideCharToMultiByte(CP_UTF8, 0, line, -1, u8, sizeof(u8), nullptr, nullptr);
     if (n <= 1) return;
     EnterCriticalSection(&cs);
-    std::wstring f = DdcFile(L"ddc-log.txt");
+    std::wstring f = DdcFile(L"knob-log.txt");
     HANDLE h = CreateFileW(f.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
-        LARGE_INTEGER sz; if (GetFileSizeEx(h, &sz) && sz.QuadPart > 400000) { SetFilePointer(h, 0, nullptr, FILE_BEGIN); SetEndOfFile(h); }   // keep it small: start over
+        LARGE_INTEGER sz; if (GetFileSizeEx(h, &sz) && sz.QuadPart > 600000) { SetFilePointer(h, 0, nullptr, FILE_BEGIN); SetEndOfFile(h); }   // keep it small: start over
         DWORD w; WriteFile(h, u8, n - 1, &w, nullptr); CloseHandle(h);
     }
     LeaveCriticalSection(&cs);
+}
+static void KLog(const wchar_t* tag, const wchar_t* fmt, ...) {
+    wchar_t buf[600]; va_list ap; va_start(ap, fmt); _vsnwprintf(buf, 599, fmt, ap); va_end(ap); buf[599] = 0;
+    LogLine(tag, buf);
+}
+static void DdcLog(const wchar_t* fmt, ...) {   // one line per display call: what was asked, whether it worked, Windows' error code
+    wchar_t buf[600]; va_list ap; va_start(ap, fmt); _vsnwprintf(buf, 599, fmt, ap); va_end(ap); buf[599] = 0;
+    LogLine(L"DDC", buf);
 }
 static bool RawVcp(HANDLE p, BYTE code, DWORD& cur, DWORD& mx, DWORD& err) {   // a raw VCP read with paced retries on errors that can clear
     static const int waits[3] = {100, 300, 1000};
@@ -5572,6 +5579,7 @@ static void PopTimer() {
 static void PopEnd() {   // gone: let go of what only the flyout needed
     KillTimer(g_pop, 1);
     if (g_tbp) { timeEndPeriod(1); g_tbp = false; }
+    KLog(L"FLY", L"gone kind=%d", g_popKind);
     ShowWindow(g_pop, SW_HIDE);
     g_popShown = false; g_popDir = 0; g_popList = false; g_popHot = -1; g_popDrag = -1; g_popTry = false;
     if (g_popLv) { g_popLv = false; LevelsStop(); }
@@ -5580,6 +5588,7 @@ static void PopEnd() {   // gone: let go of what only the flyout needed
 static void PopHide() {
     if (!g_popShown || g_popDir == -1) return;
     if (PopDur() == 0) { PopEnd(); return; }
+    KLog(L"FLY", L"hide kind=%d lift=%d", g_popKind, g_popLift);
     g_popDir = -1; g_popT0 = GetTickCount(); PopTimer();
 }
 static void PopArm() {   // how long it stays: the setting, longer while the mouse is on it; media can stay until closed
@@ -5634,6 +5643,7 @@ static void PopShow(int kind) {
         float tw = std::max(S(60), std::max(MeasureW(LOCK_TXT[k][1], &fLock), MeasureW(LOCK_TXT[k][2], &fLock))) + S(4);
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
+    if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
     g_popW = w; g_popH = hh; g_popKind = kind;
     int mH = (int)S(24), mB = (int)S(44);   // rests low; it only rises above Windows' own volume or brightness bar while that bar is up
     int x = g_fPos == 1 || g_fPos == 4 ? wa.left + mH : g_fPos == 2 || g_fPos == 5 ? wa.right - mH - w : wa.left + (wa.right - wa.left - w) / 2;
@@ -5643,6 +5653,7 @@ static void PopShow(int kind) {
     g_popBottom = !top; g_popWa = wa;
     if (!wasShown) { g_popLift = g_popLiftTo = 0; if (g_popBottom) g_popLift = g_popLiftTo = PopOsdLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
+    KLog(L"FLY", L"show kind=%d %s size=%dx%d at=%d,%d lift=%d pos=%d screen=%d work=%ld..%ld dpi=%u", kind, wasShown ? (sameKind ? L"refresh" : L"swap") : L"new", w, hh, x, y, g_popLift, g_fPos, g_fScreen, wa.top, wa.bottom, dx);
     if (kind == POP_MEDIA && g_fGlow == 4 && !g_popLv) { g_popLv = true; LevelsStart(); }
     if ((kind != POP_MEDIA || g_fGlow != 4) && g_popLv) { g_popLv = false; LevelsStop(); }
     PopArm();
@@ -5659,12 +5670,14 @@ static void PopShow(int kind) {
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
     if (!g_popMedia || g_visible || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) return;   // Settings open behind another window doesn't stop it
     g_popVolT0 = GetTickCount();
+    KLog(L"FLY", L"volume changed -> media flyout");
     PopShow(POP_MEDIA);
 }
 static void PopLockKey(int k, bool on) {   // a lock key changed: show the old state turning into the new one
     if (!g_popLock || !(g_lkKeys & (1 << k))) return;
     g_popLockKey = k; g_popLockOn = on; g_popLockT0 = GetTickCount(); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popLockQ0 = n.QuadPart; }
     if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the animation isn't stepped
+    KLog(L"FLY", L"lock key %d %s", k, on ? L"on" : L"off");
     PopShow(POP_LOCK);
 }
 static void PopClick(int id) {
@@ -5688,10 +5701,16 @@ static void PopClick(int id) {
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintPop(dc); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); DWORD t0 = GetTickCount(); PaintPop(dc); DWORD dt = GetTickCount() - t0; if (dt > 30) KLog(L"FLY", L"slow paint: %lu ms (kind %d)", dt, g_popKind); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: {
         DWORD now = GetTickCount();
+        {   // watch for what went wrong: a window that isn't the size the flyout thinks it is, and ticks that came late
+            static DWORD lastTick = 0, lastMis = 0; RECT wr; GetWindowRect(h, &wr);
+            if ((wr.bottom - wr.top != g_popH || wr.right - wr.left != g_popW) && now - lastMis > 500) { lastMis = now; KLog(L"FLY", L"SIZE MISMATCH window %ldx%ld, flyout %dx%d (kind %d)", wr.right - wr.left, wr.bottom - wr.top, g_popW, g_popH, g_popKind); }
+            if (g_popDir != 0 && lastTick && now - lastTick > 60 && now - lastTick < 2000) KLog(L"FLY", L"hitch: %lu ms between frames while %s", now - lastTick, g_popDir == 1 ? L"arriving" : L"leaving");
+            lastTick = now;
+        }
         if (g_popDir != 0) {
             float t = std::min(1.f, (now - g_popT0) / (float)std::max(1, PopDur()));
             float k = g_popDir == 1 ? 1 - powf(1 - t, 3) : 1 - t * t * t;   // arriving eases out, leaving eases in
@@ -5699,7 +5718,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
         if (g_popBottom && g_popDir != -1) {   // Windows' bar showed up after us: slide up above it, and stay there until this appearance ends
-            { int l = PopOsdLift(); if (l > g_popLiftTo) g_popLiftTo = l; }   // Windows' bar slides in: keep measuring so the flyout ends up clear of it, never on it
+            { int l = PopOsdLift(); if (l > g_popLiftTo) { KLog(L"FLY", L"Windows' bar found: lift %d -> %d", g_popLiftTo, l); g_popLiftTo = l; } }   // Windows' bar slides in: keep measuring so the flyout ends up clear of it, never on it
             if (g_popLift != g_popLiftTo) {
                 int d = g_popLiftTo - g_popLift; g_popLift += (std::abs(d) <= 2 ? d : (int)lroundf(d * 0.35f));
                 if (g_popDir == 0) PopPlace(true, 1);
@@ -5762,6 +5781,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     delete m->cover; delete m;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
+        if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
         if (flip && g_popMedia && !g_visible && !(g_set && GetForegroundWindow() == g_set) && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
     }
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
@@ -7547,7 +7567,7 @@ static void PaintSettings(HDC hdc) {
                 if (n > 1) btnCard(L"Forget all", L"Go back to showing these as not available", SK_BUTTON, 89, L"Forget all");
             }
             btnCard(L"Monitor test", L"Asks each monitor what it supports and tries a harmless write; opens a text file you can send me", SK_BUTTON, 87, L"Run test");
-            btnCard(L"Monitor log", L"Every brightness and contrast call Knob makes, with Windows' answer; change a slider, then open it", SK_BUTTON, 86, L"Open log");
+            btnCard(L"Log", L"What Knob does with flyouts, media and your monitors, with timings and Windows' answers; use it, then open the log and send it to me", SK_BUTTON, 86, L"Open log");
             switchCard(3, L"Restore display brightness", L"Put a monitor back to its last brightness and contrast when it reconnects or the PC wakes", g_restoreBright);
             if (std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal && m.rates.size() > 1; }))
                 switchCard(26, L"Lower refresh rate on battery", L"The laptop screen drops to 60 Hz on battery to last longer, and goes back to its highest when you plug in", g_rateBat, 9);
@@ -8144,7 +8164,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (it.id == 42) PvOpen(0);
             if (it.id == 70) ReportProblem();
             if (it.id == 87) { InterlockedExchange(&g_bProbeReq, 1); SetEvent(g_bEvent); g_dispStatus = L"Testing the monitors, this takes a few seconds…"; }
-            if (it.id == 86) { std::wstring f = DdcFile(L"ddc-log.txt"); ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
+            if (it.id == 86) { std::wstring f = DdcFile(L"knob-log.txt"); ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
             if (it.id == 89 || (it.id >= 90 && it.id < 120)) {
                 EnterCriticalSection(&g_bcs);
                 if (it.id == 89) g_sendOnly.clear();
@@ -8711,7 +8731,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_TAB: SetTab(ht.idx); return 0;
         case H_MICALL: MicToggleMute(); break;
         case H_UPDATE: StartUpdate(); break;
-        case H_VERSION: g_updStatus = L"Checking\u2026"; CheckForUpdates(); OpenSettings(SP_ABOUT, false); return 0;   // the About page, and look for an update right away
+        case H_VERSION: KLog(L"APP", L"footer clicked: About + update check"); g_updStatus = L"Checking\u2026"; CheckForUpdates(); OpenSettings(SP_ABOUT, false); return 0;   // the About page, and look for an update right away
         case H_DELAYCHIP: g_delayOpen = ht.idx; break;
         case H_DLMINUS: case H_DLPLUS:
             NudgeDelay(g_delayOpen, ht.h == H_DLPLUS ? 5 : -5); SaveSettings();
@@ -8954,6 +8974,12 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     RunFlagStart();
     if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy (and drop the old LiteMix entry)
     LoadTheme();
+    {   // first lines of every run: which Knob, which Windows
+        typedef LONG (WINAPI* RtlGetVer)(OSVERSIONINFOW*); OSVERSIONINFOW ov = {sizeof(ov)};
+        HMODULE nt = GetModuleHandleW(L"ntdll.dll"); RtlGetVer rv = nt ? (RtlGetVer)GetProcAddress(nt, "RtlGetVersion") : nullptr;
+        if (rv) rv(&ov);
+        KLog(L"APP", L"---- Knob " APP_VERSION L" started; Windows %lu.%lu build %lu; %d monitors; dpi %u", ov.dwMajorVersion, ov.dwMinorVersion, ov.dwBuildNumber, GetSystemMetrics(SM_CMONITORS), GetDpiForSystem());
+    }
     AllowDarkMenus();
     ApplyDpi(GetDpiForSystem());
     if (g_keepAwake) ApplyKeepAwake();
