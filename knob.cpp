@@ -43,6 +43,7 @@
 #include <dxgi1_2.h>
 #include <algorithm>
 #include <cstdarg>
+#include <mmsystem.h>
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
@@ -56,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.9"
+#define APP_VERSION L"1.43.10"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5124,6 +5125,8 @@ static int g_popSlide = 0;               // pixels it travels while arriving / l
 static bool g_popShown = false, g_popHover = false, g_popGlass = false, g_popList = false, g_popLv = false;
 static int g_popHot = -1, g_popDrag = -1; static float g_popSeek = 0;   // g_popDrag 7: dragging the progress bar
 static int g_popLockKey = 0; static bool g_popLockOn = false; static DWORD g_popLockT0 = 0;
+static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation clock (high resolution) and the 1 ms timer period it asks for
+static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); return (float)((double)(n.QuadPart - q0) / (double)f.QuadPart); }
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
 static Canvas g_cvPop;
 static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the cover, very blurred (and faded upwards), built once per cover
@@ -5437,11 +5440,10 @@ static void PaintPop(HDC hdc) {
             cover(RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(7), false);
             textCol(m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false);
         } else if (g_popKind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
-            float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = (GetTickCount() - g_popLockT0) / 1000.f, ta = std::max(0.f, t - 0.05f * sp);   // sp: follows the Animation time, never slower than before
+            float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
             bool still = g_fAnimMs == 0;
-            auto backOut = [](float x) { x = std::max(0.f, std::min(1.f, x)); float c1 = 1.70158f, c3 = c1 + 1; return 1 + c3 * powf(x - 1, 3) + c1 * powf(x - 1, 2); };
-            auto easeIO = [](float x) { x = std::max(0.f, std::min(1.f, x)); return x < .5f ? 4 * x * x * x : 1 - powf(-2 * x + 2, 3) / 2; };
-            float ks = still ? 1 : backOut(ta / (0.32f * sp)), kt = still ? 1 : easeIO(ta / (0.2f * sp)), kb = still ? 1 : easeIO(ta / (0.24f * sp));
+            auto easeOut = [](float x) { x = std::max(0.f, std::min(1.f, x)); return 1 - powf(1 - x, 3); };
+            float ks = still ? 1 : easeOut(t / (0.2f * sp)), kt = still ? 1 : easeOut(t / (0.16f * sp)), kb = still ? 1 : easeOut(t / (0.2f * sp));
             bool on = g_popLockOn;
             {   // the lock, 20 x 22 units
                 float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
@@ -5464,7 +5466,7 @@ static void PaintPop(HDC hdc) {
                 StringFormat sf; sf.SetAlignment(StringAlignmentCenter); SolidBrush b(WithAlpha(T.t1, (int)(T.t1.GetA() * alpha)));
                 g.DrawString(s, -1, &fLock, RectF(tx, ty + dy - S(1), tw, S(20)), &sf, &b);
             };
-            word(was, 1 - kt, -S(5) * kt); word(now, kt, S(5) * (1 - kt));
+            word(was, 1 - std::min(1.f, kt * 2), 0); word(now, std::max(0.f, kt * 2 - 1), 0);   // the old words fade out, then the new ones fade in; nothing moves
             float bw0 = on ? S(36) : S(60), bw1 = on ? S(60) : S(36), bwv = bw0 + (bw1 - bw0) * kb;
             Color off = WithAlpha(T.t3, T.t3.GetA() / 2), onc = T.accent;
             Color from = on ? off : onc, to = on ? onc : off;
@@ -5504,11 +5506,12 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     if (!g_popGlass) SetLayeredWindowAttributes(g_pop, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, k))), LWA_ALPHA);
 }
 static void PopTimer() {
-    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 700) || g_popDrag >= 0 ? 15 : PopAnimatedGlow() ? 33 : 250;
+    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popBottom && g_popLiftTo == 0 && GetTickCount() - g_popT0 < 1500) || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 ? 8 : PopAnimatedGlow() ? 33 : 250;
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
     KillTimer(g_pop, 1);
+    if (g_tbp) { timeEndPeriod(1); g_tbp = false; }
     ShowWindow(g_pop, SW_HIDE);
     g_popShown = false; g_popDir = 0; g_popList = false; g_popHot = -1; g_popDrag = -1; g_popTry = false;
     if (g_popLv) { g_popLv = false; LevelsStop(); }
@@ -5572,7 +5575,7 @@ static void PopShow(int kind) {
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
     g_popW = w; g_popH = hh; g_popKind = kind;
-    int mH = (int)S(24), mB = (int)S(g_fPos == 0 ? 100 : 44);   // bottom centre sits above Windows' own volume and brightness bar
+    int mH = (int)S(24), mB = (int)S(44);   // rests low; it only rises above Windows' own volume or brightness bar while that bar is up
     int x = g_fPos == 1 || g_fPos == 4 ? wa.left + mH : g_fPos == 2 || g_fPos == 5 ? wa.right - mH - w : wa.left + (wa.right - wa.left - w) / 2;
     bool top = g_fPos >= 3;
     int y = top ? wa.top + mH : wa.bottom - mB - hh;
@@ -5594,13 +5597,14 @@ static void PopShow(int kind) {
     InvalidateRect(g_pop, nullptr, FALSE);
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
-    if (!g_popMedia || g_visible || g_set || !MediaCur()) return;
+    if (!g_popMedia || g_visible || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) return;   // Settings open behind another window doesn't stop it
     g_popVolT0 = GetTickCount();
     PopShow(POP_MEDIA);
 }
 static void PopLockKey(int k, bool on) {   // a lock key changed: show the old state turning into the new one
     if (!g_popLock || !(g_lkKeys & (1 << k))) return;
-    g_popLockKey = k; g_popLockOn = on; g_popLockT0 = GetTickCount();
+    g_popLockKey = k; g_popLockOn = on; g_popLockT0 = GetTickCount(); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popLockQ0 = n.QuadPart; }
+    if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the animation isn't stepped
     PopShow(POP_LOCK);
 }
 static void PopClick(int id) {
@@ -5643,7 +5647,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         PopTimer();
-        if (g_popDir == 0 || PopAnimatedGlow() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 700)) InvalidateRect(h, nullptr, FALSE);   // sliding in or out only moves the window: its picture is already there
+        if (g_popDir == 0 || PopAnimatedGlow() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) InvalidateRect(h, nullptr, FALSE);   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
     case WM_MOUSEMOVE: {
@@ -5698,7 +5702,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     delete m->cover; delete m;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
-        if (flip && g_popMedia && !g_visible && !g_set && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
+        if (flip && g_popMedia && !g_visible && !(g_set && GetForegroundWindow() == g_set) && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
     }
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
     if (g_ckNow && g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
