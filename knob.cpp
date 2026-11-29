@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.11"
+#define APP_VERSION L"1.43.12"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -159,6 +159,8 @@ static bool g_partyInfo = true;         // the cover, title and artist small in 
 static bool g_rateBat = false;          // the laptop screen drops to 60 Hz on battery and goes back to its highest on power
 // flyouts (Settings › Flyouts): off until you switch them on, so they never double up with another flyout app
 static bool g_popMedia = false, g_popNext = false, g_popLock = false;
+static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), used when the colour is 8
+static const int CK_ORDER[9] = {0, 1, 2, 4, 5, 6, 7, 3, 8};   // swatches left to right: a few common colours, the Windows accent, then the colour picker
 static bool g_coverOnline = true;   // look a song up online when its player gives no cover
 static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;   // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 0, g_fGlow = 1, g_lkKeys = 15;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8
@@ -372,7 +374,7 @@ static void LoadSettings() {
         auto gi = [&](const wchar_t* k, int d, int lo, int hi) { return std::max(lo, std::min(hi, (int)GetPrivateProfileIntW(L"main", k, d, g_iniPath.c_str()))); };
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
         g_offDelay = gi(L"offdelay", 0, 0, 4); g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
-        g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9);   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 3); g_ckHour = gi(L"ckhour", 0, 0, 2);
+        g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9);   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); g_ckHour = gi(L"ckhour", 0, 0, 2);
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
@@ -453,7 +455,7 @@ static void SaveSettingsImpl() {
     {
         auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
         wi(L"offdelay", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
-        wi(L"ckstyle", g_ckStyle); wi(L"cksize", g_ckSize); wi(L"ckbright", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
+        wi(L"ckstyle", g_ckStyle); wi(L"cksize", g_ckSize); wi(L"ckbright", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
@@ -6207,6 +6209,17 @@ static void DrawDimmed(Graphics& g, Gdiplus::Bitmap* b, RectF dst, float k) {   
     ImageAttributes ia; ia.SetColorMatrix(&cm); ia.SetWrapMode(WrapModeTileFlipXY);
     g.DrawImage(b, dst, 0, 0, (float)b->GetWidth(), (float)b->GetHeight(), UnitPixel, &ia);
 }
+static Color CkSwatch(int v, bool picked) {   // the colour a swatch shows (3 is the accent, 8 the picker: its own colour once picked)
+    switch (v) { case 0: return Color(255, 200, 200, 200); case 1: return Color(255, 255, 199, 140); case 2: return Color(255, 184, 217, 255);
+    case 4: return Color(255, 255, 112, 112); case 5: return Color(255, 126, 224, 148); case 6: return Color(255, 188, 150, 255); case 7: return Color(255, 255, 150, 205); case 3: return T.accent; }
+    return picked ? Color(255, GetRValue(g_ckCustom), GetGValue(g_ckCustom), GetBValue(g_ckCustom)) : Color(255, 70, 70, 74);
+}
+static bool PickCustomColour(HWND owner) {
+    static COLORREF cust[16]; CHOOSECOLORW cc = {sizeof(cc)};
+    cc.hwndOwner = owner; cc.rgbResult = g_ckCustom; cc.lpCustColors = cust; cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (!ChooseColorW(&cc)) return false;
+    g_ckCustom = (int)cc.rgbResult; return true;
+}
 static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool preview) {   // the whole black screen: picture, clock, what's playing. Also drawn small for the preview in Settings
     {
         g.Clear(Color(255, 0, 0, 0)); g.SetTextRenderingHint(preview ? TextRenderingHintAntiAlias : TextRenderingHintAntiAliasGridFit); g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -6216,6 +6229,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         float cr = 1, cg = 1, cb = 1;
         if (g_ckColour == 1) { cr = 1.f; cg = 0.78f; cb = 0.55f; }
         else if (g_ckColour == 2) { cr = 0.72f; cg = 0.85f; cb = 1.f; }
+        else if (g_ckColour >= 4 && g_ckColour <= 8) { Color a = CkSwatch(g_ckColour, true); float m = std::max(1.f, (float)std::max(a.GetR(), std::max(a.GetG(), a.GetB()))); cr = a.GetR() / m; cg = a.GetG() / m; cb = a.GetB() / m; }
         else if (g_ckColour == 3) { Color a = T.accent; float m = std::max(1.f, (float)std::max(a.GetR(), std::max(a.GetG(), a.GetB()))); cr = a.GetR() / m; cg = a.GetG() / m; cb = a.GetB() / m; }
         auto tone = [&](float k) { return Color(255, (BYTE)(cr * lev * k * 255), (BYTE)(cg * lev * k * 255), (BYTE)(cb * lev * k * 255)); };
         static const float driftK[2] = {0.f, 0.035f};
@@ -6364,7 +6378,7 @@ static int PvCur(int id) {
     return 0;
 }
 static void PvApply(int id, int k) {   // the same choices Settings makes
-    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) g_ckColour = k; else if (id == 44) g_ckHour = k;
+    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { if (k == 8 && !PickCustomColour(g_pvPanel)) return; g_ckColour = k; } else if (id == 44) g_ckHour = k;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
     else if (id == 47) g_npPos = k; else if (id == 19) g_partyLook = k;
     SaveSettings();
@@ -6381,9 +6395,10 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
     auto dd = [&](int id, const wchar_t* label) {
         std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
         if (id == 43) {   // colour: the colours themselves
-            add(14, id, label, L"", RectF(pad, y, iw, rh));
-            for (int i = 0; i < 4; i++) add(16, id, L"", L"", RectF(pad + iw - S(4) - (4 - i) * S(28) + S(2), y + (rh - S(22)) / 2, S(22), S(22)), i == cur, i);
-            y += rh; return;
+            add(14, id, label, L"", RectF(pad, y, iw, S(24)));
+            float gap = (iw - S(16) - 9 * S(22)) / 8;
+            for (int n = 0; n < 9; n++) add(16, id, L"", L"", RectF(pad + S(8) + n * (S(22) + gap), y + S(26), S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
+            y += S(24) + S(36); return;
         }
         if (o.size() <= 3) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(3) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(20);
@@ -6470,8 +6485,8 @@ static void PvRender() {
             FillRound(g, r.on ? WithAlpha(T.accent, 230) : (hot ? Color(44, 255, 255, 255) : Color(24, 255, 255, 255)), r.r, S(7));
             Text(g, r.label.c_str(), g_f11, r.on ? Color(255, 255, 255, 255) : tx, r.r, StringAlignmentCenter);
         } else if (r.kind == 16) {   // one colour
-            static const Color sc[3] = {Color(255, 200, 200, 200), Color(255, 255, 199, 140), Color(255, 184, 217, 255)};
-            SolidBrush sb(r.idx < 3 ? sc[r.idx] : T.accent); g.FillEllipse(&sb, r.r.X, r.r.Y, r.r.Width, r.r.Height);
+            SolidBrush sb(CkSwatch(r.idx, g_ckColour == 8)); g.FillEllipse(&sb, r.r.X, r.r.Y, r.r.Width, r.r.Height);
+            if (r.idx == 8 && g_ckColour != 8) { Pen pp(dim, S(1.5f)); float cx = r.r.X + r.r.Width / 2, cy = r.r.Y + r.r.Height / 2; g.DrawLine(&pp, cx - S(5), cy, cx + S(5), cy); g.DrawLine(&pp, cx, cy - S(5), cx, cy + S(5)); }
             if (r.on || hot) { Pen rp(r.on ? Color(255, 255, 255, 255) : Color(140, 255, 255, 255), S(1.8f)); g.DrawEllipse(&rp, r.r.X - S(3), r.r.Y - S(3), r.r.Width + S(6), r.r.Height + S(6)); }
         } else if (r.kind == 6) {   // a button on the right of its label
             if (hot) FillRound(g, Color(20, 255, 255, 255), r.r, S(7));
@@ -6601,7 +6616,7 @@ static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in 
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
     SYSTEMTIME st; GetLocalTime(&st); MSess* m = MediaCur();
     wchar_t kb[160]; swprintf(kb, 160, L"%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", pw, ph, g_ckStyle, g_ckSize, g_ckBright, g_ckColour, g_ckHour, g_ckPos, g_ckDate, g_ckNow, g_picFull, g_picSmall, g_picDim, (int)st.wHour, (int)st.wMinute, g_coverGen, (int)g_scale, 0);
-    std::wstring k = kb; k += L"|" + std::to_wstring(g_npPos) + L"|" + std::to_wstring(g_ckDrift) + L"|" + g_picFile + L"|" + g_picFile2 + L"|" + (g_ckNow && m ? m->title : L"");
+    std::wstring k = kb; k += L"|" + std::to_wstring(g_ckCustom) + L"|" + std::to_wstring(g_npPos) + L"|" + std::to_wstring(g_ckDrift) + L"|" + g_picFile + L"|" + g_picFile2 + L"|" + (g_ckNow && m ? m->title : L"");
     if (!bmp || k != key) {
         delete bmp; bmp = new Gdiplus::Bitmap(pw, ph, PixelFormat32bppPARGB); key = k;
         int sw = std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh = std::max(450, GetSystemMetrics(SM_CYSCREEN));
@@ -7104,14 +7119,16 @@ static void PaintSettings(HDC hdc) {
         };
         auto ddCard = [&](int id, const wchar_t* t, const wchar_t* d, const std::vector<std::wstring>& opts, int cur, int newBit) {
             if (id == 43) {   // the clock colour: the colours themselves
-                RectF r; auto draw = cardStart(t, d, S(4 * 26 + 3 * 10), newBit, r); draw(r, card);
-                Color sc[4] = {Color(255, 200, 200, 200), Color(255, 255, 199, 140), Color(255, 184, 217, 255), T.accent};
-                for (int i = 0; i < 4; i++) {
-                    RectF c(r.X + r.Width - S(18) - S(4 * 26 + 3 * 10) + i * S(36), r.Y + r.Height / 2 - S(13), S(26), S(26));
-                    add(SK_DDOPT, id * 100 + i, c);
-                    SolidBrush sb(sc[i]); g.FillEllipse(&sb, c.X, c.Y, c.Width, c.Height);
-                    if (cur == i) { Pen rp(T.t1, S(2.f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
-                    else if (isHover(SK_DDOPT, id * 100 + i)) { Pen rp(T.t3, S(1.5f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
+                float tot = 9 * S(26) + 8 * S(8);
+                RectF r; auto draw = cardStart(t, d, tot, newBit, r); draw(r, card);
+                for (int n = 0; n < 9; n++) {
+                    int v = CK_ORDER[n];
+                    RectF c(r.X + r.Width - S(18) - tot + n * S(34), r.Y + r.Height / 2 - S(13), S(26), S(26));
+                    add(SK_DDOPT, id * 100 + v, c);
+                    SolidBrush sb(CkSwatch(v, cur == 8)); g.FillEllipse(&sb, c.X, c.Y, c.Width, c.Height);
+                    if (v == 8 && cur != 8) { Pen pp(T.t2, S(1.6f)); g.DrawLine(&pp, c.X + S(8), c.Y + S(13), c.X + S(18), c.Y + S(13)); g.DrawLine(&pp, c.X + S(13), c.Y + S(8), c.X + S(13), c.Y + S(18)); }
+                    if (cur == v) { Pen rp(T.t1, S(2.f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
+                    else if (isHover(SK_DDOPT, id * 100 + v)) { Pen rp(T.t3, S(1.5f)); g.DrawEllipse(&rp, c.X - S(3), c.Y - S(3), c.Width + S(6), c.Height + S(6)); }
                 }
                 cardEnd(r); return;
             }
@@ -7929,6 +7946,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 int* v[8] = {&g_ckStyle, &g_ckSize, &g_ckBright, &g_ckColour, &g_ckHour, &g_picDim, nullptr, &g_npPos};
                 if (dd == 40) g_ckStyle = k == 2 ? 3 : k;
                 else if (dd == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
+                else if (dd == 43) { if (k != 8 || PickCustomColour(h)) g_ckColour = k; }
                 else *v[dd - 40] = k;
                 SaveSettings();
             }
