@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.44"
+#define APP_VERSION L"1.43.45"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -7722,7 +7722,8 @@ static void PaintSettings(HDC hdc) {
             bool seg = id != 1 && id != 17 && id != 18 && id != 19 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
             float segW2 = 0;
             if (seg) { segW2 = S(6) + S(2) * (opts.size() - 1); for (auto& o : opts) segW2 += std::max(S(64), S(20) + tw(o.c_str(), &fDesc600)); if (segW2 > S(400)) seg = false; }
-            RectF r; auto draw = cardStart(t, d, seg ? segW2 : S(210), newBit, r); draw(r, card);
+            float bw = S(210); { float mw = 0; for (auto& o : opts) mw = std::max(mw, tw(o.c_str(), &fDesc)); bw = std::min(S(210), std::max(S(110), mw + S(50))); bw = std::min(bw, std::max(S(110), cw * 0.5f)); }   // as wide as its longest choice, so the label keeps its room
+            RectF r; auto draw = cardStart(t, d, seg ? segW2 : bw, newBit, r); draw(r, card);
             if (seg) {
                 RectF box(r.X + r.Width - S(18) - segW2, r.Y + r.Height / 2 - S(16), segW2, S(32));
                 FillRound(g, T.subtle, box, S(8));
@@ -7738,7 +7739,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r); return;
             }
-            RectF b(r.X + r.Width - S(18) - S(210), r.Y + r.Height / 2 - S(16), S(210), S(32));
+            RectF b(r.X + r.Width - S(18) - bw, r.Y + r.Height / 2 - S(16), bw, S(32));
             ddButton(id, b, cur >= 0 && cur < (int)opts.size() ? opts[cur] : L"", opts, cur);
             cardEnd(r);
         };
@@ -8072,7 +8073,6 @@ static void PaintSettings(HDC hdc) {
                         ddCard(44, L"Hours", L"", {L"12-hour", L"24-hour"}, g_ckHour == 2 ? 1 : 0, -1);
                         ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_ckDrift ? 9 : g_ckPos, -1);
                         switchCard(40, L"Show the date", L"", g_ckDate);
-                        switchCard(41, L"Show what's playing", L"", g_ckNow);
                         float yEnd = y, mbEnd = mb;
                         x0 = ox; cw = ocw;
                         float pwid = lw - S(28), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = pwid * sh0 / sw0;
@@ -8119,6 +8119,7 @@ static void PaintSettings(HDC hdc) {
                         }
                         picRow(L"PiP", L"A small picture that stays with the clock, above it or beside it", g_picFile2, 63, 65, 43, g_picSmall, 67);
                         ddCard(49, L"Position", L"", {L"Above", L"Left", L"Right", L"Free"}, g_pipPos, -1);
+                        switchCard(41, L"What's playing", L"", g_ckNow);
                         if (g_ckNow) ddCard(47, L"Playing at", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_npPos, -1);
                     }
                         float yL = y, mbL = mb; x0 = ox; cw = ocw;
