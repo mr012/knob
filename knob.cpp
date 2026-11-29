@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.30"
+#define APP_VERSION L"1.43.31"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5205,7 +5205,7 @@ static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change
 static HWND g_pop = nullptr;
 static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1 arriving, -1 leaving, 0 resting
 static DWORD g_popT0 = 0, g_popHideAt = 0;
-static int g_popLift = 0, g_popLiftTo = 0; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
+static int g_popLift = 0, g_popLiftTo = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
 static bool g_popShown = false, g_popHover = false, g_popGlass = false, g_popList = false, g_popLv = false;
@@ -5460,7 +5460,7 @@ static void PaintPop(HDC hdc) {
             };
             bool playing = m->status == 4;
             auto volPill = [&](float rightEdge, float y) {   // after a volume change: the speaker and its level, for a moment
-                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popLiftTo > 0) return;   // Windows' own volume bar is up: one volume indicator is enough
+                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen) return;   // Windows' own volume bar is up: one volume indicator is enough
                 int di = DefaultOut(); if (di < 0) return;
                 bool mu = g_out[di].mute; int pc = (int)lround(g_out[di].level * 100);
                 std::wstring t = mu ? L"Mute" : std::to_wstring(pc);
@@ -5605,6 +5605,9 @@ static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' 
     if (!top) return 0;
     return (int)std::max<long>(0, g_popAt.y + g_popH - (top - (int)S(14)));
 }
+static int PopFixedLift() {   // bottom flyouts rest a fixed distance up, clear of where Windows' own volume bar appears
+    return (int)std::max<long>(0, g_popAt.y + g_popH - (g_popWa.bottom - (int)S(84)));
+}
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
     SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy - g_popLift, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
@@ -5689,7 +5692,7 @@ static void PopShow(int kind) {
     int y = top ? wa.top + mH : wa.bottom - mB - hh;
     g_popAt = POINT{x, y}; g_popSlide = (int)S(20) * (top ? -1 : 1);
     g_popBottom = !top; g_popWa = wa;
-    if (!wasShown) { g_popLift = g_popLiftTo = 0; if (g_popBottom) g_popLift = g_popLiftTo = PopOsdLift(); }   // already there when the flyout opens: just sit above it
+    if (!wasShown) { g_popLift = g_popLiftTo = 0; g_popOsdSeen = false; if (g_popBottom) g_popLift = g_popLiftTo = PopFixedLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
     KLog(L"FLY", L"show kind=%d %s size=%dx%d at=%d,%d lift=%d pos=%d screen=%d work=%ld..%ld dpi=%u", kind, wasShown ? (sameKind ? L"refresh" : L"swap") : L"new", w, hh, x, y, g_popLift, g_fPos, g_fScreen, wa.top, wa.bottom, dx);
     if (kind == POP_MEDIA && g_fGlow == 4 && !g_popLv) { g_popLv = true; LevelsStart(); }
@@ -5758,13 +5761,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PopPlace(false, k);
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
-        if (g_popBottom && g_popDir != -1) {   // Windows' bar showed up after us: slide up above it, and stay there until this appearance ends
-            { int l = PopOsdLift(); if (l > g_popLiftTo) { KLog(L"FLY", L"Windows' bar found: lift %d -> %d", g_popLiftTo, l); g_popLiftTo = l; } }   // Windows' bar slides in: keep measuring so the flyout ends up clear of it, never on it
-            if (g_popLift != g_popLiftTo) {
-                int d = g_popLiftTo - g_popLift; g_popLift += (std::abs(d) <= 2 ? d : (int)lroundf(d * 0.35f));
-                if (g_popDir == 0) PopPlace(true, 1);
-            }
-        }
+        if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         PopTimer();
         if (g_popDir == 0 || PopAnimatedGlow() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) InvalidateRect(h, nullptr, FALSE);   // sliding in or out only moves the window: its picture is already there
