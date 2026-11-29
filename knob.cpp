@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.38"
+#define APP_VERSION L"1.43.39"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -1086,6 +1086,14 @@ static IAudioClient* ActivateProcessLoopback(DWORD pid) {
     return ac;
 }
 
+static void KLog(const wchar_t* tag, const wchar_t* fmt, ...);
+static void JoinRouter(RouterCtx* r) {   // wait for a copy of the sound to let go of its speakers; a thread that is still busy keeps its data (freeing it under the thread would crash)
+    if (r->thread) {
+        if (WaitForSingleObject(r->thread, 5000) == WAIT_TIMEOUT) { KLog(L"MIX", L"a copy didn't stop in 5 s; leaving it to finish"); return; }
+        CloseHandle(r->thread);
+    }
+    delete r;
+}
 static DWORD WINAPI RouterProc(LPVOID p) {
     RouterCtx* ctx = (RouterCtx*)p;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -1124,9 +1132,10 @@ static DWORD WINAPI RouterProc(LPVOID p) {
             o.delayFrames = (UINT32)((UINT64)rate * std::max(0, std::min(2000, t.delayMs)) / 1000);
             o.q.reserve((size_t)(o.delayFrames + rate) * fb);   // room for a second of audio, so it rarely has to grow
             o.q.assign((size_t)o.delayFrames * fb, 0);   // start the delay line full of silence
-            if (SUCCEEDED(d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&o.ac)) &&
-                SUCCEEDED(o.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-                                           2000000, 0, wf, nullptr)) &&
+            HRESULT hra = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&o.ac), hri = E_FAIL;
+            if (SUCCEEDED(hra)) hri = o.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, wf, nullptr);
+            if (FAILED(hra) || FAILED(hri)) KLog(L"MIX", L"speaker %d wouldn't open: activate 0x%08lX, initialise 0x%08lX", ti, (unsigned long)hra, (unsigned long)hri);
+            if (SUCCEEDED(hra) && SUCCEEDED(hri) &&
                 SUCCEEDED(o.ac->GetBufferSize(&o.buf)) &&
                 SUCCEEDED(o.ac->GetService(__uuidof(IAudioRenderClient), (void**)&o.rc))) {
                 BYTE* dst = nullptr;
@@ -1158,12 +1167,12 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 }
                 cc->ReleaseBuffer(fr);
             }
-            if (FAILED(hr)) break;
+            if (FAILED(hr)) { KLog(L"MIX", L"the capture stopped: 0x%08lX", (unsigned long)hr); break; }
             // 2) render: feed each output from its delay line
             for (auto& o : outs) {
                 if (o.dead) continue;
                 UINT32 pad = 0;
-                if (FAILED(o.ac->GetCurrentPadding(&pad))) { o.dead = true; continue; }
+                { HRESULT hp = o.ac->GetCurrentPadding(&pad); if (FAILED(hp)) { KLog(L"MIX", L"speaker %d went away: 0x%08lX", o.ti, (unsigned long)hp); o.dead = true; continue; } }
                 UINT32 queued = (UINT32)((o.q.size() - o.head) / fb);
                 if (queued > o.delayFrames + driftFrames) {   // this device runs slow: drop the oldest audio to stay in sync
                     o.head += (size_t)(queued - o.delayFrames - preFrames) * fb;
@@ -1197,9 +1206,9 @@ static DWORD WINAPI RouterProc(LPVOID p) {
 static void StopRouter() {
     if (!g_router) return;
     InterlockedExchange(&g_router->stop, 1);
-    if (g_router->thread) { WaitForSingleObject(g_router->thread, 3000); CloseHandle(g_router->thread); }
-    delete g_router;
+    JoinRouter(g_router);
     g_router = nullptr;
+    Sleep(150);   // Windows needs a moment to free the speakers' streams before they're opened again
 }
 
 static volatile LONG g_calibrating = 0;
@@ -1212,7 +1221,8 @@ static int DelayFor(const std::wstring& id) {   // how far a speaker is held bac
 static void RestartAppRouters() {
     if (g_demo) return;
     for (auto* r : g_appRouters) InterlockedExchange(&r->stop, 1);
-    for (auto* r : g_appRouters) { if (r->thread) { WaitForSingleObject(r->thread, 3000); CloseHandle(r->thread); } delete r; }
+    for (auto* r : g_appRouters) JoinRouter(r);
+    if (!g_appRouters.empty()) Sleep(150);
     g_appRouters.clear();
     if (!ProcLoopbackOk()) return;
     int di = DefaultOut();
@@ -1240,7 +1250,7 @@ static std::map<std::wstring, std::vector<std::wstring>> g_micRoutes;   // mic i
 static std::vector<RouterCtx*> g_micRouters;
 static void StopMicRouters() {
     for (auto* r : g_micRouters) InterlockedExchange(&r->stop, 1);
-    for (auto* r : g_micRouters) { if (r->thread) { WaitForSingleObject(r->thread, 3000); CloseHandle(r->thread); } delete r; }
+    for (auto* r : g_micRouters) JoinRouter(r);
     g_micRouters.clear();
 }
 static void RestartMicRouters() {
