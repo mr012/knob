@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.24"
+#define APP_VERSION L"1.43.25"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -161,7 +161,7 @@ static bool g_partyInfo = true;         // the cover, title and artist small in 
 static bool g_rateBat = false;          // the laptop screen drops to 60 Hz on battery and goes back to its highest on power
 // flyouts (Settings › Flyouts): off until you switch them on, so they never double up with another flyout app
 static bool g_popMedia = false, g_popNext = false, g_popLock = false;
-static bool g_ckShift = true;   // pixel shift: everything on the black screen creeps a few pixels over the hour, even at a fixed position
+static const bool g_ckShift = true;   // pixel shift: everything on the black screen creeps a few pixels over the hour, even at a fixed position
 static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), used when the colour is 8
 static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to right: three plain colours, the Windows accent, then the colour picker
 static bool g_coverOnline = true;   // look a song up online when its player gives no cover
@@ -378,7 +378,7 @@ static void LoadSettings() {
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
         { int od = gi(L"offdelay2", -1, -1, 6); if (od < 0) { int old = gi(L"offdelay", 0, 0, 4); static const int mapOld[5] = {0, 3, 4, 5, 6}; od = mapOld[old]; } g_offDelay = od; } g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
         g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksize", 1, 0, 2); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 2); g_pipRound = gi(L"piprnd", 20, 0, 50);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 100, 400); g_picX[q] = gi(kx, 0, -100, 100); g_picY[q] = gi(ky, 0, -100, 100); }   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckShift = gi(L"ckshift", 1, 0, 1) != 0; g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 100, 400); g_picX[q] = gi(kx, 0, -100, 100); g_picY[q] = gi(ky, 0, -100, 100); }   // the old "Small" style is Light at the small size g_ckBright = gi(L"ckbright", 0, 0, 2); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
@@ -459,7 +459,7 @@ static void SaveSettingsImpl() {
     {
         auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
         wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
-        wi(L"ckstyle", g_ckStyle); wi(L"cksize", g_ckSize); wi(L"ckbright", g_ckBright); wi(L"ckshift", g_ckShift); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
+        wi(L"ckstyle", g_ckStyle); wi(L"cksize", g_ckSize); wi(L"ckbright", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); wi(kx, g_picX[q]); wi(ky, g_picY[q]); } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
@@ -5843,6 +5843,10 @@ static void PartyEnd() {
     if (!g_party || g_pDir == -1) return;
     g_pDir = -1; g_pT0 = GetTickCount();
 }
+static void PixelShiftAt(float w, float& dx, float& dy) {   // the slow, whole-pixel creep every always-on screen gets; never more than ~0.6% of the width
+    double mn = (double)time(nullptr) / 60.0; float A = std::max(4.f, w * 0.006f);
+    dx = roundf(A * (float)sin(mn * 6.2831853 / 97.0)); dy = roundf(A * (float)sin(mn * 6.2831853 / 61.0 + 1.3));
+}
 static void PartyInfoBitmap() {   // the cover, title and artist for the corner, drawn once per song with GDI+
     MSess* m = MediaCur();
     std::wstring key = m && g_partyInfo ? m->title + L"|" + m->artist + L"|" + m->app + (g_cover ? L"c" : L"") : L"";
@@ -6008,7 +6012,7 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         line->Release();
     }
     if (gradBr) gradBr->Release();
-    if (g_pinfo) { D2D1_SIZE_F is = g_pinfo->GetSize(); dc->DrawBitmap(g_pinfo, D2D1::RectF(S(36), H - S(32) - is.height, S(36) + is.width, H - S(32)), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
+    if (g_pinfo) { D2D1_SIZE_F is = g_pinfo->GetSize(); float sx, sy; PixelShiftAt((float)W, sx, sy); dc->DrawBitmap(g_pinfo, D2D1::RectF(S(36) + sx, H - S(32) - is.height + sy, S(36) + is.width + sx, H - S(32) + sy), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
     HRESULT hr2 = dc->EndDraw();
     if (hr2 == (HRESULT)D2DERR_RECREATE_TARGET || hr1 == (HRESULT)D2DERR_RECREATE_TARGET) { PartyFree(); return; }
     HRESULT hp = g_psc->Present(1, 0);
@@ -6133,7 +6137,7 @@ static void PartyFrame() {
         if (!g_pline) g_prt->CreateSolidColorBrush(D2D1::ColorF(ar, ag, ab, 1.f), &g_pline);
         if (g_pline) { g_pline->SetColor(D2D1::ColorF(ar, ag, ab, 1.f)); for (size_t i = 0; i + 1 < line.size(); i++) g_prt->DrawLine(line[i], line[i + 1], g_pline, S(3)); }
     }
-    if (g_pinfo) { D2D1_SIZE_F is = g_pinfo->GetSize(); g_prt->DrawBitmap(g_pinfo, D2D1::RectF(S(36), sz.height - S(32) - is.height, S(36) + is.width, sz.height - S(32)), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
+    if (g_pinfo) { D2D1_SIZE_F is = g_pinfo->GetSize(); float sx, sy; PixelShiftAt((float)sz.width, sx, sy); g_prt->DrawBitmap(g_pinfo, D2D1::RectF(S(36) + sx, sz.height - S(32) - is.height + sy, S(36) + is.width + sx, sz.height - S(32) + sy), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR); }
     if (g_prt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) PartyFree();
 }
 static LRESULT CALLBACK PartyProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -6267,7 +6271,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         float dk = preview ? 0.f : driftK[g_ckDrift];   // (the preview stands still)
         float wx = ((seed % 97) / 48.f - 1) * w * dk, wy = (((seed / 97) % 97) / 48.f - 1) * hh * dk;
         float psx = 0, psy = 0;   // pixel shift: a slow Lissajous path, whole pixels, never more than ~0.6% of the width, so no stroke stays on the same pixels
-        if (g_ckShift && !preview) { double mn = (double)time(nullptr) / 60.0; float A = std::max(4.f, w * 0.006f); psx = roundf(A * (float)sin(mn * 6.2831853 / 97.0)); psy = roundf(A * (float)sin(mn * 6.2831853 / 61.0 + 1.3)); }
+        if (g_ckShift && !preview) PixelShiftAt((float)w, psx, psy);
         float dx = w * (gridX[gp] - 0.5f) + wx + psx, dy = hh * (gridY[gp] - 0.5f) + wy + psy;
         Gdiplus::Bitmap* picF = ClockPic(0), *picS = ClockPic(1);
         if (picF && g_picFull) {   // the picture over the whole screen, cropped to fit, dimmed
@@ -6683,7 +6687,7 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
     if (g_pvView == 0) {
         hdr(L"Clock face"); dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
         hdr(L"Show"); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
-        hdr(L"Where"); dd(46, L"Clock"); dd(49, L"PiP"); if (g_ckNow) dd(47, L"What's playing"); sw(48, L"Pixel shift", g_ckShift);
+        hdr(L"Where"); dd(46, L"Clock"); dd(49, L"PiP"); if (g_ckNow) dd(47, L"What's playing");
         feat(L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
         if (!g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
         feat(L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
@@ -6881,7 +6885,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 22 || r.kind == 23) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
         if (r.kind == 2 || r.kind == 20) {
-            if (r.id == 48) g_ckShift = !g_ckShift; else if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
+            if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
             else if (r.id == 42) g_picFull = !g_picFull; else if (r.id == 43) g_picSmall = !g_picSmall;
             SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0;
         }
@@ -7858,7 +7862,6 @@ static void PaintSettings(HDC hdc) {
                         }
                         y = std::max(yEnd, y0 + ch + S(4)); mb = S(4); (void)mb0;
                     }
-                    switchCard(48, L"Pixel shift", L"Moves everything a few pixels, very slowly, so OLED screens never hold one image", g_ckShift);
                     {   // Background and PiP are two separate features: one row each, with the picture, its switch and (for the background) its brightness
                         auto nm = [&](const std::wstring& f) { size_t sl = f.find_last_of(L'\\'); std::wstring n = sl == std::wstring::npos ? f : f.substr(sl + 1); return n.size() > 34 ? n.substr(0, 32) + L"…" : n; };
                         auto picRow = [&](const wchar_t* title, const wchar_t* none, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {
@@ -8307,7 +8310,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 42) g_picFull = !g_picFull;
             else if (it.id == 43) g_picSmall = !g_picSmall;
             else if (it.id == 44) g_ckDrift = g_ckDrift ? 0 : 1;
-            else if (it.id == 48) g_ckShift = !g_ckShift; else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
+            else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
             SaveSettings();
             break;
         case SK_LINK:
