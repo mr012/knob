@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.36"
+#define APP_VERSION L"1.43.37"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -142,6 +142,7 @@ static const int OFF_MIN[7] = {0, 5, 10, 15, 30, 60, 120};
 static int g_offDelay = 0;              // Turn off displays: 0 right away, else after OFF_MIN[g_offDelay] minutes
 static DWORD g_offAt = 0;               // a timer is running: GetTickCount() when the screens go off
 // the clock on the black screen: its look, a picture, and what's playing
+static int g_ckWt = 0, g_ckStack = 0, g_ckItal = 0; static std::wstring g_ckFont = L"Segoe UI Variable";   // the clock: weight 0 extra thin 1 thin 2 light 3 regular 4 bold 5 extra bold; stacked; italic; font
 static int g_ckStyle = 0, g_ckSize = 50, g_ckBright = 0, g_ckColour = 0, g_ckHour = 0, g_picDim = 31;   // style 0 light 1 bold 2 small 3 stacked; size 0..2; brightness 0..2; colour grey/warm/cool/accent; hours system/12/24; picture dimming
 static bool g_crashLog = true;   // a log of crashes on this PC (nothing is sent anywhere)
 static void ReportProblem();
@@ -382,6 +383,7 @@ static void LoadSettings() {
         { int od = gi(L"offdelay2", -1, -1, 6); if (od < 0) { int old = gi(L"offdelay", 0, 0, 4); static const int mapOld[5] = {0, 3, 4, 5, 6}; od = mapOld[old]; } g_offDelay = od; } g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
         g_ckStyle = gi(L"ckstyle", 0, 0, 3); { int v = gi(L"cksz", -1, -1, 100); g_ckSize = v >= 0 ? v : gi(L"cksize", 1, 0, 2) * 50; } if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx", 50, 0, 100); g_pipFY = gi(L"pipfy", 20, 0, 100); g_pipRound = gi(L"piprnd", 20, 0, 50);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 25, 400); g_picX[q] = gi(kx, 0, -100, 100); g_picY[q] = gi(ky, 0, -100, 100); }   // the old "Small" style is Light at the small size { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
+        { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
@@ -462,7 +464,7 @@ static void SaveSettingsImpl() {
     {
         auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
         wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
-        wi(L"ckstyle", g_ckStyle); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
+        wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); WritePrivateProfileStringW(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", g_pipFX); wi(L"pipfy", g_pipFY); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); wi(kx, g_picX[q]); wi(ky, g_picY[q]); } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
@@ -6301,6 +6303,40 @@ static Color CkSwatch(int v, bool picked) {   // the colour a swatch shows (3 is
     case 4: return Color(255, 255, 112, 112); case 5: return Color(255, 126, 224, 148); case 6: return Color(255, 188, 150, 255); case 7: return Color(255, 255, 150, 205); case 3: return T.accent; }
     return picked ? Color(255, GetRValue(g_ckCustom), GetGValue(g_ckCustom), GetBValue(g_ckCustom)) : Color(255, 70, 70, 74);
 }
+static const std::vector<std::wstring>& CkFonts() {   // the clock's fonts that are installed here
+    static std::vector<std::wstring> v;
+    if (v.empty()) {
+        for (const wchar_t* n : {L"Segoe UI Variable", L"Segoe UI", L"Bahnschrift", L"Arial", L"Calibri", L"Candara", L"Consolas", L"Corbel", L"Georgia", L"Trebuchet MS", L"Verdana", L"Times New Roman", L"Courier New"}) {
+            FontFamily ff(wcscmp(n, L"Segoe UI Variable") == 0 ? L"Segoe UI Variable Display" : n);
+            if (ff.IsAvailable()) v.push_back(n);
+        }
+        if (v.empty()) v.push_back(L"Segoe UI");
+    }
+    return v;
+}
+static int CkFontIdx() { auto& f = CkFonts(); for (int i = 0; i < (int)f.size(); i++) if (f[i] == g_ckFont) return i; return 0; }
+static FontFamily* CkFam(int* style, float* stroke) {   // family, style and an extra outline (as a share of the size) for the chosen font and weight; a weight a font lacks falls back to the nearest it has
+    struct E { FontFamily* f; int st; float sk; };
+    static std::map<std::wstring, E> cache;
+    const std::wstring f = CkFonts()[CkFontIdx()]; std::wstring key = f + L"|" + std::to_wstring(g_ckWt);
+    auto it = cache.find(key);
+    if (it == cache.end()) {
+        bool var = f == L"Segoe UI Variable"; std::wstring base = var ? L"Segoe UI Variable Display" : f;
+        std::vector<std::pair<std::wstring, int>> c; float sk = 0;
+        int w = g_ckWt;
+        if (w <= 2) {
+            if (var) { if (w <= 1) { c.push_back({L"Segoe UI Variable Display Light", 0}); c.push_back({L"Segoe UI Light", 0}); } else { c.push_back({L"Segoe UI Variable Display Semilight", 0}); c.push_back({L"Segoe UI Semilight", 0}); } }
+            else for (const wchar_t* x : {L" Light", L" SemiLight", L" Semilight"}) c.push_back({f + x, 0});
+            if (w == 1) sk = 0.012f;
+        } else if (w >= 4) { c.push_back({base, FontStyleBold}); if (w == 5) sk = 0.022f; }
+        c.push_back({base, w >= 4 ? (int)FontStyleBold : (int)FontStyleRegular});
+        FontFamily* got = nullptr; int st = 0;
+        for (auto& x : c) { FontFamily* ff = new FontFamily(x.first.c_str()); if (ff->IsAvailable() && ff->IsStyleAvailable(x.second)) { got = ff; st = x.second; break; } delete ff; }
+        if (!got) { got = PickFamily({L"Segoe UI"}); st = FontStyleRegular; }
+        it = cache.emplace(key, E{got, st, sk}).first;
+    }
+    *style = it->second.st; *stroke = it->second.sk; return it->second.f;
+}
 static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool preview) {   // the whole black screen: picture, clock, what's playing. Also drawn small for the preview in Settings
     {
         g.Clear(Color(255, 0, 0, 0)); g.SetTextRenderingHint(preview ? TextRenderingHintAntiAlias : TextRenderingHintAntiAliasGridFit); g.SetSmoothingMode(SmoothingModeAntiAlias);
@@ -6331,10 +6367,10 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
             if (d.Height >= hh) d.Y = std::max(hh - d.Height, std::min(0.f, d.Y + psy)); else d.Y += psy;
             g_scPw[0] = pw; g_scPh[0] = ph;
             DrawDimmed(g, picF, d, 0.05f + g_picDim / 100.f * 0.55f);
-            if (!preview && g_pvEdit == 1) { Pen op(Color(200, 255, 255, 255), std::max(1.5f, 2.f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawRectangle(&op, d.X, d.Y, d.Width, d.Height); }
+            if (!preview && g_pvEdit == 1) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawRectangle(&op, d.X, d.Y, d.Width, d.Height); }
         }
         float szv = g_ckSize / 100.f, sz = szv < 0.5f ? 0.7f + 0.3f * szv * 2 : 1.f + 0.35f * (szv - 0.5f) * 2;
-        float big = std::max(64.f * g_scale, std::min(150.f * g_scale, w * 0.11f)) * sz * (g_ckStyle == 2 ? 0.55f : g_ckStyle == 3 ? 0.8f : 1.f);
+        float big = std::max(64.f * g_scale, std::min(150.f * g_scale, w * 0.11f)) * sz * (g_ckStack ? 0.8f : 1.f);
         float small = std::max(14.f * g_scale, std::min(20.f * g_scale, w * 0.016f)) * std::min(1.25f, std::max(0.85f, sz));
         wchar_t tb[64] = {}, db[128] = {}; SYSTEMTIME st; GetLocalTime(&st);
         if (g_ckHour == 1) swprintf(tb, 64, L"%d:%02d", st.wHour % 12 ? st.wHour % 12 : 12, st.wMinute);
@@ -6342,8 +6378,8 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         else GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS | TIME_NOTIMEMARKER, nullptr, nullptr, tb, 64);
         GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"dddd, MMMM d", db, 128, nullptr);
         std::wstring ts = tb; while (!ts.empty() && ts.back() == L' ') ts.pop_back();
-        FontFamily* fam = g_ckStyle == 1 ? semi : thin;
-        Font ft(fam, big, g_ckStyle == 1 ? FontStyleBold : FontStyleRegular, UnitPixel), fd(g_famText, small, FontStyleRegular, UnitPixel);
+        int fst0 = 0; float stk0 = 0; FontFamily* fam = CkFam(&fst0, &stk0);
+        Font ft(fam, big, fst0, UnitPixel), fd(g_famText, small, FontStyleRegular, UnitPixel);
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter);
         SolidBrush b1(tone(1.f)), b2(tone(0.8f));
         float cy = hh / 2.f + dy;
@@ -6352,17 +6388,18 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
             StringFormat tf(StringFormat::GenericTypographic()); tf.SetFormatFlags(tf.GetFormatFlags() | StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
             GraphicsPath gp; gp.AddString(t.c_str(), -1, ff, fs, emSize, PointF(0, 0), &tf);
             RectF bb; gp.GetBounds(&bb);
+            if (g_ckItal) { Matrix sh(1.f, 0.f, -0.2f, 1.f, 0.2f * (bb.Y + bb.Height / 2), 0.f); gp.Transform(&sh); gp.GetBounds(&bb); }   // italic: the letters leaned over
             Matrix mx; mx.Translate(cxm - (bb.X + bb.Width / 2), cyc - (bb.Y + bb.Height / 2)); gp.Transform(&mx);
-            g.FillPath(&br, &gp); gp.GetBounds(&bb); return bb;
+            g.FillPath(&br, &gp); if (stk0 > 0.f) { Color bc; br.GetColor(&bc); Pen sp(bc, emSize * stk0 * 2.f); sp.SetLineJoin(LineJoinRound); g.DrawPath(&sp, &gp); } gp.GetBounds(&bb); return bb;
         };
         auto drawMid = [&](const wchar_t* t, Font& f, float cxm, float yTop, SolidBrush& br) {   // plain text, centred on its advance width
             StringFormat tf(StringFormat::GenericTypographic()); tf.SetFormatFlags(tf.GetFormatFlags() | StringFormatFlagsNoWrap | StringFormatFlagsMeasureTrailingSpaces);
             RectF mb; g.MeasureString(t, -1, &f, PointF(0, 0), &tf, &mb);
             g.DrawString(t, -1, &f, PointF(cxm - mb.Width / 2, yTop), &tf, &br);
         };
-        float cxm = w / 2.f + dx; int fst = g_ckStyle == 1 ? FontStyleBold : FontStyleRegular;
+        float cxm = w / 2.f + dx; int fst = fst0;
         float inkT, inkB, inkL, inkR;
-        if (g_ckStyle == 3) {   // hours over minutes
+        if (g_ckStack) {   // hours over minutes
             std::wstring a1, a2; size_t i = 0; while (i < ts.size() && iswdigit(ts[i])) i++;
             a1 = ts.substr(0, i); while (i < ts.size() && !iswdigit(ts[i])) i++; a2 = ts.substr(i);
             float lh = big * 0.95f;
@@ -6393,7 +6430,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 g_scPw[1] = pw; g_scPh[1] = ph;
                 DrawDimmed(g, picS, PicDest(1, pw, ph, pr, 1.f), std::min(1.f, lev + 0.1f));
                 g.Restore(gs0);
-                if (!preview && g_pvEdit == 2) { Pen op(Color(200, 255, 255, 255), std::max(1.5f, 2.f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawPath(&op, &cp); }
+                if (!preview && g_pvEdit == 2) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawPath(&op, &cp); }
             } else {
                 SolidBrush hb(tone(0.12f)); g.FillPath(&hb, &cp);
                 Pen dp(tone(0.5f), std::max(1.f, 1.5f * g_scale)); dp.SetDashStyle(DashStyleDash); g.DrawPath(&dp, &cp);
@@ -6472,6 +6509,7 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 // with a Clock | Party switch. Every option of the shown screen is in it, so changes show up at once and nothing hides the picture (it can be hidden with the arrow).
 static HWND g_pvPanel = nullptr; static int g_pvView = 0;   // 0 clock, 1 party
 static bool g_pvHidden = false, g_pvManual = false, g_pvDrag = false, g_pvSlide = false; static int g_pvStep = 0;   // g_pvStep: the id of the size or brightness slider being dragged
+static float g_pvScroll = 0, g_pvScrollT = 0, g_pvHeadH = 0, g_pvContentH = 0, g_pvViewH = 0, g_pvSbOff = 0; static bool g_pvSecOpen[3] = {true, false, false}; static int g_pvSb = 0;   // the panel scrolls: eased towards a target; sections (clock, background, PiP) fold
 static int g_pvOpen = -1, g_pvHot = -1, g_pvW = 0, g_pvH = 0; static POINT g_pvPos = {0, 0}, g_pvDragOff = {0, 0};
 struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown, 2 switch, 3 slider, 4 note, 5 option of the open list
 static std::vector<PvRow> g_pvRows;
@@ -6495,7 +6533,9 @@ static void PvDestroyScenes() {
 }
 static std::vector<std::wstring> PvOpts(int id) {
     switch (id) {
-    case 40: return {L"Light", L"Bold", L"Stacked"};
+    case 40: return {L"Normal", L"Stacked"};
+    case 52: return {L"Extra thin", L"Thin", L"Light", L"Regular", L"Bold", L"Extra bold"};
+    case 53: return CkFonts();
     case 41: return {L"Small", L"Medium", L"Large"};
     case 42: return {L"Dim", L"Medium", L"Bright"};
     case 43: return {L"Grey", L"Warm", L"Cool", L"Accent"};
@@ -6509,7 +6549,7 @@ static std::vector<std::wstring> PvOpts(int id) {
 }
 static int PvCur(int id) {
     switch (id) {
-    case 40: return g_ckStyle == 3 ? 2 : g_ckStyle == 1 ? 1 : 0;
+    case 40: return g_ckStack; case 52: return g_ckWt; case 53: return CkFontIdx();
     case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour == 2 ? 1 : 0;
     case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 51: return g_pvPipCrop;
     }
@@ -6712,7 +6752,7 @@ static void OpenPicEditor(int slot) {   // zoom and move a picture inside its fr
     ShowWindow(g_pe, SW_SHOW); SetForegroundWindow(g_pe);
 }
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
-    if (id == 40) g_ckStyle = k == 2 ? 3 : k; else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
+    if (id == 40) g_ckStack = k; else if (id == 52) g_ckWt = std::max(0, std::min(5, k)); else if (id == 53) { auto& fl = CkFonts(); if (k >= 0 && k < (int)fl.size()) g_ckFont = fl[k]; } else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
     else if (id == 47) g_npPos = k; else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k;
     if (save) SaveSettings();
@@ -6721,17 +6761,20 @@ static const float PV_W = 320.f;
 static int StepSnap(int v) { for (int p : {0, 50, 100}) if (std::abs(v - p) <= 3) return p; return v; }   // a slider is free, but the three old presets pull a little so they're easy to hit
 static RectF PvStepRect(const RectF& r) { return RectF(r.X + S(104), r.Y + S(3), r.Width - S(104) - S(30), S(28)); }
 static RectF PvSliderRect(const RectF& r) { float sx = r.X + S(100); return RectF(sx, r.Y + r.Height / 2 - S(16), r.Width - S(100) - S(46), S(32)); }
-static float PvBuild() {   // lays the rows out (panel coordinates) and returns the height
+static float PvBuild() {   // lays the rows out (content coordinates, then shifted by the scroll) and returns the panel height
     g_pvRows.clear();
-    float W = S(PV_W), pad = S(14), y = pad, rh = S(34), oh = S(30), iw = W - 2 * pad;
+    float W = S(PV_W), pad = S(14), y = S(12), rh = S(30), oh = S(28), iw = W - 2 * pad;
     auto add = [&](int kind, int id, const std::wstring& label, const std::wstring& val, RectF r, bool on = false, int idx = 0) { g_pvRows.push_back({kind, id, idx, label, val, r, on}); };
     float tw = S(76);
     add(10, 0, L"Clock", L"", RectF(pad + S(3), y + S(3), tw, S(26)), g_pvView == 0); add(11, 0, L"Party", L"", RectF(pad + S(3) + tw + S(2), y + S(3), tw, S(26)), g_pvView == 1);
     add(13, 0, L"Close", L"", RectF(W - pad - S(66), y, S(66), S(32)));
     add(12, 0, L"", L"", RectF(W - pad - S(66) - S(8) - S(34), y, S(34), S(32)), g_pvHidden);
-    y += S(32) + S(4);
-    if (g_pvHidden) return y + pad - S(4);
-    auto hdr = [&](const wchar_t* t) { y += S(10); add(17, 0, t, L"", RectF(pad, y, iw, S(20))); y += S(22); };   // a small heading: what the rows below are about
+    y += S(32) + S(8);
+    float headH = y;
+    if (g_pvHidden) { g_pvHeadH = g_pvViewH = g_pvContentH = y + S(4); g_pvScroll = g_pvScrollT = 0; return y + S(4); }
+    auto hdr = [&](const wchar_t* t) { y += S(4); add(17, 0, t, L"", RectF(pad, y, iw, S(18))); y += S(20); };   // a small heading: what the rows below are about
+    auto divider = [&]() { y += S(6); add(25, 0, L"", L"", RectF(pad, y, iw, S(1))); y += S(7); };
+    auto section = [&](int id, const wchar_t* t) { add(24, id, t, L"", RectF(pad, y, iw, S(30)), g_pvSecOpen[id]); y += S(30); };
     auto dd = [&](int id, const wchar_t* label) {
         std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
         if (id == 43) {   // colour: the colours themselves
@@ -6740,14 +6783,14 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
             for (int n = 0; n < CK_N; n++) add(16, id, L"", L"", RectF(x0 + n * S(30), y + (rh - S(22)) / 2, S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
             y += rh; return;
         }
-        if (id == 41 || id == 42 || id == 50) { add(30, id, label, L"", RectF(pad, y, iw, S(46)), false, cur); y += S(46); return; }   // size, brightness: a slider with a stop for each choice
+        if (id == 41 || id == 42 || id == 50) { add(30, id, label, L"", RectF(pad, y, iw, S(42)), false, cur); y += S(42); return; }   // size, brightness: a slider with a stop for each choice
         if ((o.size() <= 3 || id == 49) && id != 19) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(2) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(14);
             std::vector<float> ws; for (auto& t : o) { float w = std::max(S(48), MeasureW(t.c_str(), g_f11) + S(22)); ws.push_back(w); need += w; }
             bool one = lw + need + S(14) <= iw;
             float sy = y, sh = rh;
             if (one) { add(14, id, label, L"", RectF(pad, y, iw, rh)); }
-            else { add(14, id, label, L"", RectF(pad, y, iw, S(24))); sy = y + S(24); sh = S(34); }
+            else { add(14, id, label, L"", RectF(pad, y, iw, S(22))); sy = y + S(22); sh = S(32); }
             float base = need - S(2) * (o.size() - 1);
             float scale = one ? 1.f : (iw - S(10) - S(2) * (o.size() - 1)) / base;
             float sx = one ? pad + iw - S(3) - need : pad + S(3);
@@ -6758,9 +6801,8 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
         if (g_pvOpen == id) { for (int i = 0; i < (int)o.size(); i++) { add(5, id, o[i], L"", RectF(pad + S(8), y, iw - S(8), oh), i == cur, i); y += oh; } y += S(4); }
     };
     auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
-    auto feat = [&](const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its name, the picture, a switch
-        y += S(10);
-        add(18, 0, title, L"", RectF(pad + S(6), y, S(90), rh));
+    auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its folding name, the picture, a switch
+        add(24, sec, title, L"", RectF(pad, y, S(120), rh), g_pvSecOpen[sec]);
         float right = pad + iw - S(4); const wchar_t* cl = file.empty() ? L"Choose…" : L"Change…";
         float bw = MeasureW(cl, g_f11) + S(18), bh = S(26), by = y + (rh - bh) / 2;
         if (!file.empty()) {
@@ -6772,14 +6814,21 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
         y += rh;
     };
     if (g_pvView == 0) {
-        hdr(L"Clock face"); dd(40, L"Style"); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
-        hdr(L"Show"); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
-        hdr(L"Where"); dd(46, L"Clock"); dd(49, L"PiP"); if (g_ckNow) dd(47, L"What's playing");
-        feat(L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
-        if (!g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
-        feat(L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
+        section(0, L"Clock");
+        if (g_pvSecOpen[0]) {
+            dd(40, L"Layout"); dd(52, L"Weight"); dd(53, L"Font"); sw(44, L"Italic", g_ckItal);
+            divider(); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
+            divider(); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
+            divider(); dd(46, L"Position"); if (g_ckNow) dd(47, L"What's playing");
+        }
+        divider();
+        feat(1, L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
+        if (g_pvSecOpen[1] && !g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; }
+        divider();
+        feat(2, L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
+        if (g_pvSecOpen[2]) dd(49, L"Position");
         if (g_pvEdit && !(g_pvEdit == 1 ? g_picFile : g_picFile2).empty()) {   // the editing section: one place to move and zoom either picture, on the preview itself
-            hdr(g_pvEdit == 1 ? L"Editing the background" : L"Editing the PiP");
+            divider(); hdr(g_pvEdit == 1 ? L"Editing the background" : L"Editing the PiP");
             if (g_pvEdit == 1) { add(4, 0, L"Drag on the screen to move it.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
             else { dd(51, L"Drag"); add(4, 0, g_pvPipCrop ? L"Drag moves the picture inside the PiP." : L"Drag moves the PiP anywhere on the screen.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
             add(4, 0, L"Scroll to zoom out or in.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18);
@@ -6787,14 +6836,25 @@ static float PvBuild() {   // lays the rows out (panel coordinates) and returns 
             add(22, 69, L"Reset", L"", RectF(pad, y + S(6), S(80), S(30))); add(22, 68, L"Done", L"", RectF(pad + iw - S(80), y + S(6), S(80), S(30))); y += S(42);
         } else g_pvEdit = 0;
     } else {
-        hdr(L"Party screen"); dd(19, L"Look"); hdr(L"Show"); sw(28, L"What's playing", g_partyInfo);
+        hdr(L"Party screen"); dd(19, L"Look"); divider(); sw(28, L"What's playing", g_partyInfo);
     }
     const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
     if (!(g_pvView == 0 && tgt == L"*")) {   // the screen it's set to may not be the one being previewed
         HMONITOR want = PickMonitor(tgt), here = MonitorFromRect(&g_pvMonRc, MONITOR_DEFAULTTONEAREST);
         if (want != here) { add(4, 0, L"Set to show on another screen; shown here for the preview", L"", RectF(pad, y + S(6), iw, S(30))); y += S(38); }
     }
-    return y + pad;
+    float contentH = y + S(12), maxH = (float)(g_pvMonRc.bottom - g_pvMonRc.top) - S(56) - S(28), vh = std::min(contentH, maxH), maxS = std::max(0.f, contentH - vh);
+    g_pvHeadH = headH; g_pvContentH = contentH; g_pvViewH = vh;
+    g_pvScrollT = std::max(0.f, std::min(g_pvScrollT, maxS)); g_pvScroll = std::max(0.f, std::min(g_pvScroll, maxS));
+    if (g_pvScroll > 0) for (auto& r : g_pvRows) if (r.kind < 10 || r.kind > 13) r.r.Y -= g_pvScroll;
+    return vh;
+}
+static bool PvSbThumb(RectF* thumb, RectF* track) {   // the scrollbar, when there is more than fits
+    if (g_pvContentH <= g_pvViewH + 0.5f) return false;
+    RectF tr(S(PV_W) - S(11), g_pvHeadH + S(2), S(8), g_pvViewH - g_pvHeadH - S(10));
+    float th = std::max(S(26), tr.Height * (g_pvViewH - g_pvHeadH) / (g_pvContentH - g_pvHeadH)), maxS = g_pvContentH - g_pvViewH;
+    if (track) *track = tr; if (thumb) *thumb = RectF(tr.X, tr.Y + (tr.Height - th) * (maxS > 0 ? g_pvScroll / maxS : 0.f), tr.Width, th);
+    return true;
 }
 static void PvPlace(int w, int h) {   // the side the picture isn't using; drag it to put it anywhere
     int rcw = g_pvMonRc.right - g_pvMonRc.left, rch = g_pvMonRc.bottom - g_pvMonRc.top;
@@ -6824,9 +6884,16 @@ static void PvRender() {
     Color sel = T.dark ? T.subtle3 : Color(255, 255, 255, 255);
     auto track = [&](RectF r) { FillRound(g, T.subtle, r, S(8)); };
     auto btn = [&](RectF r, bool hot, const std::wstring& t, bool strong = false) { FillRound(g, hot ? T.subtle3 : T.subtle2, r, S(6)); Text(g, t.c_str(), strong ? &fB : g_f11, T.t1, r, StringAlignmentCenter); };
+    Color lineC = T.dark ? Color(34, 255, 255, 255) : Color(40, 0, 0, 0);
     for (int i = 0; i < (int)g_pvRows.size(); i++) {
         const PvRow& r = g_pvRows[i]; bool hot = i == g_pvHot;
-        if (r.kind == 10 || r.kind == 11) {
+        if (r.kind >= 10 && r.kind <= 13) g.ResetClip(); else g.SetClip(RectF(0, g_pvHeadH, (float)W, (float)H - g_pvHeadH));   // the rows slide under the tabs
+        if (r.kind == 25) { Pen lp(lineC, 1.f); g.DrawLine(&lp, r.r.X + S(4), r.r.Y, r.r.X + r.r.Width - S(4), r.r.Y); }
+        else if (r.kind == 24) {   // a section that folds
+            if (hot) FillRound(g, T.subtle, r.r, S(7));
+            Icon(g, "chevron", S(13), T.t2, r.r.X + S(14), r.r.Y + r.r.Height / 2, r.on ? 0.f : 270.f);
+            Text(g, r.label.c_str(), &fH, T.t1, RectF(r.r.X + S(28), r.r.Y, r.r.Width - S(28), r.r.Height));
+        } else if (r.kind == 10 || r.kind == 11) {
             if (r.kind == 10) track(RectF(r.r.X - S(3), r.r.Y - S(3), r.r.Width * 2 + S(2) + S(6), r.r.Height + S(6)));
             if (r.on) FillRound(g, sel, r.r, S(6)); else if (hot) FillRound(g, T.subtle, r.r, S(6));
             Text(g, r.label.c_str(), r.on ? &fB : g_f11, r.on ? T.t1 : T.t2, r.r, StringAlignmentCenter);
@@ -6894,6 +6961,8 @@ static void PvRender() {
             Text(g, r.label.c_str(), g_f11, T.t2, r.r);
         }
     }
+    g.ResetClip();
+    { RectF th; if (PvSbThumb(&th, nullptr)) { bool act = g_pvSb || g_pvHot == -2; RectF q = th; if (!act) { q.X += S(2.5f); q.Width = S(3); } else { q.X += S(1); q.Width = S(6); } FillRound(g, T.dark ? Color(act ? 150 : 90, 255, 255, 255) : Color(act ? 130 : 80, 0, 0, 0), q, q.Width / 2); } }
     HBITMAP hb = nullptr; bmp.GetHBITMAP(Color(0, 0, 0, 0), &hb);
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, hb);
     POINT dst = g_pvPos, src = {0, 0}; SIZE sz = {W, H}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
@@ -6902,7 +6971,7 @@ static void PvRender() {
 }
 static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
 static int PvHit(int x, int y) {
-    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18 || r.kind == 25) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
     return -1;
 }
 static void PvSlideTo(int x) {
@@ -6950,14 +7019,23 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, IDC_ARROW)); return TRUE;
     case WM_MOUSEMOVE: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+        if (g_pvSb) {
+            RectF th, tr; if (PvSbThumb(&th, &tr)) { float f = (y - g_pvSbOff - tr.Y) / std::max(1.f, tr.Height - th.Height); g_pvScroll = g_pvScrollT = std::max(0.f, std::min(1.f, f)) * (g_pvContentH - g_pvViewH); PvRender(); }
+            return 0;
+        }
         if (g_pvSlide) { PvSlideTo(x); return 0; }
         if (g_pvStep) { PvStepTo(x); return 0; }
         if (g_pvDrag) { POINT p; GetCursorPos(&p); g_pvPos.x = p.x - g_pvDragOff.x; g_pvPos.y = p.y - g_pvDragOff.y; g_pvManual = true; PvRender(); return 0; }
-        int hot = PvHit(x, y); if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
+        int hot = PvHit(x, y); { RectF th; if (hot < 0 && PvSbThumb(&th, nullptr) && x >= th.X - S(4) && y >= th.Y && y < th.Y + th.Height) hot = -2; } if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
         TRACKMOUSEEVENT te = {sizeof(te), TME_LEAVE, h, 0}; TrackMouseEvent(&te); return 0;
     }
     case WM_TIMER:
         if (wp == 5) { KillTimer(h, 5); PvFlushOld(); }
+        else if (wp == 8) {   // the scroll eases to where the wheel sent it
+            float d = g_pvScrollT - g_pvScroll;
+            if (std::fabs(d) < 0.5f) { g_pvScroll = g_pvScrollT; KillTimer(h, 8); } else g_pvScroll += d * 0.3f;
+            PvRender();
+        }
         else if (wp == 7) {   // Esc works wherever the focus is (a click on the picture or another window took it away), and the panel never ends up under the preview
             static DWORD up = 0; DWORD now = GetTickCount();
             if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
@@ -6966,19 +7044,28 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             was = down;
         }
         return 0;
-    case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvDrag && !g_pvSlide && !g_pvStep) { g_pvHot = -1; PvRender(); } return 0;
+    case WM_MOUSEWHEEL: {
+        if (g_pvContentH <= g_pvViewH + 0.5f) return 0;
+        g_pvScrollT = std::max(0.f, std::min(g_pvContentH - g_pvViewH, g_pvScrollT - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(70)));
+        SetTimer(h, 8, 15, nullptr); return 0;
+    }
+    case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvSb && !g_pvDrag && !g_pvSlide && !g_pvStep) { g_pvHot = -1; PvRender(); } return 0;
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp), i = PvHit(x, y);
+        { RectF th, tr; if (x >= S(PV_W) - S(18) && y >= g_pvHeadH && PvSbThumb(&th, &tr)) {   // the scrollbar: drag the slider, or click the rail to jump there
+            if (!(y >= th.Y && y < th.Y + th.Height)) { float f = (y - th.Height / 2 - tr.Y) / std::max(1.f, tr.Height - th.Height); g_pvScroll = g_pvScrollT = std::max(0.f, std::min(1.f, f)) * (g_pvContentH - g_pvViewH); PvRender(); PvSbThumb(&th, &tr); }
+            g_pvSb = 1; g_pvSbOff = y - th.Y; SetCapture(h); PvRender(); return 0; } }
         if (i < 0) { if (y < S(48)) { POINT p; GetCursorPos(&p); g_pvDragOff = {p.x - g_pvPos.x, p.y - g_pvPos.y}; g_pvDrag = true; SetCapture(h); } return 0; }   // the strip at the top moves it
         PvRow r = g_pvRows[i];
         if (r.kind == 13) { PvClose(); return 0; }
+        if (r.kind == 24) { g_pvSecOpen[r.id] = !g_pvSecOpen[r.id]; PvRender(); return 0; }
         if (r.kind == 12) { g_pvHidden = !g_pvHidden; g_pvOpen = -1; PvRender(); return 0; }
         if (r.kind == 10 || r.kind == 11) {
             int v = r.kind == 11;
             if (v != g_pvView) {
                 PvFlushOld();
                 g_pvOld = v == 1 ? g_clockPrev : g_party;
-                g_pvView = v; g_pvOpen = -1; g_pvManual = false; g_pvEdit = 0; PvStartScene(); PvChanged();
+                g_pvView = v; g_pvOpen = -1; g_pvScroll = g_pvScrollT = 0; g_pvManual = false; g_pvEdit = 0; PvStartScene(); PvChanged();
                 SetTimer(h, 5, 500, nullptr);   // then the old one goes
             }
             return 0;
@@ -6988,7 +7075,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 22 || r.kind == 23) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
         if (r.kind == 2 || r.kind == 20) {
-            if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
+            if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 44) g_ckItal = !g_ckItal; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
             else if (r.id == 42) g_picFull = !g_picFull; else if (r.id == 43) g_picSmall = !g_picSmall;
             SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0;
         }
@@ -6996,7 +7083,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 3) { g_pvSlide = true; SetCapture(h); PvSlideTo(x); }
         return 0;
     }
-    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep) { if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
+    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep || g_pvSb) { g_pvSb = 0; if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
     case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; } break;
     case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; return 0;
     }
@@ -7021,7 +7108,7 @@ static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in 
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
     SYSTEMTIME st; GetLocalTime(&st); MSess* m = MediaCur();
     wchar_t kb[160]; swprintf(kb, 160, L"%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", pw, ph, g_ckStyle, g_ckSize, g_ckBright, g_ckColour, g_ckHour, g_ckPos, g_ckDate, g_ckNow, g_picFull, g_picSmall, g_picDim, (int)st.wHour, (int)st.wMinute, g_coverGen, (int)g_scale, g_pipPos);
-    std::wstring k = kb; k += L"|" + std::to_wstring(g_picZ[0]) + L"," + std::to_wstring(g_picX[0]) + L"," + std::to_wstring(g_picY[0]) + L"," + std::to_wstring(g_picZ[1]) + L"," + std::to_wstring(g_picX[1]) + L"," + std::to_wstring(g_picY[1]) + L"," + std::to_wstring(g_pipRound) + L"," + std::to_wstring(g_pipPos) + L"," + std::to_wstring(g_pipFX) + L"," + std::to_wstring(g_pipFY) + L"|" + std::to_wstring(g_ckCustom) + L"|" + std::to_wstring(g_npPos) + L"|" + std::to_wstring(g_ckDrift) + L"|" + g_picFile + L"|" + g_picFile2 + L"|" + (g_ckNow && m ? m->title : L"");
+    std::wstring k = kb; k += L"|c" + std::to_wstring(g_ckWt) + std::to_wstring(g_ckStack) + std::to_wstring(g_ckItal) + g_ckFont; k += L"|" + std::to_wstring(g_picZ[0]) + L"," + std::to_wstring(g_picX[0]) + L"," + std::to_wstring(g_picY[0]) + L"," + std::to_wstring(g_picZ[1]) + L"," + std::to_wstring(g_picX[1]) + L"," + std::to_wstring(g_picY[1]) + L"," + std::to_wstring(g_pipRound) + L"," + std::to_wstring(g_pipPos) + L"," + std::to_wstring(g_pipFX) + L"," + std::to_wstring(g_pipFY) + L"|" + std::to_wstring(g_ckCustom) + L"|" + std::to_wstring(g_npPos) + L"|" + std::to_wstring(g_ckDrift) + L"|" + g_picFile + L"|" + g_picFile2 + L"|" + (g_ckNow && m ? m->title : L"");
     if (!bmp || k != key) {
         delete bmp; bmp = new Gdiplus::Bitmap(pw, ph, PixelFormat32bppPARGB); key = k;
         int sw = std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh = std::max(450, GetSystemMetrics(SM_CYSCREEN));
@@ -7944,8 +8031,10 @@ static void PaintSettings(HDC hdc) {
                         float ox = x0, ocw = cw, lw = std::floor(ocw * 0.42f), gap = S(10);
                         float y0 = y, mb0 = mb;
                         x0 = ox + lw + gap; cw = ocw - lw - gap;
-                        int sIdx = g_ckStyle == 3 ? 2 : g_ckStyle == 1 ? 1 : 0;
-                        ddCard(40, L"Style", L"", {L"Light", L"Bold", L"Stacked"}, sIdx, -1);
+                        ddCard(40, L"Layout", L"", {L"Normal", L"Stacked"}, g_ckStack, -1);
+                        ddCard(52, L"Weight", L"", {L"Extra thin", L"Thin", L"Light", L"Regular", L"Bold", L"Extra bold"}, g_ckWt, -1);
+                        ddCard(53, L"Font", L"", CkFonts(), CkFontIdx(), -1);
+                        switchCard(44, L"Italic", L"", g_ckItal);
                         ddCard(41, L"Size", L"", {L"", L"", L""}, g_ckSize, -1);
                         ddCard(42, L"Brightness", L"", {L"", L"", L""}, g_ckBright, -1);
                         ddCard(43, L"Colour", L"", {L"Grey", L"Warm", L"Cool", L"Accent"}, g_ckColour, -1);
@@ -8390,7 +8479,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (dd >= 40 && dd <= 47) {
                 int* v[8] = {&g_ckStyle, &g_ckSize, &g_ckBright, &g_ckColour, &g_ckHour, &g_picDim, nullptr, &g_npPos};
-                if (dd == 40) g_ckStyle = k == 2 ? 3 : k;
+                if (dd == 40) g_ckStack = k;
                 else if (dd == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
                 else if (dd == 44) g_ckHour = k + 1;
                 else if (dd == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); }
@@ -8426,6 +8515,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 28) g_partyInfo = !g_partyInfo;
             else if (it.id == 29) { g_offFull = !g_offFull; g_newSeen |= 1 << 14; }
             else if (it.id == 40) g_ckDate = !g_ckDate;
+            else if (it.id == 44) g_ckItal = !g_ckItal;
             else if (it.id == 41) g_ckNow = !g_ckNow;
             else if (it.id == 42) g_picFull = !g_picFull;
             else if (it.id == 43) g_picSmall = !g_picSmall;
