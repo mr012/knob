@@ -57,12 +57,12 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.29"
+#define APP_VERSION L"1.43.30"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -5003,16 +5003,30 @@ static std::string UrlEnc(const std::wstring& w) {
     for (unsigned char c : u8) { if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(b, 4, "%%%02X", c); o += b; } }
     return o;
 }
-static Gdiplus::Bitmap* OnlineCover(std::wstring title, const std::wstring& artist) {   // a song's cover from Apple's music search, squared to 128 px
+static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist) {   // a song's cover from Apple's music search, squared to 128 px
     size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 2) title = title.substr(0, bar);   // "Song | Channel | Season 2" -> "Song"
     for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 2) title = title.substr(0, a); }
-    std::string term = UrlEnc(title + L" " + artist);
-    std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=" + std::wstring(term.begin(), term.end());
-    std::string js; DWORD code = 0;
-    if (!HttpGet(url, js, L"", &code, 4000)) return nullptr;
-    size_t a = js.find("\"artworkUrl100\":\""); if (a == std::string::npos) return nullptr;
-    a += 18; size_t e = js.find('"', a); if (e == std::string::npos) return nullptr;
-    std::string art = js.substr(a, e - a);
+    for (const wchar_t* suf : {L" - Topic", L" - Official", L"VEVO"}) { size_t a = artist.find(suf); if (a != std::wstring::npos && a > 0) artist = artist.substr(0, a); }   // YouTube channels: "Artist - Topic"
+    while (!title.empty() && title.back() == L' ') title.pop_back();
+    std::vector<std::wstring> tries;   // the exact song first, then looser guesses
+    tries.push_back(title + L" " + artist);
+    size_t dash = title.find(L" - ");
+    if (dash != std::wstring::npos && dash > 0) { tries.push_back(title.substr(dash + 3) + L" " + title.substr(0, dash)); tries.push_back(title); }   // a video title of the form "Artist - Song"
+    else tries.push_back(title);
+    std::string art;
+    for (auto& q : tries) {
+        std::string term = UrlEnc(q);
+        std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=" + std::wstring(term.begin(), term.end());
+        std::string js; DWORD code = 0;
+        bool ok = HttpGet(url, js, L"", &code, 4000);
+        size_t a = ok ? js.find("\"artworkUrl100\":\"") : std::string::npos;
+        KLog(L"COVER", L"online lookup \"%s\": %s (HTTP %lu)", q.c_str(), a != std::string::npos ? L"found" : L"nothing", (unsigned long)code);
+        if (a == std::string::npos) continue;
+        a += 18; size_t e = js.find('"', a); if (e == std::string::npos) continue;
+        art = js.substr(a, e - a); break;
+    }
+    if (art.empty()) return nullptr;
+    DWORD code = 0;
     size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
     std::string img;
     if (!HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000) || img.size() < 200) return nullptr;
@@ -5095,6 +5109,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
                 if (cv) { m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); } }
                 else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
                     m->newCover = true;
+                    if (key != onlineAsked) KLog(L"COVER", L"%s gave no cover for \"%s\"%s", c.app.c_str(), c.title.c_str(), g_coverOnline ? L", asking online" : L"");
                     if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist}, 0, nullptr)); }
                 }
             }
@@ -5415,6 +5430,24 @@ static void PaintPop(HDC hdc) {
                 if (!g_popGlowBmp || memcmp(&k, &g_popGlowK, sizeof k) != 0) {
                     delete g_popGlowBmp; g_popGlowBmp = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB); g_popGlowK = k;
                     Graphics cg(g_popGlowBmp); cg.SetSmoothingMode(SmoothingModeAntiAlias); PopGlow(cg, W, H);
+                    {   // the glow dies out toward the left and right edges instead of ending in a hard line
+                        BitmapData bd; Rect lr(0, 0, w, h);
+                        if (g_popGlowBmp->LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+                            int ramp = std::max(8, (int)(w * 0.16f));
+                            for (int y = 0; y < h; y++) {
+                                UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+                                for (int x = 0; x < ramp; x++) {
+                                    float u = (x + 0.5f) / ramp, m = u * u * (3 - 2 * u);
+                                    for (int side = 0; side < 2; side++) {
+                                        UINT32& px = row[side ? w - 1 - x : x];
+                                        UINT32 a = (UINT32)(((px >> 24) & 255) * m), r = (UINT32)(((px >> 16) & 255) * m), gg = (UINT32)(((px >> 8) & 255) * m), b = (UINT32)((px & 255) * m);
+                                        px = (a << 24) | (r << 16) | (gg << 8) | b;
+                                    }
+                                }
+                            }
+                            g_popGlowBmp->UnlockBits(&bd);
+                        }
+                    }
                 }
                 g.DrawImage(g_popGlowBmp, Rect(0, 0, w, h), 0, 0, w, h, UnitPixel);
             } else if (g_fGlow) PopGlow(g, W, H);
@@ -5673,7 +5706,10 @@ static void PopShow(int kind) {
     InvalidateRect(g_pop, nullptr, FALSE);
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
-    if (!g_popMedia || g_visible || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) return;   // Settings open behind another window doesn't stop it
+    if (!g_popMedia || g_visible || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) {   // Settings open behind another window doesn't stop it
+        KLog(L"FLY", L"volume changed, no flyout: media flyout %s, panel %s, Settings in front %s, player %s", g_popMedia ? L"on" : L"off", g_visible ? L"open" : L"closed", (g_set && GetForegroundWindow() == g_set) ? L"yes" : L"no", MediaCur() ? L"known" : L"none");
+        return;
+    }
     g_popVolT0 = GetTickCount();
     KLog(L"FLY", L"volume changed -> media flyout");
     PopShow(POP_MEDIA);
@@ -6363,7 +6399,10 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
             if (m && !m->title.empty()) { nt = m->title; na = m->artist; cv = g_cover; }
             else if (preview) { nt = L"Song title"; na = L"Artist"; }
             if (!nt.empty()) {
-                float cs = std::max(40.f * g_scale, small * 2.4f), bwid = cs + small * 0.7f + w * 0.26f;
+                float cs = 48.f * g_scale, gap = 12.f * g_scale, tmax = 360.f * g_scale;   // the same size as on the Party screen
+                Font f1(g_famSemi, 14.f * g_scale, FontStyleRegular, UnitPixel), f2(g_famText, 12.f * g_scale, FontStyleRegular, UnitPixel);
+                RectF m1, m2; { StringFormat mf; mf.SetFormatFlags(StringFormatFlagsNoWrap); g.MeasureString(nt.c_str(), -1, &f1, PointF(0, 0), &mf, &m1); g.MeasureString(na.c_str(), -1, &f2, PointF(0, 0), &mf, &m2); }
+                bool hasCv = cv || preview; float tw2 = std::min(tmax, std::max(m1.Width, m2.Width) + 2.f), lead = hasCv ? cs + gap : 0.f, bwid = lead + tw2;
                 int np = std::max(0, std::min(9, g_npPos)); if (np == 9) { int c[4] = {5, 6, 7, 8}, n = 0, ok[4]; for (int q = 0; q < 4; q++) if (g_ckDrift || c[q] != gp) ok[n++] = c[q]; np = ok[(seed / 7) % n]; }   // hops between the corners, not the one the clock is in
                 bool roam = false;
                 static const float nx[9] = {1.f, 1.f, 1.f, 0.f, 2.f, 0.f, 2.f, 0.f, 2.f}, ny[9] = {1.f, 0.f, 2.f, 1.f, 1.f, 0.f, 0.f, 2.f, 2.f};   // 0 start, 1 middle, 2 end
@@ -6371,13 +6410,12 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 x += psx; y += psy;
                 if (roam) { x = w * 0.03f + ((seed % 97) / 96.f) * (w * 0.94f - bwid); y = hh * 0.04f + (((seed / 97) % 97) / 96.f) * (hh * 0.92f - cs); }
                 if (cv) { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); DrawDimmed(g, cv, RectF(x, y, cs, cs), std::min(1.f, lev + 0.1f)); g.Restore(gs0); }
-                else if (!preview) x -= cs + small * 0.7f;
-                else { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); SolidBrush sb(tone(0.35f)); g.FillPath(&sb, &cp); }
+                
+                else if (preview) { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); SolidBrush sb(tone(0.35f)); g.FillPath(&sb, &cp); }
                 StringFormat lf; lf.SetAlignment(StringAlignmentNear); lf.SetTrimming(StringTrimmingEllipsisCharacter); lf.SetFormatFlags(StringFormatFlagsNoWrap);
-                Font f1(g_famSemi, small * 0.95f, FontStyleRegular, UnitPixel), f2(g_famText, small * 0.82f, FontStyleRegular, UnitPixel);
-                float tx = x + cs + small * 0.7f, tw2 = w * 0.26f;
-                g.DrawString(nt.c_str(), -1, &f1, RectF(tx, y + cs * 0.5f - small * 1.25f, tw2, small * 1.4f), &lf, &b1);
-                g.DrawString(na.c_str(), -1, &f2, RectF(tx, y + cs * 0.5f + small * 0.1f, tw2, small * 1.3f), &lf, &b2);
+                float tx = x + lead;
+                g.DrawString(nt.c_str(), -1, &f1, RectF(tx, y + cs * 0.5f - 21.f * g_scale, tw2, 20.f * g_scale), &lf, &b1);
+                g.DrawString(na.c_str(), -1, &f2, RectF(tx, y + cs * 0.5f + 1.f * g_scale, tw2, 18.f * g_scale), &lf, &b2);
             }
         }
     }
@@ -6745,7 +6783,7 @@ static void PvRender() {
     Bitmap bmp(W, H, PixelFormat32bppPARGB); Graphics g(&bmp);
     g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAlias);
     g.Clear(Color(0, 0, 0, 0));
-    FillRound(g, T.dark ? Color(238, 32, 32, 34) : Color(238, 247, 247, 247), RectF(0, 0, (float)W, (float)H), S(10));   // the app's own surface, a touch see-through, no border
+    FillRound(g, T.dark ? Color(150, 28, 28, 30) : Color(165, 247, 247, 247), RectF(0, 0, (float)W, (float)H), S(10));   // see-through, so the clock shows behind it
     Font fH(g_famSemi, S(13.f), FontStyleRegular, UnitPixel), fB(g_famSemi, S(12.f), FontStyleRegular, UnitPixel);
     Color sel = T.dark ? T.subtle3 : Color(255, 255, 255, 255);
     auto track = [&](RectF r) { FillRound(g, T.subtle, r, S(8)); };
@@ -7043,6 +7081,11 @@ static void FlyoutKeysSync() {
     if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) g_rawOn = want;
 }
 static void FlyoutKey(USHORT vk) {
+    if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) {   // a volume key: the level is still moving, so show the flyout a moment later (also covers drivers that don't announce the change)
+        KLog(L"FLY", L"volume key %u heard (media flyout %s, player %s, panel %s)", (unsigned)vk, g_popMedia ? L"on" : L"off", MediaCur() ? L"known" : L"none", g_visible ? L"open" : L"closed");
+        if (g_popMedia) { MediaStart(); SetTimer(g_hwnd, TIMER_VOLKEY, 90, nullptr); }
+        return;
+    }
     if (vk >= VK_MEDIA_NEXT_TRACK && vk <= VK_MEDIA_PLAY_PAUSE && g_popMedia) {
         g_mediaCmdTick = GetTickCount(); MediaStart(); MediaRefresh();
         if (MSess* c = MediaCur()) {   // show it right now: play/pause is flipped here ahead of the player, whose real state follows a moment later
@@ -7861,7 +7904,6 @@ static void PaintSettings(HDC hdc) {
                         ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_ckDrift ? 9 : g_ckPos, -1);
                         switchCard(40, L"Show the date", L"", g_ckDate);
                         switchCard(41, L"Show what's playing", L"", g_ckNow);
-                        ddCard(49, L"PiP position", L"", {L"Above", L"Left", L"Right"}, g_pipPos, -1);
                         if (g_ckNow) ddCard(47, L"Playing position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_npPos, -1);
                         float yEnd = y, mbEnd = mb;
                         x0 = ox; cw = ocw;
@@ -7908,6 +7950,7 @@ static void PaintSettings(HDC hdc) {
                             cardEnd(r);
                         }
                         picRow(L"PiP", L"A small picture that stays with the clock, above it or beside it", g_picFile2, 63, 65, 43, g_picSmall, 67);
+                        ddCard(49, L"PiP position", L"", {L"Above", L"Left", L"Right"}, g_pipPos, -1);
                     }
                         float yL = y, mbL = mb; x0 = ox; cw = ocw;
                         if (yEnd >= yL) { y = yEnd; mb = mbEnd; } else { y = yL; mb = mbL; }
@@ -8790,6 +8833,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) ScreenOffNow();
             return 0;
+        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); if (!g_visible && !(g_set && GetForegroundWindow() == g_set)) { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
