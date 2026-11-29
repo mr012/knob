@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.17"
+#define APP_VERSION L"1.43.18"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5361,6 +5361,7 @@ static void PaintPop(HDC hdc) {
         { Color sf = g_popGlass ? T.surface : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, 0, 0, w, h); }
         g.SetCompositingMode(CompositingModeSourceOver);
         float W = (float)w, H = (float)h;
+        { GraphicsPath rc; AddRound(rc, RectF(0, 0, W, H), S(8)); g.SetClip(&rc); }   // nothing, glow included, draws square into the rounded corners or past the edges
         Color acc = PopAcc();
         Font fT(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fA(g_famText, S(12), FontStyleRegular, UnitPixel), fTime(g_famText, S(10.5f), FontStyleRegular, UnitPixel);
         Font fLbl(g_famSemi, S(11.5f), FontStyleRegular, UnitPixel), fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fChip(g_famText, S(11), FontStyleRegular, UnitPixel);
@@ -5410,7 +5411,7 @@ static void PaintPop(HDC hdc) {
             };
             bool playing = m->status == 4;
             auto volPill = [&](float rightEdge, float y) {   // after a volume change: the speaker and its level, for a moment
-                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200) return;
+                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popLiftTo > 0) return;   // Windows' own volume bar is up: one volume indicator is enough
                 int di = DefaultOut(); if (di < 0) return;
                 bool mu = g_out[di].mute; int pc = (int)lround(g_out[di].level * 100);
                 std::wstring t = mu ? L"Mute" : std::to_wstring(pc);
