@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.16"
+#define APP_VERSION L"1.43.17"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5553,7 +5553,7 @@ static BOOL CALLBACK OsdEnum(HWND w, LPARAM l) {
 static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' bar, 0 when it isn't there
     int top = 0; EnumWindows(OsdEnum, (LPARAM)&top);
     if (!top) return 0;
-    return (int)std::max<long>(0, g_popAt.y + g_popH - (top - (int)S(10)));
+    return (int)std::max<long>(0, g_popAt.y + g_popH - (top - (int)S(14)));
 }
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
@@ -5561,7 +5561,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     if (!g_popGlass) SetLayeredWindowAttributes(g_pop, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, k))), LWA_ALPHA);
 }
 static void PopTimer() {
-    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popBottom && g_popLiftTo == 0 && GetTickCount() - g_popT0 < 1500) || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 ? 8 : PopAnimatedGlow() ? 33 : 250;
+    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 ? 8 : PopAnimatedGlow() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -5694,7 +5694,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
         if (g_popBottom && g_popDir != -1) {   // Windows' bar showed up after us: slide up above it, and stay there until this appearance ends
-            if (g_popLiftTo == 0) g_popLiftTo = PopOsdLift();
+            { int l = PopOsdLift(); if (l > g_popLiftTo) g_popLiftTo = l; }   // Windows' bar slides in: keep measuring so the flyout ends up clear of it, never on it
             if (g_popLift != g_popLiftTo) {
                 int d = g_popLiftTo - g_popLift; g_popLift += (std::abs(d) <= 2 ? d : (int)lroundf(d * 0.35f));
                 if (g_popDir == 0) PopPlace(true, 1);
