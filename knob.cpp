@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.32"
+#define APP_VERSION L"1.43.33"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5287,11 +5287,7 @@ static void DrawFaded(Graphics& g, Gdiplus::Bitmap* b, RectF r, float alpha) {
     ImageAttributes ia; ia.SetColorMatrix(&cm); ia.SetWrapMode(WrapModeTileFlipXY);
     g.SetInterpolationMode(InterpolationModeBilinear);
     float bw = (float)b->GetWidth(), bh = (float)b->GetHeight();
-    float cx0 = 0, cy0 = 0, cx1 = (float)std::max(1, g_popW), cy1 = (float)std::max(1, g_popH);   // the flyout's canvas
-    float x0 = std::max(r.X, cx0), y0 = std::max(r.Y, cy0), x1 = std::min(r.X + r.Width, cx1), y1 = std::min(r.Y + r.Height, cy1);
-    if (x1 <= x0 || y1 <= y0) return;
-    float sx = (x0 - r.X) / r.Width * bw, sy = (y0 - r.Y) / r.Height * bh, sw = (x1 - x0) / r.Width * bw, sh = (y1 - y0) / r.Height * bh;
-    g.DrawImage(b, RectF(x0, y0, x1 - x0, y1 - y0), sx, sy, sw, sh, UnitPixel, &ia);
+    g.DrawImage(b, r, 0, 0, bw, bh, UnitPixel, &ia);   // the whole picture into its whole rectangle (the canvas clips what is outside); drawing only the part inside left a hard strip along the edges
 }
 static std::wstring Mmss(INT64 t100ns) { int s = (int)(t100ns / 10000000); wchar_t b[16]; swprintf(b, 16, L"%d:%02d", s / 60, s % 60); return b; }
 static std::map<std::wstring, Gdiplus::Bitmap*> g_mediaIcons;   // the player's own icon by app id (null: it has none we can find)
