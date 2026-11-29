@@ -57,7 +57,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.27"
+#define APP_VERSION L"1.43.28"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -7341,7 +7341,7 @@ static void PaintSettings(HDC hdc) {
     HDC mdc = CreateCompatibleDC(hdc);
     HGDIOBJ old = SelectObject(mdc, dib);
     RectF editRect;
-    g_sItems.clear();
+    g_sItems.clear(); g_sPvRect = RectF();
     {
         Bitmap canvas(g_setW, g_setH, g_setW * 4, PixelFormat32bppPARGB, (BYTE*)bits);
         Graphics g(&canvas);
