@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.11"
+#define APP_VERSION L"1.44.12"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5685,17 +5685,17 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             } else if (lay == FL_POSTER) {   // F: white words and controls on the blurred cover
                 float x1 = W - pad, right = closeX(g, x1, pad);
                 volPill(g, right, pad);
-                appChip(g, pad, pad, false);
                 textCol(g, m->title, m->artist, RectF(pad, S(43), W - 2 * pad, S(44)), g_fCentre, &fBig, cMain, cSub);
-                float ww = ctlW(S(44), S(16), true); controls(g, (W - ww) / 2, S(112), S(44), S(16), true);
+                float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(112), S(44), S(6), true);
+                appChip(g, x1, S(112) - S(11), true);   // the app, right-aligned on the controls' row
                 timesBar(g, pad, x1, S(150));
                 playerList(g);
             } else if (lay == FL_SLIM) {   // C: one slim row; the bar along the bottom edge
-                cover(g, RectF(S(10), S(10), S(46), S(46)), S(POP_COVER_RAD));
-                float x1 = W - S(14), right = closeX(g, x1, S(22));
-                float ww = ctlW(S(38), S(2), false), xc = right - ww; controls(g, xc, S(33), S(38), S(2), false);
+                cover(g, RectF(S(9), S(9), S(40), S(40)), S(POP_COVER_RAD));
+                float x1 = W - S(14), right = closeX(g, x1, S(18));
+                float ww = ctlW(S(38), S(2), false), xc = right - ww; controls(g, xc, S(29), S(38), S(2), false);
                 right = volPill(g, xc - S(8), S(22));
-                textCol(g, m->title, m->artist, RectF(S(68), S(14), right - S(68), S(40)), false);
+                textCol(g, m->title, m->artist, RectF(S(60), S(10), right - S(60), S(38)), false);
                 if (m->end > 0) bar(g, RectF(0, H - S(3), W, S(3)), true);
             } else if (island) {
                 float k = g_isK, restA = std::max(0.f, std::min(1.f, 1 - k / 0.35f)), openA = std::max(0.f, std::min(1.f, (k - 0.4f) / 0.5f));
@@ -5794,14 +5794,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     {
                         Graphics rg(&rb); rg.SetSmoothingMode(SmoothingModeAntiAlias); rg.SetPixelOffsetMode(PixelOffsetModeHalf);
                         rg.TranslateTransform(-bx + 1, -(by + bh - rh));
-                        GraphicsPath rp; AddRound(rp, RectF(bx + S(1), by + S(1), bw - S(2), bh - S(2)), std::max(1.f, rad - S(1)));
                         float px = bw * frac, e = 0.0005f;
                         float p1 = std::max(e, std::min(1 - 4 * e, (px - S(30)) / bw)), p2 = std::max(p1 + e, std::min(1 - 3 * e, (px - S(2)) / bw)), p3 = std::max(p2 + e, std::min(1 - 2 * e, (px + S(10)) / bw));
                         auto mix = [&](Color a, Color b, float t) { return Color((BYTE)(a.GetA() + (b.GetA() - a.GetA()) * t), (BYTE)(a.GetR() + (b.GetR() - a.GetR()) * t), (BYTE)(a.GetG() + (b.GetG() - a.GetG()) * t), (BYTE)(a.GetB() + (b.GetB() - a.GetB()) * t)); };
                         Color cs[5] = {WithAlpha(acc, 140), acc, mix(acc, Color(255, 255, 255, 255), .7f), Color(15, 255, 255, 255), Color(15, 255, 255, 255)};
                         REAL ps[5] = {0, p1, p2, p3, 1};
                         LinearGradientBrush lg(PointF(bx - 1, 0), PointF(bx + bw + 1, 0), cs[0], cs[4]); lg.SetInterpolationColors(cs, ps, 5);
-                        Pen pen(&lg, S(2)); rg.DrawPath(&pen, &rp);
+                        Pen pen(&lg, S(2)); rg.DrawLine(&pen, PointF(bx - S(2), by + bh - S(1)), PointF(bx + bw + S(2), by + bh - S(1)));   // a straight line end to end: the pill's rounded corners crop it, it doesn't follow them up
                     }
                     {   // fades out upward, so only the bottom of the edge shows
                         BitmapData bd; Rect lr(0, 0, rw, rh);
@@ -6033,7 +6032,7 @@ static void PopShow(int kind) {
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(380), hh = 0;
-    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 170, 70}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
+    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 170, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(52);
     else {
         int k = std::max(0, std::min(3, g_popLockKey));
