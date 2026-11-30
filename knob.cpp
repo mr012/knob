@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.45"
+#define APP_VERSION L"1.44.46"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -397,7 +397,7 @@ static void LoadSettings() {
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
-        { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 3); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
+        { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 4); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -5304,12 +5304,14 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
     if (g_cover->LockBits(&rc, ImageLockModeRead, PixelFormat32bppARGB, &bd) != Ok) return;
     double acc[3][4] = {};   // whole, left half, right half: weighted r g b and weight
     double hb[24][5] = {};   // by hue (15° each): weighted r g b, weight, and saturation
+    double npx = 0, colourful = 0;   // how much real colour the cover has
     for (int y = 0; y < rc.Height; y += 2) {
         const BYTE* row = (const BYTE*)bd.Scan0 + y * bd.Stride;
         for (int x = 0; x < rc.Width; x += 2) {
             float b = row[x * 4] / 255.f, g = row[x * 4 + 1] / 255.f, r = row[x * 4 + 2] / 255.f, h, s, l;
             RgbToHsl(r, g, b, h, s, l);
             float w = 0.05f + s * (1 - fabsf(2 * l - 1));   // colourful pixels count more than grey, black or white
+            npx += 1; if (s > 0.2f && l > 0.1f && l < 0.92f) colourful += 1;
             for (int k : {0, x < rc.Width / 2 ? 1 : 2}) { acc[k][0] += r * w; acc[k][1] += g * w; acc[k][2] += b * w; acc[k][3] += w; }
             if (s > 0.18f && l > 0.12f && l < 0.9f) { int hi = std::min(23, (int)(h / 15.f)); float wv = s * s * (1 - fabsf(2 * l - 1)); hb[hi][0] += r * wv; hb[hi][1] += g * wv; hb[hi][2] += b * wv; hb[hi][3] += wv; }
         }
@@ -5323,6 +5325,14 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
     g_coverAcc = T.dark ? pick(0, 0.52f, 0.66f, 0.45f) : pick(0, 0.38f, 0.48f, 0.45f);
     g_coverC1 = pick(1, 0.35f, 0.6f, 0.3f); g_coverC2 = pick(2, 0.35f, 0.6f, 0.3f);
     g_coverHas = true;
+    if (npx > 0 && colourful / npx < 0.04) {   // a black-and-white cover (under 4% coloured pixels): silver and greys, never a colour it doesn't have
+        g_coverAcc = T.dark ? Color(255, 150, 152, 158) : Color(255, 96, 98, 104);
+        g_coverC1 = Color(255, 170, 172, 178); g_coverC2 = Color(255, 120, 122, 128);
+        static const float mono[4] = {0.86f, 0.62f, 0.76f, 0.5f};
+        for (int k = 0; k < 4; k++) { g_pal[k][0] = mono[k]; g_pal[k][1] = mono[k]; g_pal[k][2] = mono[k] * 1.03f; }
+        g_palHas = true;
+        return;
+    }
     {   // the palette: the strongest hues at least 45° apart, made bright enough to glow; a one-colour cover gets its neighbours
         double tot = 0; for (auto& q : hb) tot += q[3];
         std::vector<int> got;
@@ -5379,7 +5389,7 @@ static void PalAt(float x, float t, float& r, float& g, float& b) {   // x 0..1 
     int i0 = (int)u % 4, i1 = (i0 + 1) % 4; float f = u - floorf(u); f = f * f * (3 - 2 * f);
     r = P[i0][0] + (P[i1][0] - P[i0][0]) * f; g = P[i0][1] + (P[i1][1] - P[i0][1]) * f; b = P[i0][2] + (P[i1][2] - P[i0][2]) * f;
 }
-static bool PopAnimatedGlow() { return g_popKind == POP_MEDIA && g_fGlow == 3 && g_fLayout != 4; }   // pulse with the music (the poster layout is the cover itself)
+static bool PopAnimatedGlow() { return g_popKind == POP_MEDIA && g_fGlow >= 3 && g_fLayout != 4; }   // pulse with the music (the poster layout is the cover itself)
 static void BoxBlur(std::vector<UINT32>& px, int w, int h, int r, int passes) {   // premultiplied ARGB, separable box blur (a few passes look Gaussian)
     if (r < 1 || w < 2 || h < 2) return;
     std::vector<UINT32> tmp(px.size());
@@ -5474,6 +5484,43 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
     switch (g_fGlow) {
     case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .5f : .62f) * a); break;   // rising glow
     case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
+    case 4: {   // sharp wave: one solid smooth shape with a crisp top edge (sharp like the bars were, but not bars), the cover's colours across it,
+        // its ends and its base blending into the flyout; a second, paler wave behind it
+        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .08f * a);
+        if (barsA <= 0.01f) break;
+        const int n = 22; static float sm[n + 1] = {}, back[n + 1] = {}; static DWORD last = 0;
+        DWORD now = GetTickCount(); float dt = last ? std::min(0.1f, (now - last) / 1000.f) : 1 / 30.f; last = now;
+        const float up = 1 - expf(-dt / 0.035f), down = 1 - expf(-dt / 0.18f), bu = 1 - expf(-dt / 0.2f), bd2 = 1 - expf(-dt / 0.6f);
+        for (int k = 0; k <= n; k++) {
+            float v = 0.5f * (LvBar(std::min(n - 1, k), n) + LvBar(std::max(0, k - 1), n));
+            v = std::min(1.f, powf(v, 0.6f) * 1.15f);
+            sm[k] += (v - sm[k]) * (v > sm[k] ? up : down);
+            back[k] += (sm[k] - back[k]) * (sm[k] > back[k] ? bu : bd2);
+        }
+        auto shape = [&](const float* hgt, float scale, GraphicsPath& gp) {
+            PointF P[n + 1]; for (int k = 0; k <= n; k++) P[k] = PointF(k * (W / n), H - (S(3) + hgt[k] * H * scale));
+            gp.AddLine(PointF(0, H + 2), P[0]); gp.AddCurve(P, n + 1, 0.5f); gp.AddLine(P[n], PointF(W, H + 2)); gp.CloseFigure();
+        };
+        auto palC = [&](float x, BYTE al) { float r, g2, b; PalAt(x, now / 1000.f, r, g2, b); return Color(al, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255)); };
+        const float k0 = (lt ? .75f : 1.f) * barsA;
+        auto fillAcross = [&](GraphicsPath& gp, float alpha) {   // the colours across, fading out at both ends into the flyout's edges
+            LinearGradientBrush lb(PointF(0, 0), PointF(W, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
+            Color cs[7]; REAL pos[7] = {0.f, .1f, .3f, .5f, .7f, .9f, 1.f};
+            for (int q = 0; q < 7; q++) cs[q] = palC(pos[q], (BYTE)(255 * alpha * (q == 0 || q == 6 ? 0.f : 1.f)));
+            lb.SetInterpolationColors(cs, pos, 7);
+            g.FillPath(&lb, &gp);
+        };
+        SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+        { GraphicsPath gb; shape(back, 0.86f, gb); fillAcross(gb, .22f * k0); }   // the paler wave behind
+        { GraphicsPath gf; shape(sm, 0.72f, gf); fillAcross(gf, .5f * k0); }       // the wave: a clean, sharp edge
+        {   // its base blends into the flyout: a soft darkening along the bottom so it doesn't end in a hard line there either
+            Color sf = T.dark ? Color(255, 24, 24, 26) : Color(255, 245, 245, 247);
+            LinearGradientBrush fb(PointF(0, H - S(14)), PointF(0, H + 1), Color(0, sf.GetR(), sf.GetG(), sf.GetB()), Color((BYTE)(110 * k0), sf.GetR(), sf.GetG(), sf.GetB()));
+            g.FillRectangle(&fb, RectF(0, H - S(14), W, S(15)));
+        }
+        g.SetSmoothingMode(sm0);
+        break;
+    }
     case 3: {   // pulse: a wave of light along the bottom edge that moves with the music. Drawn sharp at the flyout's own size (never a scaled-up blur):
         // a soft fill, a glowing crest line coloured from the cover drifting through its neighbours, and an afterglow behind that holds the last peaks
         DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .1f * a);
@@ -5509,8 +5556,9 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
             wide.SetInterpolationColors(cw, pos, 3); thin.SetInterpolationColors(ct, pos, 3);
             Pen pw(&wide, S(6)), pt(&thin, std::max(1.f, S(1.6f))); pw.SetLineJoin(LineJoinRound); pt.SetLineJoin(LineJoinRound);
             SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+            GraphicsState cs0 = g.Save(); g.SetClip(RectF(-W, -H, 3 * W, 2 * H - S(5)), CombineModeIntersect);   // only where the wave rises: lying flat, it drew a line along the bottom edge
             g.DrawPath(&pw, &cp); g.DrawPath(&pt, &cp);
-            g.SetSmoothingMode(sm0);
+            g.Restore(cs0); g.SetSmoothingMode(sm0);
         }
         break;
     }
@@ -5978,7 +6026,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     ImageAttributes ia; ia.SetColorMatrix(&cm);
                     g.DrawImage(&rb, RectF(bx - 1, by + bh - rh, (REAL)rw, (REAL)rh), 0, 0, (REAL)rw, (REAL)rh, UnitPixel, &ia);
                     float hx = bx + bw * frac, ga;
-                    if (g_fGlow == 3) { float lv = 0; for (int q = 0; q < 8; q++) lv = std::max(lv, LvBar(q, 8) * (q < 3 ? 1.f : .8f)); ga = std::min(1.f, .2f + powf(lv, .6f) * 1.1f); }   // follows the loudest part (the beat), not the average, which barely moved
+                    if (g_fGlow >= 3) { float lv = 0; for (int q = 0; q < 8; q++) lv = std::max(lv, LvBar(q, 8) * (q < 3 ? 1.f : .8f)); ga = std::min(1.f, .2f + powf(lv, .6f) * 1.1f); }   // follows the loudest part (the beat), not the average, which barely moved
                     else ga = .4f + .45f * (0.5f + 0.5f * sinf(g_popClock * 6.2832f / 2.8f));   // breathes while the song plays
                     ga *= edgeA;
                     auto blob = [&](float cx, float wdt, float hgt, Color c) {   // a soft oval of light sitting on the bottom edge
@@ -6215,8 +6263,8 @@ static void PopShow(int kind) {
     if (!sameKind) { g_popList = false; g_popHot = -1; }
     { float rad; RectF box = PopBox(rad); PopSetRgn(box, rad); }   // the shape is in place before the window shows or changes size: Glass drew its blur square (or in the last flyout's shape) until the first paint
     KLog(L"FLY", L"show kind=%d %s size=%dx%d at=%d,%d lift=%d pos=%d screen=%d work=%ld..%ld dpi=%u", kind, wasShown ? (sameKind ? L"refresh" : L"swap") : L"new", w, hh, x, y, g_popLift, g_fPos, g_fScreen, wa.top, wa.bottom, dx);
-    if (kind == POP_MEDIA && g_fGlow == 3 && g_fLayout != FL_POSTER && !g_popLv) { g_popLv = true; LevelsStart(); }
-    if ((kind != POP_MEDIA || g_fGlow != 3 || g_fLayout == FL_POSTER) && g_popLv) { g_popLv = false; LevelsStop(); }
+    if (kind == POP_MEDIA && g_fGlow >= 3 && g_fLayout != FL_POSTER && !g_popLv) { g_popLv = true; LevelsStart(); }
+    if ((kind != POP_MEDIA || g_fGlow < 3 || g_fLayout == FL_POSTER) && g_popLv) { g_popLv = false; LevelsStop(); }
     PopArm();
     if (wasShown) { if (g_popDir == 0) PopPlace(true, 1); }
     else {
@@ -9098,7 +9146,7 @@ static void PaintSettings(HDC hdc) {
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"The blurred cover fills the flyout" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Poster", L"Slim"}, g_fLayout - 1, -1);
-            if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music"}, g_fGlow, -1);
+            if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music", L"Sharp wave"}, g_fGlow, -1);
             h4(L"Lock keys");
             {   // which keys show a flyout: one chip each
                 static const wchar_t* kn[4] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert"};
