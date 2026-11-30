@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.42"
+#define APP_VERSION L"1.44.43"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6533,9 +6533,11 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
                 float hi[3] = {0.65f + 0.3f * sinf(ph * 0.8f + 0.5f), 0.25f, 0.95f - 0.25f * sinf(ph * 0.8f + 0.5f)};    // violet to pink
                 float cr, cg, cb; PalAt(x, t, cr, cg, cb);   // the cover's colour, a quarter of the way in
                 for (int q = 0; q < 3; q++) { float pc = q == 0 ? cr : q == 1 ? cg : cb; lo[q] = lo[q] * .8f + pc * .2f; mid[q] = mid[q] * .7f + pc * .3f; hi[q] = hi[q] * .75f + pc * .25f; }
-                D2D1_GRADIENT_STOP st[5] = {{0.f, D2D1::ColorF(lo[0], lo[1], lo[2], 0.f)}, {0.04f, D2D1::ColorF(lo[0], lo[1], lo[2], 0.9f)},
-                                            {0.3f, D2D1::ColorF(mid[0], mid[1], mid[2], 0.45f)}, {0.65f, D2D1::ColorF(hi[0], hi[1], hi[2], 0.28f)}, {1.f, D2D1::ColorF(hi[0], hi[1], hi[2], 0.f)}};
-                ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 5, &gs);
+                float top[3] = {0.95f, 0.25f + 0.1f * sinf(ph + 1.7f), 0.4f};   // the faint red fringe at the very top
+                D2D1_GRADIENT_STOP st[6] = {{0.f, D2D1::ColorF(lo[0], lo[1], lo[2], 0.f)}, {0.03f, D2D1::ColorF(lo[0], lo[1], lo[2], 1.f)},
+                                            {0.28f, D2D1::ColorF(mid[0], mid[1], mid[2], 0.8f)}, {0.58f, D2D1::ColorF(hi[0], hi[1], hi[2], 0.62f)},
+                                            {0.85f, D2D1::ColorF(top[0], top[1], top[2], 0.3f)}, {1.f, D2D1::ColorF(top[0], top[1], top[2], 0.f)}};
+                ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 6, &gs);
                 if (gs) { br[bk] = linGrad(gs, 0, 0, 0, 1); gs->Release(); }
             }
             float rw = W / rays;
@@ -6544,17 +6546,17 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
                 ID2D1LinearGradientBrush* b = br[(int)bk2]; if (!b) continue;
                 float mus = LvBar((int)(x * 47.99f), LV_N);   // the music where this ray is
                 float fold = sinf(x * 5.1f + t * 0.21f + l * 2.1f) * 0.6f + sinf(x * 13.7f - t * 0.37f + l) * 0.3f + sinf(x * 31.f + t * 0.9f + l * 4.f) * 0.1f;   // the curtain's ripples
-                float yb = H * (0.66f + 0.07f * l) + H * 0.07f * fold;   // where the ray starts (its lower edge)
+                float yb = H * (0.6f + 0.08f * l) + H * 0.08f * fold;   // where the ray starts (its lower edge)
                 float rayN = 0.5f + 0.5f * sinf(k * 2.17f + t * 1.7f + l * 3.f) * sinf(k * 0.73f - t * 0.9f);   // each ray its own length: the fine structure
-                float hgt = H * (0.16f + 0.05f * l) * (0.55f + 0.45f * rayN) * (0.7f + 0.9f * mus + 0.3f * bass);
-                float op = curtainOp[l] * (0.18f + 0.55f * mus + 0.12f * (0.5f + 0.5f * fold)) * 0.55f;
+                float hgt = H * (0.3f + 0.06f * l) * (0.5f + 0.5f * rayN) * (0.75f + 0.8f * mus + 0.3f * bass);   // up past the middle of the screen at loud parts
+                float op = curtainOp[l] * (0.55f + 0.45f * mus + 0.15f * (0.5f + 0.5f * fold));
                 b->SetStartPoint(D2D1::Point2F(0, yb)); b->SetEndPoint(D2D1::Point2F(0, yb - hgt)); b->SetOpacity(std::min(1.f, op));
                 dc->FillRectangle(D2D1::RectF(k * rw, yb - hgt, (k + 1) * rw + 0.5f, yb + H * 0.004f), b);
             }
             for (auto* b : br) if (b) b->Release();
         }
         dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
-        sigma = W * 0.0032f;   // soft rays, but still rays (it was 64 blocks under a 0.7% blur)
+        sigma = W * 0.004f;   // soft rays, but still rays (it was 64 blocks under a 0.7% blur)
     } else if (g_partyLook == 3) {   // spectrum: sharp rounded bars mirrored up and down from the middle, the cover's colours across the width,
         // a peak dot over each that falls slowly; their glow is drawn here (blurred), the bars themselves sharp after
         const int n = 72; static float sm[n] = {}, pk[n] = {};
