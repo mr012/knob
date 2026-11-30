@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.53"
+#define APP_VERSION L"1.44.54"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6611,10 +6611,10 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
     auto linGrad = [&](ID2D1GradientStopCollection* gs, float x0, float y0, float x1, float y1) { ID2D1LinearGradientBrush* br = nullptr; dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1)), gs, &br); return br; };
     if (g_partyLook == 0) {   // glow waves: a smooth wave through the levels, rising from the bottom, brighter at its base; coloured across the width like the light line
         // (it used to be 32 wide bars under a heavy blur: soft blocks, which read as a low-resolution video)
-        // four layers, each following the music at its own speed (the front one at once, the back ones slower and taller), each a little further
+        // three layers, each following the music at its own speed (the front one at once, the back ones slower and taller), each a little further
         // along the cover's colours: they move apart and together instead of being one shape drawn three times
-        const int n = 32, NL = 4; static float sm[NL][n + 1] = {};
-        static const float tUp[NL] = {0.035f, 0.11f, 0.22f, 0.4f}, tDown[NL] = {0.2f, 0.42f, 0.75f, 1.2f}, scale[NL] = {0.6f, 0.7f, 0.8f, 0.9f}, alpha[NL] = {0.42f, 0.26f, 0.18f, 0.12f}, shift[NL] = {0.f, 0.12f, 0.24f, 0.36f};
+        const int n = 32, NL = 3; static float sm[NL][n + 1] = {};
+        static const float tUp[NL] = {0.035f, 0.15f, 0.35f}, tDown[NL] = {0.2f, 0.55f, 1.0f}, scale[NL] = {0.6f, 0.75f, 0.9f}, alpha[NL] = {0.42f, 0.24f, 0.14f}, shift[NL] = {0.f, 0.15f, 0.3f};
         for (int L = 0; L < NL; L++) {
             const float up = 1 - expf(-dt / tUp[L]), down = 1 - expf(-dt / tDown[L]);
             for (int k = 0; k <= n; k++) {
@@ -6721,7 +6721,7 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
             if (gsl) { dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(W, 0)), gsl, &gradBr); gsl->Release(); }
             ID2D1Brush* br = gradBr; if (br) br->SetOpacity(0.5f);
             ID2D1StrokeStyle* ss = nullptr; g_pf1->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.f, D2D1_DASH_STYLE_SOLID, 0.f), nullptr, 0, &ss);
-            if (br) { for (auto* e2 : g_lineEcho) if (e2) { br->SetOpacity(0.22f); dc->DrawGeometry(e2, br, W * 0.007f, ss); } br->SetOpacity(0.5f); dc->DrawGeometry(line, br, W * 0.012f, ss); }
+            if (br) { for (auto* e2 : g_lineEcho) if (e2) { br->SetOpacity(0.55f); dc->DrawGeometry(e2, br, W * 0.011f, ss); } br->SetOpacity(0.85f); dc->DrawGeometry(line, br, W * 0.016f, ss); }   // the two back lines are only blurred; the top one gets a strong glow
             if (ss) ss->Release();
         }
         sigma = W * 0.009f;
@@ -6734,9 +6734,9 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         g_pblur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
         dc->DrawImage(g_pblur);
     }
-    for (auto*& e2 : g_lineEcho) if (e2) { if (gradBr) { gradBr->SetOpacity(0.4f); dc->DrawGeometry(e2, gradBr, S(1.5f)); } e2->Release(); e2 = nullptr; }   // the two fainter lines, sharp
+    for (auto*& e2 : g_lineEcho) if (e2) { e2->Release(); e2 = nullptr; }   // the two back lines stay soft: no sharp copy
     if (line) {   // the line itself, sharp, over its glow
-        if (gradBr) { gradBr->SetOpacity(1.f); dc->DrawGeometry(line, gradBr, S(3)); }
+        if (gradBr) { gradBr->SetOpacity(1.f); dc->DrawGeometry(line, gradBr, S(1.5f)); }   // thin, over its glow
         line->Release();
     }
     if (gradBr) gradBr->Release();
