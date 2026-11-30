@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.39"
+#define APP_VERSION L"1.44.40"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5395,7 +5395,7 @@ static Gdiplus::Bitmap* MediaIcon(const std::wstring& aumid) {
 static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1) {   // the cover glow behind the media flyout; a scales it (the island's pill shows less)
     bool lt = !T.dark; Color c = PopAcc();
     switch (g_fGlow) {
-    case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .3f : .34f) * a); break;   // rising glow
+    case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .5f : .62f) * a); break;   // rising glow
     case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
     case 3: {   // pulse with the music: 22 blurred bars rising from the bottom edge (zero = the edge)
         DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .1f * a);
@@ -5791,7 +5791,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 // the app: its round slot at the pill's end becomes its name tag at the top right
                 RectF slot(bx + bw - (PopPillH() - S(32)) / 2 - S(32), restCy - S(16), S(32), S(32));   // as far from the end as from the top and bottom
                 float chipW = g_fPlayer ? chipSize(g) : 0;
-                RectF tag(open.X + open.Width - xW - chipW, open.Y, chipW, S(22));
+                RectF tag(bx + bw - S(12) - xW - chipW, open.Y, chipW, S(22));   // the island's top right corner, not the end of the words' column
                 {
                     float appA = g_fPlayer ? 1.f : restA;
                     RectF ar = g_fPlayer ? RectF(lerp(slot.X, tag.X), lerp(slot.Y, tag.Y), lerp(slot.Width, tag.Width), lerp(slot.Height, tag.Height)) : slot;
