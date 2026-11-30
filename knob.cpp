@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.55"
+#define APP_VERSION L"1.44.56"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -427,6 +427,7 @@ static void LoadSettings() {
     }
     if (!GetPrivateProfileIntW(L"main", L"posterbg", 0, g_iniPath.c_str())) {   // once: Poster became the Centered layout with Cover photo as its background, so it looks the same
         if (g_fLayout == 4) g_fGlow = 5;
+        if (g_fGlow == 2) g_fGlow = 5;   // Blurred cover and Cover photo are one now
         WritePrivateProfileStringW(L"main", L"posterbg", L"1", g_iniPath.c_str());
     }
     g_step = (int)GetPrivateProfileIntW(L"main", L"step", 5, g_iniPath.c_str());
@@ -5526,7 +5527,12 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
             PointF P[n + 1]; for (int k = 0; k <= n; k++) P[k] = PointF(k * (W / n), H - (S(3) + hgt[k] * H * scale));
             gp.AddLine(PointF(0, H + 2), P[0]); gp.AddCurve(P, n + 1, 0.5f); gp.AddLine(P[n], PointF(W, H + 2)); gp.CloseFigure();
         };
-        auto palC = [&](float x, BYTE al) { float r, g2, b; PalAt(x, now / 1000.f, r, g2, b); return Color(al, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255)); };
+        auto palC = [&](float x, BYTE al) {   // the cover's colours, pushed further from grey and up to full strength: punchier
+            float r, g2, b; PalAt(x, now / 1000.f, r, g2, b);
+            float m = (r + g2 + b) / 3; r = m + (r - m) * 1.7f; g2 = m + (g2 - m) * 1.7f; b = m + (b - m) * 1.7f;
+            r = std::max(0.f, r); g2 = std::max(0.f, g2); b = std::max(0.f, b); float mx = std::max(0.05f, std::max(r, std::max(g2, b)));
+            return Color(al, (BYTE)std::min(255.f, r / mx * 255), (BYTE)std::min(255.f, g2 / mx * 255), (BYTE)std::min(255.f, b / mx * 255));
+        };
         const float k0 = (lt ? .75f : 1.f) * barsA;
         auto fillAcross = [&](GraphicsPath& gp, float alpha) {   // the colours across, fading out at both ends into the flyout's edges
             LinearGradientBrush lb(PointF(0, 0), PointF(W, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
@@ -5548,8 +5554,8 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
                 for (int q = 0; q < 7; q++) cs[q] = palC(pos[q], (BYTE)(255 * alpha * (q == 0 || q == 6 ? 0.f : 1.f)));
                 lb.SetInterpolationColors(cs, pos, 7); gg.FillPath(&lb, &gp);
             };
-            { GraphicsPath gb; shape(back, 0.86f, gb); fillOn(lg, gb, .14f * k0); }   // the paler wave behind
-            { GraphicsPath gf; shape(sm, 0.72f, gf); fillOn(lg, gf, .3f * k0); }       // the wave
+            { GraphicsPath gb; shape(back, 0.86f, gb); fillOn(lg, gb, .1f * k0); }   // the paler wave behind
+            { GraphicsPath gf; shape(sm, 0.72f, gf); fillOn(lg, gf, .22f * k0); }       // the wave
         }
         {   // softened
             BitmapData bd; Rect lr(0, 0, lw2, lh2);
@@ -5753,9 +5759,16 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             { DWORD now = GetTickCount(); if (g_popClockLast && playing) g_popClock += std::min(0.2f, (now - g_popClockLast) / 1000.f); g_popClockLast = now; }
             float bx = box.X, by = box.Y, bw = box.Width, bh = box.Height;
             g_crumb = "flyout glow";
-            if (poster) {   // Background: Cover photo. The cover itself, blurred, fills the flyout; darker toward the bottom so white words read
+            if (poster) {   // Background: Cover photo. The cover itself, blurred, fills the flyout in its full colour; dimmed toward the edges
                 DrawFaded(g, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), 1.f);
-                LinearGradientBrush shade(PointF(0, 0), PointF(0, H), Color(13, 0, 0, 0), Color(140, 0, 0, 0)); g.FillRectangle(&shade, 0.f, 0.f, W, H);
+                {   // an oval, wider than tall over the flyout: its edge is close at the left and right (darker there), far above and below (a little)
+                    GraphicsPath ov; ov.AddEllipse(RectF(W / 2 - W * 0.72f, H / 2 - H * 1.0f, W * 1.44f, H * 2.0f));
+                    PathGradientBrush vg(&ov); vg.SetCenterPoint(PointF(W / 2, H * 0.45f)); vg.SetCenterColor(Color(0, 0, 0, 0));
+                    Color sur(235, 0, 0, 0); INT one = 1; vg.SetSurroundColors(&sur, &one);
+                    REAL f[4] = {0.f, 0.f, 0.55f, 1.f}, ps[4] = {0.f, 0.3f, 0.7f, 1.f}; vg.SetBlend(f, ps, 4);   // clear in the middle, darkening from a third of the way out
+                    g.FillRectangle(&vg, 0.f, 0.f, W, H);
+                }
+                LinearGradientBrush shade(PointF(0, 0), PointF(0, H), Color(0, 0, 0, 0), Color(100, 0, 0, 0)); g.FillRectangle(&shade, 0.f, 0.f, W, H);   // a little darker at the bottom so white words read
             } else if (g_fGlow && island) {   // the island changes size as it opens: drawn fresh, a little fainter while it's a pill (the pulse's bars stay strong in the pill too)
                 GraphicsState st = g.Save(); g.TranslateTransform(bx, by);
                 PopGlow(g, bw, bh, 0.64f + 0.36f * g_isK, 0.9f + 0.1f * g_isK);
@@ -5873,11 +5886,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 if (!g_popList || chipR.Width <= 0) return;
                 float rowH = S(30), lw = S(190);
                 for (auto& s2 : g_ms.s) lw = std::max(lw, std::min(S(300), S(28) + TextW(gg, (s2.app + L" · " + s2.title).c_str(), &fA)));
-                bool down = chipR.Y + chipR.Height / 2 < by + bh / 2;
-                float room = down ? by + bh - (chipR.Y + chipR.Height + S(6)) - S(6) : chipR.Y - S(6) - (by + S(6));
-                int n = (int)g_ms.s.size(), fit = std::max(1, (int)((room - S(8)) / rowH)), shown = std::min(n, fit);
+                float roomDown = by + bh - (chipR.Y + chipR.Height + S(6)) - S(6), roomUp = chipR.Y - S(6) - (by + S(6));
+                bool down = roomDown >= roomUp;
+                int n = (int)g_ms.s.size(), fitAll = std::max(1, (int)((bh - S(12) - S(8)) / rowH)), shown = std::min(n, fitAll);   // every player, as long as the flyout is tall enough
                 float boxH = shown * rowH + S(8), left = std::max(bx + S(6), std::min(chipR.X + chipR.Width - lw, bx + bw - S(6) - lw));
-                RectF lb(left, down ? chipR.Y + chipR.Height + S(6) : chipR.Y - S(6) - boxH, lw, boxH);
+                float top = down ? chipR.Y + chipR.Height + S(6) : chipR.Y - S(6) - boxH;
+                top = std::max(by + S(6), std::min(top, by + bh - S(6) - boxH));   // too little room on that side: it moves over the chip, still inside
+                RectF lb(left, top, lw, boxH);
                 FillRound(gg, Color(90, 0, 0, 0), RectF(lb.X, lb.Y + S(3), lb.Width, lb.Height + S(2)), S(9));
                 FillRound(gg, T.dark ? Color(255, 44, 44, 44) : Color(255, 251, 251, 251), lb, S(8));
                 for (int i = 0; i < shown; i++) {
@@ -9200,7 +9215,7 @@ static void PaintSettings(HDC hdc) {
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
-            ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Blurred cover", L"Pulse with the music", L"Sharp wave", L"Cover photo"}, g_fGlow, -1);
+            ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Sharp wave", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 ? 2 : g_fGlow == 4 ? 3 : 4, -1);
             h4(L"Lock keys");
             {   // which keys show a flyout: one chip each
                 static const wchar_t* kn[4] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert"};
@@ -9514,7 +9529,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_sc.push_back(s2); g_capture = (int)g_sc.size() - 1; UnregisterHotkeys(); SaveSettings();
             }
             if (dd == 5) { g_nightAuto = std::min(2, k); SaveSettings(); GeoRefresh(); ApplyNight(); }
-            if (dd >= 10 && dd <= 15 && dd != 12 && dd != 13) { int* v[6] = {&g_fPos, &g_fScreen, nullptr, nullptr, &g_fLayout, &g_fGlow}; *v[dd - 10] = dd == 14 ? k + 1 : k; if (g_popShown) PopEnd(); SaveSettings(); }
+            if (dd >= 10 && dd <= 15 && dd != 12 && dd != 13) { int* v[6] = {&g_fPos, &g_fScreen, nullptr, nullptr, &g_fLayout, &g_fGlow}; *v[dd - 10] = dd == 14 ? k + 1 : dd == 15 ? (k == 2 ? 3 : k == 3 ? 4 : k >= 4 ? 5 : k) : k; /* (Background: no Blurred cover in the list now) */ if (g_popShown) PopEnd(); SaveSettings(); }
             if (dd == 16) { g_offDelay = std::max(0, std::min(6, k)); g_newSeen |= 1 << 6; SaveSettings(); }
             if (dd == 17 || dd == 18) {
                 auto names = ScreenNames(); std::wstring v;
