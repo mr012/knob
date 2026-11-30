@@ -58,7 +58,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.0"
+#define APP_VERSION L"1.44.1"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5705,51 +5705,80 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                         Icon(g, "mPause", S(16), Color((BYTE)(255 * restA), 255, 255, 255), cr.X + cr.Width / 2, cr.Y + cr.Height / 2);
                     }
                 }
-                RectF rest(bx + S(60), fromBottom ? by + bh - S(56) : by, std::max(S(10), bw - S(70)), S(56));
-                faded(rest, restA, 0, [&](Graphics& gg) {   // the pill: the title gliding past, and the icon of the app playing
-                    float cy = rest.Y + S(28), sx = rest.X + rest.Width - S(36);
-                    FillRound(gg, T.subtle2, RectF(sx, cy - S(18), S(36), S(36)), S(18));
-                    appIcon(gg, RectF(sx + S(10), cy - S(8), S(16), S(16)));
-                    float right = volPill(gg, sx - S(10), cy - S(11)) - S(2);
-                    float tw = right - rest.X; if (tw < S(20)) return;
+                // The title and the app's icon are the same things in the pill and opened: they slide and resize into place, like the cover.
+                // Only what the pill doesn't have (artist, times, controls) fades in.
+                RectF open(bx + S(138), fromBottom ? by + bh - S(12) - S(112) : by + S(12), S(230), S(112));
+                float restCy = fromBottom ? by + bh - S(28) : by + S(28), xW = g_fStayMs == 0 ? S(28) : 0;
+                auto volW = [&]() { if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen || DefaultOut() < 0) return 0.f;
+                                    int di = DefaultOut(); std::wstring t = g_out[di].mute ? L"Mute" : std::to_wstring((int)lround(g_out[di].level * 100));
+                                    return S(8) + S(14) + S(5) + std::max(TextW(g, t.c_str(), &fChip), S(16)) + S(9) + S(6); };
+                float vw = volW();
+                // the app: its round slot at the pill's end becomes its name tag at the top right
+                RectF slot(bx + bw - S(10) - S(36), restCy - S(18), S(36), S(36));
+                float chipW = g_fPlayer ? chipSize(g) : 0;
+                RectF tag(open.X + open.Width - xW - chipW, open.Y, chipW, S(22));
+                {
+                    float appA = g_fPlayer ? 1.f : restA;
+                    RectF ar = g_fPlayer ? RectF(lerp(slot.X, tag.X), lerp(slot.Y, tag.Y), lerp(slot.Width, tag.Width), lerp(slot.Height, tag.Height)) : slot;
+                    bool many = g_ms.s.size() > 1, hotTag = openA > 0.5f && (g_popList || (many && g_popHot == 6));
+                    if (appA > 0.01f) {
+                        Color bg = hotTag ? T.subtle3 : T.subtle2; FillRound(g, WithAlpha(bg, (int)(bg.GetA() * appA)), ar, g_fPlayer ? lerp(S(18), S(11)) : S(18));
+                        RectF ir = g_fPlayer ? RectF(lerp(slot.X + S(10), tag.X + S(5)), lerp(slot.Y + S(10), tag.Y + S(4)), lerp(S(16), S(14)), lerp(S(16), S(14))) : RectF(slot.X + S(10), slot.Y + S(10), S(16), S(16));
+                        if (appA >= 0.99f) appIcon(g, ir);
+                        else { faded(ir, appA, 0, [&](Graphics& gg) { appIcon(gg, ir); }); }
+                    }
+                    if (g_fPlayer && openA > 0.01f) {   // its name (and the arrow for the list) appear as it opens
+                        float tw2 = std::min(S(60), TextW(g, m->app.c_str(), &fChip)); Color nc = hotTag ? T.t1 : T.t2;
+                        Text(g, m->app.c_str(), &fChip, WithAlpha(nc, (int)(nc.GetA() * openA)), RectF(ar.X + S(23), ar.Y, tw2 + S(2), ar.Height));
+                        if (many) Icon(g, "chevron", S(11), WithAlpha(T.t2, (int)(T.t2.GetA() * openA)), ar.X + ar.Width - S(7) - S(5.5f), ar.Y + ar.Height / 2, g_popList ? 180.f : 0.f);
+                        if (many && openA > 0.5f) g_popHits.push_back({6, ar});
+                        chipR = tag;
+                    }
+                }
+                {   // the title: from beside the cover in the pill to the top of the player; it glides when too long for the pill, and glides back as it opens
                     std::wstring mk = m->title + (T.dark ? L"|d" : L"|l") + std::to_wstring((int)S(100));
-                    if (!g_popMqBmp || g_popMqK != mk) {   // the title, drawn once
+                    if (!g_popMqBmp || g_popMqK != mk) {   // drawn once
                         delete g_popMqBmp; g_popMqK = mk;
-                        float full = TextW(gg, m->title.c_str(), &fMq) + S(4);
+                        float full = TextW(g, m->title.c_str(), &fMq) + S(4);
                         g_popMqBmp = new Gdiplus::Bitmap(std::max(1, (int)ceilf(full)), (int)ceilf(S(20)), PixelFormat32bppPARGB);
                         Graphics tg(g_popMqBmp); tg.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
                         SolidBrush tb(T.t1); StringFormat sf; sf.SetFormatFlags(StringFormatFlagsNoWrap); sf.SetLineAlignment(StringAlignmentCenter);
                         tg.DrawString(m->title.c_str(), -1, &fMq, RectF(0, 0, full + S(10), S(20)), &sf, &tb);
                     }
-                    float full = (float)g_popMqBmp->GetWidth(), off = 0;
-                    bool over = full > tw;
-                    if (over) {   // too long: it rests, glides to its end, rests, and starts again (9 s)
+                    float full = (float)g_popMqBmp->GetWidth();
+                    float rx0 = bx + S(60), rx1 = slot.X - S(12) - vw * restA;                                    // in the pill
+                    float ox1 = (g_fPlayer ? tag.X - S(8) : open.X + open.Width - xW) - vw, ox0 = open.X;      // opened
+                    if (g_fCentre) ox0 += std::max(0.f, (ox1 - ox0 - full) / 2);
+                    float x0 = lerp(rx0, ox0), x1 = std::max(x0 + S(10), lerp(rx1, ox1)), cy = lerp(restCy, open.Y + S(8.5f)), tw = x1 - x0;
+                    float off = 0, restW = rx1 - rx0;
+                    if (full > restW) {   // too long for the pill: it rests, glides to its end, rests, and starts again (9 s)
                         float ph = fmodf(g_popClock, 9.f) / 9.f, u = ph < .15f ? 0.f : ph > .85f ? 1.f : (ph - .15f) / .7f;
-                        u = u * u * (3 - 2 * u); off = (full - tw * 0.82f) * u;
+                        u = u * u * (3 - 2 * u); off = (full - restW * 0.82f) * u * (1 - k);
                     }
-                    int vw = std::max(1, (int)ceilf(tw)), vh = (int)g_popMqBmp->GetHeight();
-                    Gdiplus::Bitmap vb(vw, vh, PixelFormat32bppPARGB);
+                    int vwp = std::max(1, (int)ceilf(tw)), vh = (int)g_popMqBmp->GetHeight();
+                    Gdiplus::Bitmap vb(vwp, vh, PixelFormat32bppPARGB);
                     { Graphics vg(&vb); vg.DrawImage(g_popMqBmp, RectF(-off, 0, full, (REAL)vh), 0, 0, full, (REAL)vh, UnitPixel); }
-                    if (over) {   // and fades out toward its right end
-                        BitmapData bd; Rect lr(0, 0, vw, vh);
+                    if (full - off > tw) {   // cut off: it fades out toward its right end
+                        BitmapData bd; Rect lr(0, 0, vwp, vh);
                         if (vb.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-                            int f0 = (int)(vw * 0.82f);
+                            int f0 = (int)(vwp * 0.82f);
                             for (int y = 0; y < vh; y++) { UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
-                                for (int x = f0; x < vw; x++) { float mm = 1 - (x - f0 + 0.5f) / std::max(1, vw - f0); UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
+                                for (int x = f0; x < vwp; x++) { float mm = 1 - (x - f0 + 0.5f) / std::max(1, vwp - f0); UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
                             vb.UnlockBits(&bd);
                         }
                     }
-                    gg.DrawImage(&vb, RectF(rest.X, cy - vh / 2.f, (REAL)vw, (REAL)vh));
-                });
-                RectF open(bx + S(138), fromBottom ? by + bh - S(12) - S(112) : by + S(12), S(230), S(112));
-                faded(open, openA, (1 - openA) * S(8), [&](Graphics& gg) {   // opened: the standard flyout's right side, laid out once in its final place
-                    float x0 = open.X, x1 = open.X + open.Width, right = closeX(gg, x1, open.Y);
-                    float cw = appChip(gg, right, open.Y, true); if (cw > 0) right -= cw + S(8);
-                    right = volPill(gg, right, open.Y);
-                    textCol(gg, m->title, m->artist, RectF(x0, open.Y - S(1), right - x0, S(40)), g_fCentre);
+                    g.DrawImage(&vb, RectF(x0, cy - vh / 2.f, (REAL)vwp, (REAL)vh));
+                }
+                faded(RectF(slot.X - S(120), slot.Y, S(120), slot.Height), restA, 0, [&](Graphics& gg) { volPill(gg, slot.X - S(10), restCy - S(11)); });   // a volume change, beside the slot
+                faded(open, openA, (1 - openA) * S(8), [&](Graphics& gg) {   // opened, the rest of the player: artist, times, controls
+                    float x0 = open.X, x1 = open.X + open.Width;
+                    closeX(gg, x1, open.Y);
+                    if (vw > 0) volPill(gg, (g_fPlayer ? tag.X - S(6) : x1 - xW), open.Y);
+                    StringAlignment al = g_fCentre ? StringAlignmentCenter : StringAlignmentNear;
+                    Text(gg, m->artist.c_str(), &fA, T.t2, RectF(x0, open.Y + S(19), (g_fPlayer ? tag.X - S(8) : x1 - xW) - x0, S(17)), al);
                     std::wstring tm = Mmss(pos) + L" / " + Mmss(m->end);
                     Font fTm(g_famText, S(11.5f), FontStyleRegular, UnitPixel);
-                    Text(gg, tm.c_str(), &fTm, T.t3, RectF(x0, open.Y + S(44), x1 - x0, S(16)), g_fCentre ? StringAlignmentCenter : StringAlignmentNear);
+                    Text(gg, tm.c_str(), &fTm, T.t3, RectF(x0, open.Y + S(42), x1 - x0, S(16)), al);
                     float ww = ctlW(S(38), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(112) - S(19), S(38), S(4), true);
                     playerList(gg);
                 });
