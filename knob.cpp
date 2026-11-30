@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.6"
+#define APP_VERSION L"1.44.7"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5635,14 +5635,14 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 if (alpha < 0.5f) g_popHits.resize(hits0);   // half gone: its buttons no longer answer
             };
             float pad = S(12);
-            if (lay == FL_STANDARD) {   // E: the big cover; title, artist and the player on top; all five controls and the bar beside it
-                cover(g, RectF(pad, pad, S(112), S(112)), S(POP_COVER_RAD));
-                float x0 = pad + S(112) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
-                float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8);
-                right = volPill(g, right, pad);
-                textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
-                float ww = ctlW(S(38), S(4), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(84), S(38), S(4), true);
-                timesBar(g, x0, x1, S(116));
+            if (lay == FL_STANDARD) {   // the cover and the words share the top row; the controls and the bar run the full width underneath
+                cover(g, RectF(S(14), S(18), S(58), S(58)), S(10));
+                float right = closeX(g, W - S(10), S(8));
+                right = volPill(g, right, S(10));
+                textCol(g, m->title, m->artist, RectF(S(84), S(32), right - S(84) - S(4), S(44)), g_fCentre);
+                float ww = ctlW(S(38), S(6), true); controls(g, (W - ww) / 2, S(103), S(38), S(6), true);
+                appChip(g, W - S(14), S(103) - S(11), true);
+                timesBar(g, S(14), W - S(14), S(138));
                 playerList(g);
             } else if (lay == FL_BIG) {   // B: the cover on the left, everything else on the right; the bar the full width underneath
                 cover(g, RectF(pad, pad, S(108), S(108)), S(POP_COVER_RAD));
@@ -5872,10 +5872,6 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             FillRound(g, bc, RectF(tx + (tw - bwv) / 2, ty + S(21), bwv, S(3)), S(1.5f));
         }
         g.ResetClip();
-        {   // a hairline round the edge
-            GraphicsPath bp; AddRound(bp, RectF(box.X + S(.5f), box.Y + S(.5f), box.Width - S(1), box.Height - S(1)), std::max(1.f, rad - S(.5f)));
-            Pen bpen(T.dark ? Color(26, 255, 255, 255) : Color(22, 0, 0, 0), S(1)); g.DrawPath(&bpen, &bp);
-        }
     }
     PopShapeMask((BYTE*)bits, w, h, box, rad);
     if (g_popGlass) {   // Glass: the blur behind takes the same shape (a window region; its edge can't be antialiased)
@@ -6017,7 +6013,7 @@ static void PopShow(int kind) {
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(380), hh = 0;
-    if (kind == POP_MEDIA) { static const int lh[6] = {136, 160, 136, 136, 170, 70}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
+    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 170, 70}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(52);
     else {
         int k = std::max(0, std::min(3, g_popLockKey));
