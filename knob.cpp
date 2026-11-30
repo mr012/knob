@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.32"
+#define APP_VERSION L"1.44.33"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5016,6 +5016,14 @@ static Gdiplus::Bitmap* ReadCover(void* s, bool* wide = nullptr) {   // the cove
         Rel(ref);
     }
     Rel(mp);
+    if (out) {   // some players (Brave, Chrome) hand over their own app icon when the page gave no artwork: a big see-through area means it's a logo, not a cover, so the lookup goes on
+        BitmapData bd; Rect lr(0, 0, 128, 128); int clear = 0;
+        if (out->LockBits(&lr, ImageLockModeRead, PixelFormat32bppPARGB, &bd) == Ok) {
+            for (int y = 0; y < 128; y++) { const UINT32* row = (const UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride); for (int x = 0; x < 128; x++) if ((row[x] >> 24) < 24) clear++; }
+            out->UnlockBits(&bd);
+        }
+        if (clear > 128 * 128 / 5) { KLog(L"COVER", L"the player's picture is a logo (%d%% see-through), not a cover", clear * 100 / (128 * 128)); delete out; out = nullptr; }
+    }
     return out;
 }
 static std::wstring g_onlineKey;   // the song whose cover came from the online lookup (guarded by g_mcs)
