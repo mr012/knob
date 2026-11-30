@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.48"
+#define APP_VERSION L"1.44.49"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5744,9 +5744,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             g_crumb = "flyout body";
             // ---- the parts every layout is made of
             Color cMain = poster ? Color(255, 255, 255, 255) : T.t1, cSub = poster ? Color(191, 255, 255, 255) : T.t2, cIcon = poster ? Color(217, 255, 255, 255) : T.t2, cDim = poster ? Color(128, 255, 255, 255) : T.t3;
+            // The backgrounds that already show the cover's colour (Blurred cover, Cover photo): the play button and the bar are neutral, white
+            // (near black on a light Blurred cover), so the colour isn't shown twice; the other backgrounds: the cover's colour on them
+            const bool neutral = poster || g_fGlow == 2;
+            const Color ctl = !neutral ? acc : (poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34)), ctlIcon = neutral && (poster || T.dark) ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
-                Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = poster ? Color(255, 255, 255, 255) : acc;
+                Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = ctl;
                 if (square) { SolidBrush tb(tc); gg.FillRectangle(&tb, tr); SolidBrush pb(pc); gg.FillRectangle(&pb, RectF(tr.X, tr.Y, tr.Width * frac, tr.Height)); return; }
                 FillRound(gg, tc, tr, tr.Height / 2);
                 if (frac > 0) FillRound(gg, pc, RectF(tr.X, tr.Y, std::max(tr.Height, tr.Width * frac), tr.Height), tr.Height / 2);
@@ -5763,16 +5767,16 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             auto controls = [&](Graphics& gg, float x, float cy, float pp, float gap, bool five) {   // shuffle, previous, play, next, repeat from x
                 auto ib = [&](int id, const char* ic, bool on, bool en, float sz) {
                     RectF r(x, cy - S(17), S(34), S(34));
-                    PopIconBtn(gg, id, r, ic, on ? (poster ? Color(255, 255, 255, 255) : acc) : (id == 1 || id == 5 ? (poster ? cDim : T.t2) : cIcon), en, sz);
-                    if (on) { SolidBrush d(poster ? Color(255, 255, 255, 255) : acc); gg.FillEllipse(&d, r.X + S(15), cy + S(13), S(4), S(4)); if (id == 5 && m->repeat == 2) Text(gg, L"1", &fChip, poster ? Color(255, 255, 255, 255) : acc, RectF(r.X + S(22), cy - S(17), S(10), S(12))); }
+                    PopIconBtn(gg, id, r, ic, on ? ctl : (id == 1 || id == 5 ? (poster ? cDim : T.t2) : cIcon), en, sz);
+                    if (on) { SolidBrush d(ctl); gg.FillEllipse(&d, r.X + S(15), cy + S(13), S(4), S(4)); if (id == 5 && m->repeat == 2) Text(gg, L"1", &fChip, ctl, RectF(r.X + S(22), cy - S(17), S(10), S(12))); }
                     x += S(34) + gap;
                 };
                 if (five) ib(1, "mShuf", m->shuffle && m->canShuf, m->canShuf, 17);
                 ib(2, "mPrev", false, m->canPrev, 18);
                 { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
-                  Color pc = poster ? Color(255, 255, 255, 255) : acc; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
+                  Color pc = ctl; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
                   SolidBrush pb(pc); gg.FillEllipse(&pb, pr);
-                  Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, poster ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255), pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
+                  Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, ctlIcon, pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
                   x += pp + gap; }
                 ib(4, "mNext", false, m->canNext, 18);
                 if (five) ib(5, "mRep", m->repeat && m->canRep, m->canRep, 17);
