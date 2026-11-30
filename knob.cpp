@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.31"
+#define APP_VERSION L"1.44.32"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -87,7 +87,6 @@ static const GUID KNOB_TRAY_GUID = {0x5b3c1e7a, 0x2f4d, 0x4c8e, {0x9a, 0x61, 0x3
 static bool g_keepAwake = false;
 static int g_tab = T_SOUND;
 static int g_style = 1;      // 0 = Solid, 1 = Glass
-static int g_fStyle = 1;     // the flyouts' own Solid or Glass (Settings › Flyouts)
 static int g_accentId = 0;   // 0 = Windows accent, 1 = custom (g_accentHue / g_accentSat)
 static int g_accentHue = 25, g_accentSat = 85;
 static float g_scroll[4] = {0, 0, 0, 0};   // per tab + shortcuts page
@@ -399,7 +398,6 @@ static void LoadSettings() {
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 3); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
-        g_fStyle = gi(L"fstyle", g_style, 0, 1);   // until it's set, the flyouts keep the look they had (the panel's)
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -482,7 +480,7 @@ static void SaveSettingsImpl() {
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partynp", g_partyNp); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
-        wi(L"fstyle", g_fStyle); wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
+        wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
     { std::wstring n; for (auto& kv : g_night) { n += kv.first + L"=" + (kv.second.on ? L"1," : L"0,") + std::to_wstring(kv.second.str); n.push_back(0); } n.push_back(0);
@@ -5274,7 +5272,7 @@ static DWORD g_popT0 = 0, g_popHideAt = 0;
 static int g_popLift = 0, g_popLiftTo = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
-static bool g_popShown = false, g_popHover = false, g_popGlass = false, g_popList = false, g_popLv = false;
+static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false;
 static int g_popHot = -1, g_popDrag = -1; static float g_popSeek = 0;   // g_popDrag 7: dragging the progress bar
 static int g_popLockKey = 0; static bool g_popLockOn = false; static DWORD g_popLockT0 = 0;
 static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation clock (high resolution) and the 1 ms timer period it asks for
@@ -5474,9 +5472,9 @@ static void PopShapeMask(BYTE* bits, int w, int h, RectF box, float rad) {   // 
     }
 }
 static RECT g_popRgnK = {}; static int g_popRgnR = -1;
-static void PopSetRgn(RectF box, float rad) {   // the whole window is cropped to the flyout's shape (Glass: the blur takes it; Solid: nothing outside it can show or take a click)
+static void PopSetRgn(RectF box, float rad) {   // the whole window is cropped to the flyout's shape (nothing outside it can show or take a click)
     if (!g_pop) return;
-    int in = g_popGlass ? 1 : 0;   // Glass: the blur's hard edge sits a pixel inside the soft edge of the shape, so no tinted ring shows past the corners
+    const int in = 0;
     RECT k = {(LONG)lroundf(box.X) + in, (LONG)lroundf(box.Y) + in, (LONG)lroundf(box.X + box.Width) - in, (LONG)lroundf(box.Y + box.Height) - in}; int rr = std::max(2, (int)lroundf(rad * 2) - 2 * in);
     if (memcmp(&k, &g_popRgnK, sizeof k) != 0 || rr != g_popRgnR) { g_popRgnK = k; g_popRgnR = rr; SetWindowRgn(g_pop, CreateRoundRectRgn(k.left, k.top, k.right + 1, k.bottom + 1, rr, rr), FALSE); }
 }
@@ -5497,7 +5495,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetCompositingMode(CompositingModeSourceCopy);
         { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
-        { Color sf = g_popGlass ? (T.dark ? Color(40, 16, 16, 16) : Color(40, 250, 250, 250)) : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, box); }
+        { Color sf = T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243); SolidBrush b(sf); g.FillRectangle(&b, box); }
         g.SetCompositingMode(CompositingModeSourceOver);
         float W = (float)w, H = (float)h;
         g.SetClip(box);
@@ -5909,7 +5907,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 g.DrawPath(&sp, &sh);
                 g.Restore(st);
                 FillRound(g, T.t1, RectF(lx + 3.5f * u, ly + 10 * u, 13 * u, 10 * u), 2.6f * u);
-                SolidBrush hole(g_popGlass ? Color(255, T.dark ? 40 : 230, T.dark ? 40 : 230, T.dark ? 40 : 230) : (T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243)));
+                SolidBrush hole(T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
                 g.FillEllipse(&hole, lx + 8.6f * u, ly + 13.6f * u, 2.8f * u, 2.8f * u);
             }
             int k = std::max(0, std::min(3, g_popLockKey));
@@ -5932,13 +5930,6 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
     }
     PopShapeMask((BYTE*)bits, w, h, box, rad);
     PopSetRgn(box, rad);
-}
-static void PaintPop(HDC hdc) {   // Glass: drawn on WM_PAINT (the blur behind needs an ordinary window); Solid goes through PopRedraw
-    PopRender(hdc);
-    if (!g_cvPop.dib) return;
-    HDC mdc = CreateCompatibleDC(hdc); HGDIOBJ old = SelectObject(mdc, g_cvPop.dib);
-    BitBlt(hdc, 0, 0, g_cvPop.w, g_cvPop.h, mdc, 0, 0, SRCCOPY);
-    SelectObject(mdc, old); DeleteDC(mdc);
 }
 static bool FullscreenBusy() {   // a game, a presentation or a full-screen app is in front: no flyouts
     QUERY_USER_NOTIFICATION_STATE q;
@@ -6014,18 +6005,14 @@ static void PopULW() {
 }
 static void PopRedraw() {   // the flyout's picture changed
     if (!g_pop || !g_popShown) return;
-    if (g_popGlass) { InvalidateRect(g_pop, nullptr, FALSE); return; }   // Glass paints in WM_PAINT (this called itself forever and froze Knob)
     HDC dc = GetDC(g_pop); PopRender(dc); ReleaseDC(g_pop, dc);
     PopULW();
 }
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
     g_popCur = POINT{g_popAt.x + dx, g_popAt.y + dy - g_popLift}; g_popFade = k;
-    if (g_popGlass) SetWindowPos(g_pop, PopAbove(), g_popCur.x, g_popCur.y, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
-    else {
         SetWindowPos(g_pop, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
-    }
 }
 static void PopTimer() {
     int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
@@ -6052,24 +6039,18 @@ static void PopArm() {   // how long it stays: the setting, longer while the mou
     g_popHideAt = ms ? GetTickCount() + ms : 0;
 }
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
-static int g_styleKind = -1;   // the kind of flyout the style is being set for
-static void PopApplyStyle() {
-    bool wantGlass = g_fStyle == 1 && TransparencyOn() && !(g_styleKind == POP_MEDIA && g_fLayout == FL_ISLAND);   // the island changes shape as it opens: it is drawn solid, so no blurred box shows behind the pill
-    static int lastKey = -1; static HWND lastWnd = nullptr; int key = (wantGlass ? 1 : 0) | (T.dark ? 2 : 0);
+static void PopApplyStyle() {   // the flyouts are always Solid: a layered window drawn with its own see-through pixels, any shape
+    static int lastKey = -1; static HWND lastWnd = nullptr; int key = T.dark ? 2 : 0;
     if (lastWnd == g_pop && lastKey == key) return;   // nothing about the look changed since the last time
     lastWnd = g_pop; lastKey = key;
     LONG ex = GetWindowLongW(g_pop, GWL_EXSTYLE);
-    if (wantGlass && (ex & WS_EX_LAYERED)) { ex &= ~WS_EX_LAYERED; SetWindowLongW(g_pop, GWL_EXSTYLE, ex); }
     int none = 1; DwmSetWindowAttribute(g_pop, 38, &none, sizeof(none));
-    g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0xA8141414 : 0x98F3F3F3);
-    if (!g_popGlass) {   // Solid (or Glass that Windows refused): see-through pixels, any shape
-        SetAccent(g_pop, 0, 0);
-        SetWindowRgn(g_pop, nullptr, FALSE); g_popRgnK = RECT{}; g_popRgnR = -1;
-        if (!(ex & WS_EX_LAYERED)) SetWindowLongW(g_pop, GWL_EXSTYLE, ex | WS_EX_LAYERED);
-    }
-    MARGINS mg = {0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);   // (no sheet of glass over the whole rectangle: it ignored the rounded shape and showed square corners; the blur comes from the accent alone)
+    SetAccent(g_pop, 0, 0);
+    SetWindowRgn(g_pop, nullptr, FALSE); g_popRgnK = RECT{}; g_popRgnR = -1;
+    if (!(ex & WS_EX_LAYERED)) SetWindowLongW(g_pop, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    MARGINS mg = {0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pop, 20, &dark, sizeof(dark));
-    DWORD pref = g_popGlass ? 2 : 1; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));   // Solid: Knob shapes it itself (Windows only rounds by 8 px); Glass: Windows rounds the blur too, under Knob's own region
+    DWORD pref = 1; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));   // Knob shapes it itself (Windows only rounds by 8 px)
     COLORREF bc = 0xFFFFFFFE; DwmSetWindowAttribute(g_pop, 34, &bc, sizeof(bc));
 }
 static void PopShow(int kind) {
@@ -6094,8 +6075,7 @@ static void PopShow(int kind) {
     }
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
-    g_styleKind = kind; PopApplyStyle();
-    KLog(L"FLY", L"style: glass %d, layout %d, kind %d", g_popGlass ? 1 : 0, g_fLayout, kind);
+    PopApplyStyle();
     HMONITOR hm;
     if (g_fScreen == 1) { POINT pt; GetCursorPos(&pt); hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); }
     else if (g_fScreen == 2) hm = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
@@ -6176,7 +6156,7 @@ static void PopClick(int id) {
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); DWORD t0 = GetTickCount(); if (g_popGlass) PaintPop(dc);   // Solid draws through PopRedraw, not here
+    case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); DWORD t0 = GetTickCount();   // the flyout draws through PopRedraw, not here
         DWORD dt = GetTickCount() - t0; if (dt > 30) KLog(L"FLY", L"slow paint: %lu ms (kind %d)", dt, g_popKind); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: {
@@ -7868,7 +7848,7 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FSTYLE };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
@@ -8762,11 +8742,6 @@ static void PaintSettings(HDC hdc) {
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
-            {
-                std::vector<const wchar_t*> L2 = {L"Solid", L"Glass"};
-                RectF r; auto draw = cardStart(L"Style", L"The Island layout is always Solid", segW(L2), -1, r); draw(r, card);
-                segc(r, 4, SK_FSTYLE, L2, g_fStyle); cardEnd(r);
-            }
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"The blurred cover fills the flyout" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Poster", L"Slim"}, g_fLayout - 1, -1);
             if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music"}, g_fGlow, -1);
@@ -9187,8 +9162,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case SK_STYLE: if (g_style == it.id) break; g_style = it.id; SaveSettings(); ApplyStyle(); BuildSettingsTheme(); ApplySettingsStyle();
             g_fadeFly.on = false; g_fadeFly.last.clear(); if (g_visible) { InvalidateRect(g_hwnd, nullptr, FALSE); UpdateWindow(g_hwnd); } break;
-        case SK_FSTYLE: if (g_fStyle == it.id) break; g_fStyle = it.id; SaveSettings();
-            if (g_pop && g_popShown) { g_styleKind = g_popKind; PopApplyStyle(); { float rad; RectF box = PopBox(rad); PopSetRgn(box, rad); } PopRedraw(); } break;
         case SK_SWATCH: break;
         case SK_ACCMODE: if (g_accentId == it.id) break; StartFade(); g_accentId = it.id; SaveSettings(); LoadTheme(); BuildSettingsTheme(); UpdateTrayIcon(); SettingsChanged(); break;
         case SK_COLOR: g_sDragColor = it.id + 1; SetCapture(h); SettingsColorAt(x); return 0;
@@ -9839,7 +9812,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
             LoadTheme(); ApplyStyle(); UpdateTrayIcon(); AllowDarkMenus();
             if (g_cover) { CoverColours(); BuildGlows(); }
-            if (g_pop && g_popShown) { g_styleKind = g_popKind; PopApplyStyle(); PopRedraw(); }
+            if (g_pop && g_popShown) { PopApplyStyle(); PopRedraw(); }
             if (g_set) { BuildSettingsTheme(); ApplySettingsStyle(); }
         }
         return 0;
