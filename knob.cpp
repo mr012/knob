@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.17"
+#define APP_VERSION L"1.44.18"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6869,7 +6869,7 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_LBUTTONUP: if (g_pvDragging) { g_pvDragging = false; ReleaseCapture(); SaveSettings(); InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); } return 0;
-    case WM_MOUSEWHEEL: if (g_pvEdit) { int sl = g_pvEdit == 1 ? 0 : 1; g_picZ[sl] = std::max(25, std::min(400, g_picZ[sl] + GET_WHEEL_DELTA_WPARAM(wp) / 120 * 10)); SaveSettings(); InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); } return 0;
+    case WM_MOUSEWHEEL: return 0;   // the wheel does nothing on the picture: zoom is the Zoom sliders
     case WM_DESTROY: KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
