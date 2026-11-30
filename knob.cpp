@@ -60,13 +60,13 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.37"
+#define APP_VERSION L"1.44.38"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -2128,8 +2128,8 @@ static void DdcTryStart(int idx) {
 static void DdcRearm(HWND h) {   // a display change starts the re-check schedule over; the first enumeration decides whether it is needed
     KillTimer(h, TIMER_DDCRECHECK); g_ddcStep = 0; g_ddcWait = false; g_tryPhase = 0; g_tryKey.clear(); g_ddcArm = true;
 }
-static void MonSet(int idx, int type, int pct) {
-    if (idx >= 0 && idx < (int)g_mons.size()) {
+static void MonSet(int idx, int type, int pct, bool remember = true) {   // remember = false: a temporary value (Turn off displays' 0) that must never come back after a wake
+    if (remember && idx >= 0 && idx < (int)g_mons.size()) {
         const MonUI& m = g_mons[idx];
         auto& lm = g_lastMon[m.name];
         lm.first = type == 0 ? pct : m.pct;
@@ -4475,9 +4475,10 @@ static bool IsCallEndpoint(const Endpoint& e) {   // Bluetooth hands-free (call 
 // "Turn off displays" without locking: real screen-off sends Modern Standby laptops to sleep (and the lock screen),
 // so Knob covers every screen with black and turns brightness to 0, then puts everything back on any input.
 static std::vector<HWND> g_blackWnds;
-static std::vector<int> g_blackPrev;
+static std::vector<std::pair<std::wstring, int>> g_blackPrev;   // each dimmed monitor's brightness before, by name
 static std::vector<std::wstring> g_blackPowered;   // monitors told to switch their screen off (by name: the list can change while they're off)
 static POINT g_blackPt; static DWORD g_blackTick;
+static std::vector<std::wstring> g_wakeAgain; static int g_wakeAgainN = 0;   // monitors Knob switched off, told "on" again a few times after waking (also when they reappear)
 // the black fades in over BLACK_FADE ms, then the screens' own brightness goes to 0; waking fades it back out
 static const DWORD BLACK_FADE = 320;
 static int g_blackDir = 0;              // 1 fading to black, -1 fading back, 0 holding
@@ -4491,9 +4492,10 @@ static void BlackDestroy() {
 static void BlackoutEnd(bool now = false) {   // now = at exit: no fade, never leave the screens dark
     if (g_blackWnds.empty()) return;
     if (g_blackCursorHidden) { ShowCursor(TRUE); g_blackCursorHidden = false; }
-    for (int i = 0; i < (int)g_blackPrev.size() && i < (int)g_mons.size(); i++) if (g_blackPrev[i] >= 0) { g_mons[i].pct = g_blackPrev[i]; MonSet(i, 0, g_blackPrev[i]); }   // brightness back first, under the black
+    for (auto& bp : g_blackPrev) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == bp.first) { g_mons[i].pct = bp.second; MonSet(i, 0, bp.second); }   // brightness back first, under the black (a monitor still asleep gets it when it reappears: it was never forgotten)
     g_blackPrev.clear();
     for (auto& n : g_blackPowered) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) SetMonitorPower(i, true);   // back on first, under the black
+    if (!g_blackPowered.empty()) { g_wakeAgain = g_blackPowered; g_wakeAgainN = 3; SetTimer(g_hwnd, TIMER_WAKEAGAIN, 1500, nullptr); }   // and twice more: a monitor waking from deep standby can miss the first one
     g_blackPowered.clear();
     if (now) { BlackDestroy(); return; }
     if (g_blackDir == -1) return;
@@ -4514,8 +4516,8 @@ static LRESULT CALLBACK BlackProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             KillTimer(h, 1);
             if (g_blackDir == 1) {   // fully black: now dim every display we control to 0, remembering where it was
                 g_blackDir = 0;
-                g_blackPrev.assign(g_mons.size(), -1);
-                for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].ok && !IsClockScreen(g_mons[i].rc)) { g_blackPrev[i] = g_mons[i].pct; MonSet(i, 0, 0); }   // the clock's screen keeps its brightness
+                g_blackPrev.clear();
+                for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].ok && !IsClockScreen(g_mons[i].rc)) { g_blackPrev.push_back({g_mons[i].name, g_mons[i].pct}); MonSet(i, 0, 0, false); }   // the clock's screen keeps its brightness
                 if (g_offFull) for (int i = 0; i < (int)g_mons.size(); i++)   // monitors: their own power-down, so the backlight goes dark too
                     if (!g_mons[i].internal && g_mons[i].cloneOf < 0 && !IsClockScreen(g_mons[i].rc)) { SetMonitorPower(i, false); g_blackPowered.push_back(g_mons[i].name); }
             } else if (g_blackDir == -1) BlackDestroy();
@@ -9674,9 +9676,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 else for (auto& u : g_mons) if (failing(u) && u.canTry) u.state = ST_CHECKING;
             }
             if (g_ddcDirty) { g_ddcDirty = false; SaveSettings(); }
+            if (m->fromEnum && g_wakeAgainN <= 0 && !g_wakeAgain.empty()) {   // a monitor Knob switched off, back only now (it slept through the wake): switch it on
+                std::vector<std::wstring> still;
+                for (auto& n : g_wakeAgain) { bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) { SetMonitorPower(i, true); here = true; } if (!here) still.push_back(n); }
+                g_wakeAgain = still;
+            }
             if (m->fromEnum && g_restoreBright && hadList) {   // a monitor that just (re)appeared gets its last brightness/contrast back
                 for (int i = 0; i < (int)g_mons.size(); i++) {
                     if (!g_mons[i].ok || (!g_restoreAllNext && before.count(g_mons[i].name))) continue;
+                    if (!g_blackWnds.empty() && std::any_of(g_blackPrev.begin(), g_blackPrev.end(), [&](const std::pair<std::wstring, int>& b) { return b.first == g_mons[i].name; })) continue;   // still behind the black: it stays dark until you're back
                     auto it = g_lastMon.find(g_mons[i].name);
                     if (it == g_lastMon.end()) continue;
                     if (it->second.first >= 0 && (g_mons[i].sendOnly || it->second.first != g_mons[i].pct)) { g_mons[i].pct = it->second.first; MonSet(i, 0, it->second.first); }
@@ -9743,6 +9751,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == TIMER_IDENT) {
             KillTimer(h, TIMER_IDENT);
             CloseIdentify();
+        } else if (wp == TIMER_WAKEAGAIN) {   // "on" again to monitors Knob switched off; one that isn't back yet gets it when it reappears
+            std::vector<std::wstring> missing;
+            for (auto& n : g_wakeAgain) { bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) { SetMonitorPower(i, true); here = true; } if (!here) missing.push_back(n); }
+            if (--g_wakeAgainN <= 0) { KillTimer(h, TIMER_WAKEAGAIN); g_wakeAgain = missing; }
         } else if (wp == TIMER_OFFAT) {   // Turn off displays after no keyboard or mouse activity (when Settings asks for it)
             int mins = OFF_MIN[std::max(0, std::min(6, g_offDelay))];
             if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy()) return 0;   // not set, already off, a party, or a full-screen video / game
