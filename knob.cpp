@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.52"
+#define APP_VERSION L"1.44.53"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -165,7 +165,7 @@ static bool g_offClock = false;         // the time and date in dim grey on the 
 static bool g_offFull = false;          // also tell monitors to power their screen down (DDC/CI), so an LCD's backlight goes dark too
 static std::wstring g_clockScr;         // which screen shows it: "" the main screen, "*" every screen, else a screen's name
 static std::wstring g_partyScr;         // Party screen: "" the main screen, else a screen's name
-static int g_partyLook = 0;             // 0 glow waves, 1 aurora, 2 light line, 3 ambient (the cover's colours over the whole screen)
+static int g_partyLook = 0;             // 0 glow waves, 1 aurora, 2 light line
 static int g_partyClose = 0;            // 0 any key or mouse move ends it, 1 only Esc
 static int g_npSize = 0, g_partyNpSize = 1;   // what's playing: Small, Medium, Large (the black screen's, the Party screen's)
 static int g_partyNp = 7;   // where the Party screen's what's playing sits (the clock's grid: 0 centre, 1 top, 2 bottom, 3 left, 4 right, 5-8 corners)
@@ -393,7 +393,7 @@ static void LoadSettings() {
         { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
-        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
+        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 3); if (g_partyLook == 3) g_partyLook = 0; /* (Ambient is gone) */ } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
@@ -5535,15 +5535,39 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
             lb.SetInterpolationColors(cs, pos, 7);
             g.FillPath(&lb, &gp);
         };
-        SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
-        { GraphicsPath gb; shape(back, 0.86f, gb); fillAcross(gb, .22f * k0); }   // the paler wave behind
-        { GraphicsPath gf; shape(sm, 0.72f, gf); fillAcross(gf, .5f * k0); }       // the wave: a clean, sharp edge
+        // quieter: drawn at half size, softened a little and scaled back up (a soft edge, not a hard one), and dimmer: activity on a plain
+        // background, noticeable but in the background
+        const int lw2 = std::max(8, (int)(W / 2)), lh2 = std::max(8, (int)(H / 2));
+        Gdiplus::Bitmap lo(lw2, lh2, PixelFormat32bppPARGB);
+        {
+            Graphics lg(&lo); lg.Clear(Color(0, 0, 0, 0)); lg.SetSmoothingMode(SmoothingModeAntiAlias); lg.ScaleTransform(lw2 / W, lh2 / H);
+            Graphics* keep = &g; (void)keep;
+            auto fillOn = [&](Graphics& gg, GraphicsPath& gp, float alpha) {
+                LinearGradientBrush lb(PointF(0, 0), PointF(W, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
+                Color cs[7]; REAL pos[7] = {0.f, .1f, .3f, .5f, .7f, .9f, 1.f};
+                for (int q = 0; q < 7; q++) cs[q] = palC(pos[q], (BYTE)(255 * alpha * (q == 0 || q == 6 ? 0.f : 1.f)));
+                lb.SetInterpolationColors(cs, pos, 7); gg.FillPath(&lb, &gp);
+            };
+            { GraphicsPath gb; shape(back, 0.86f, gb); fillOn(lg, gb, .14f * k0); }   // the paler wave behind
+            { GraphicsPath gf; shape(sm, 0.72f, gf); fillOn(lg, gf, .3f * k0); }       // the wave
+        }
+        {   // softened
+            BitmapData bd; Rect lr(0, 0, lw2, lh2);
+            if (lo.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+                std::vector<UINT32> px((size_t)lw2 * lh2);
+                for (int y = 0; y < lh2; y++) memcpy(&px[(size_t)y * lw2], (BYTE*)bd.Scan0 + y * bd.Stride, lw2 * 4);
+                BoxBlur(px, lw2, lh2, 2, 2);
+                for (int y = 0; y < lh2; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, &px[(size_t)y * lw2], lw2 * 4);
+                lo.UnlockBits(&bd);
+            }
+        }
+        g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+        g.DrawImage(&lo, RectF(0, 0, W, H), 0, 0, (REAL)lw2, (REAL)lh2, UnitPixel);
         {   // its base blends into the flyout: a soft darkening along the bottom so it doesn't end in a hard line there either
             Color sf = T.dark ? Color(255, 24, 24, 26) : Color(255, 245, 245, 247);
             LinearGradientBrush fb(PointF(0, H - S(14)), PointF(0, H + 1), Color(0, sf.GetR(), sf.GetG(), sf.GetB()), Color((BYTE)(110 * k0), sf.GetR(), sf.GetG(), sf.GetB()));
             g.FillRectangle(&fb, RectF(0, H - S(14), W, S(15)));
         }
-        g.SetSmoothingMode(sm0);
         break;
     }
     case 3: {   // pulse: a wave of light along the bottom edge that moves with the music. Drawn sharp at the flyout's own size (never a scaled-up blur):
@@ -6441,7 +6465,7 @@ static void FlyoutKeysSync();   // listen to the keyboard only while a flyout th
 // A screen of soft light that moves with the music, in the cover's colours. The light is drawn small (320 px wide)
 // and blurred on the CPU, then Direct2D stretches it to the screen on the graphics card, so it stays light.
 // Only exists while it's on screen: any key or mouse move fades it out and frees everything.
-static const wchar_t* PARTY_LOOKS[4] = {L"Glow waves", L"Aurora", L"Light line", L"Ambient"};
+static const wchar_t* PARTY_LOOKS[3] = {L"Glow waves", L"Aurora", L"Light line"};
 static HWND g_party = nullptr;
 static ID2D1Factory* g_d2f = nullptr;
 static ID2D1HwndRenderTarget* g_prt = nullptr;
@@ -6573,6 +6597,7 @@ static void HueRot(float r, float g, float b, float deg, float& orr, float& og, 
     switch (k) { case 0: rr = c; gg = x; break; case 1: rr = x; gg = c; break; case 2: gg = c; bb = x; break; case 3: gg = x; bb = c; break; case 4: rr = x; bb = c; break; default: rr = c; bb = x; break; }
     orr = rr + m; og = gg + m; ob = bb + m;
 }
+static ID2D1PathGeometry* g_lineEcho[2] = {};   // the light line's two fainter lines of this frame
 static void PartyFrameGpu() {   // the same looks at the screen's own resolution: shapes drawn with gradients, softened by a real Gaussian blur
     ID2D1DeviceContext* dc = g_pdc; if (!dc || !g_ptarget || !g_pmid) return;
     D2D1_SIZE_U psz = g_ptarget->GetPixelSize(); const float W = (float)psz.width, H = (float)psz.height;
@@ -6586,21 +6611,27 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
     auto linGrad = [&](ID2D1GradientStopCollection* gs, float x0, float y0, float x1, float y1) { ID2D1LinearGradientBrush* br = nullptr; dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1)), gs, &br); return br; };
     if (g_partyLook == 0) {   // glow waves: a smooth wave through the levels, rising from the bottom, brighter at its base; coloured across the width like the light line
         // (it used to be 32 wide bars under a heavy blur: soft blocks, which read as a low-resolution video)
-        const int n = 32; static float sm[n + 1] = {};
-        const float up = 1 - expf(-dt / 0.035f), down = 1 - expf(-dt / 0.22f);   // rises with a beat at once, settles more slowly
-        for (int k = 0; k <= n; k++) {
-            float v = 0.5f * (LvBar(std::min(n - 1, k), n) + LvBar(std::max(0, k - 1), n));   // at the edges between bands
-            v = std::min(1.f, powf(v, 0.6f) * 1.15f);   // quiet parts lifted: more of the music shows
-            sm[k] += (v - sm[k]) * (v > sm[k] ? up : down);
+        // four layers, each following the music at its own speed (the front one at once, the back ones slower and taller), each a little further
+        // along the cover's colours: they move apart and together instead of being one shape drawn three times
+        const int n = 32, NL = 4; static float sm[NL][n + 1] = {};
+        static const float tUp[NL] = {0.035f, 0.11f, 0.22f, 0.4f}, tDown[NL] = {0.2f, 0.42f, 0.75f, 1.2f}, scale[NL] = {0.6f, 0.7f, 0.8f, 0.9f}, alpha[NL] = {0.42f, 0.26f, 0.18f, 0.12f}, shift[NL] = {0.f, 0.12f, 0.24f, 0.36f};
+        for (int L = 0; L < NL; L++) {
+            const float up = 1 - expf(-dt / tUp[L]), down = 1 - expf(-dt / tDown[L]);
+            for (int k = 0; k <= n; k++) {
+                float v = 0.5f * (LvBar(std::min(n - 1, k), n) + LvBar(std::max(0, k - 1), n));   // at the edges between bands
+                v = std::min(1.f, powf(v, 0.6f) * 1.15f);   // quiet parts lifted: more of the music shows
+                sm[L][k] += (v - sm[L][k]) * (v > sm[L][k] ? up : down);
+            }
         }
-        D2D1_GRADIENT_STOP st[7];   // the cover's own colours across the width
-        for (int q = 0; q < 7; q++) { float r, g, b; PalAt(q / 6.f, t, r, g, b); st[q] = {q / 6.f, D2D1::ColorF(r, g, b, 1.f)}; }
-        ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 7, &gs);
-        ID2D1LinearGradientBrush* br = gs ? linGrad(gs, 0, 0, W, 0) : nullptr;
-        static const float layer[3] = {1.f, 0.62f, 0.3f}, alpha[3] = {0.34f, 0.3f, 0.36f};   // three nested shapes: the light builds up toward the base
-        for (int L = 0; L < 3 && br; L++) {
+        for (int L = NL - 1; L >= 0; L--) {   // back to front
+            D2D1_GRADIENT_STOP st[7];   // the cover's own colours across the width, each layer a little further along them
+            for (int q = 0; q < 7; q++) { float r, g, b; PalAt(q / 6.f + shift[L], t, r, g, b); st[q] = {q / 6.f, D2D1::ColorF(r, g, b, 1.f)}; }
+            ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 7, &gs);
+            ID2D1LinearGradientBrush* br = gs ? linGrad(gs, 0, 0, W, 0) : nullptr;
+            if (gs) gs->Release();
+            if (!br) continue;
             float x0 = -W * 0.02f, step = W * 1.04f / n; D2D1_POINT_2F P[n + 1];
-            for (int k = 0; k <= n; k++) P[k] = D2D1::Point2F(x0 + k * step, H - sm[k] * H * 0.74f * layer[L]);
+            for (int k = 0; k <= n; k++) P[k] = D2D1::Point2F(x0 + k * step, H - sm[L][k] * H * scale[L]);
             ID2D1PathGeometry* pg = nullptr; ID2D1GeometrySink* sk = nullptr;
             if (FAILED(g_pf1->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sk))) { if (pg) pg->Release(); break; }
             sk->BeginFigure(D2D1::Point2F(P[0].x, H + 2), D2D1_FIGURE_BEGIN_FILLED); sk->AddLine(P[0]);
@@ -6609,9 +6640,8 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
                 sk->AddBezier(D2D1::BezierSegment(D2D1::Point2F(a1.x + (a2.x - a0.x) / 6, a1.y + (a2.y - a0.y) / 6), D2D1::Point2F(a2.x - (a3.x - a1.x) / 6, a2.y - (a3.y - a1.y) / 6), a2));
             }
             sk->AddLine(D2D1::Point2F(P[n].x, H + 2)); sk->EndFigure(D2D1_FIGURE_END_CLOSED); sk->Close(); sk->Release();
-            br->SetOpacity(alpha[L]); dc->FillGeometry(pg, br); pg->Release();
+            br->SetOpacity(alpha[L]); dc->FillGeometry(pg, br); pg->Release(); br->Release();
         }
-        if (br) br->Release(); if (gs) gs->Release();
         sigma = W * 0.006f;   // a glow around a clear edge, not a smear
     } else if (g_partyLook == 1) {   // aurora: curtains of hundreds of thin rays (real aurora is made of rays): green low down, teal, then purple and pink
         // at the top, rippling slowly; a touch of the cover's colours; the music brightens and lifts the rays where it plays
@@ -6658,56 +6688,21 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         }
         dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
         sigma = W * 0.004f;   // soft rays, but still rays (it was 64 blocks under a 0.7% blur)
-    } else if (g_partyLook == 3) {   // ambient: the cover's colours spread over the whole screen, roughly where they sit in the cover (like a TV's
-        // ambient light), so heavily blended and blurred that only its light is left; it breathes with the beat, each part brightens with its own band
-        const int GX = 8, GY = 5; static float grid[GY][GX][3]; static Gdiplus::Bitmap* from = nullptr; static bool have = false; static float sm[GX] = {}, beat = 0;
-        if (g_cover != from || !have) {   // the cover in an 8 x 5 grid, each cell its average colour, made able to glow (a dark cover still gives light)
-            from = g_cover; have = true;
-            for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) { float r, g, b; PalAt((gx + .5f) / GX, (float)gy, r, g, b); grid[gy][gx][0] = r; grid[gy][gx][1] = g; grid[gy][gx][2] = b; }
-            if (g_cover && g_fCover) {
-                BitmapData bd; Rect rc(0, 0, (INT)g_cover->GetWidth(), (INT)g_cover->GetHeight());
-                if (g_cover->LockBits(&rc, ImageLockModeRead, PixelFormat32bppARGB, &bd) == Ok) {
-                    for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) {
-                        int x0 = gx * rc.Width / GX, x1 = (gx + 1) * rc.Width / GX, y0 = gy * rc.Height / GY, y1 = (gy + 1) * rc.Height / GY; double a[4] = {};
-                        for (int y = y0; y < y1; y++) { const BYTE* row = (const BYTE*)bd.Scan0 + y * bd.Stride; for (int x = x0; x < x1; x++) { a[0] += row[x * 4 + 2]; a[1] += row[x * 4 + 1]; a[2] += row[x * 4]; a[3] += 1; } }
-                        float r = (float)(a[0] / a[3] / 255), g = (float)(a[1] / a[3] / 255), b = (float)(a[2] / a[3] / 255), h, sat, l;
-                        RgbToHsl(r, g, b, h, sat, l);
-                        Color c = Hsl(h, std::min(1.f, sat * 1.25f + 0.08f), std::max(0.3f, std::min(0.6f, l)));
-                        grid[gy][gx][0] = c.GetR() / 255.f; grid[gy][gx][1] = c.GetG() / 255.f; grid[gy][gx][2] = c.GetB() / 255.f;
-                    }
-                    g_cover->UnlockBits(&bd);
-                }
-            }
-        }
-        float bass = (LvBar(0, LV_N) + LvBar(1, LV_N) + LvBar(2, LV_N)) / 3;
-        beat += (bass - beat) * (bass > beat ? 1 - expf(-dt / 0.03f) : 1 - expf(-dt / 0.35f));   // the beat: up at once, fades slowly
-        for (int gx = 0; gx < GX; gx++) { float v = std::min(1.f, powf(LvBar((int)((gx + .5f) / GX * LV_N), LV_N), 0.6f) * 1.15f); sm[gx] += (v - sm[gx]) * (v > sm[gx] ? 1 - expf(-dt / 0.05f) : 1 - expf(-dt / 0.3f)); }
-        UINT32 px[GY * GX];
-        for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) {
-            float dx = sinf(t * 0.13f + gy * 0.9f) * 0.6f, dy = sinf(t * 0.11f + gx * 0.7f) * 0.5f;   // a slow drift: each cell borrows a little from its neighbour
-            int nx = std::max(0, std::min(GX - 1, gx + (dx > 0 ? 1 : -1))), ny = std::max(0, std::min(GY - 1, gy + (dy > 0 ? 1 : -1))); float fx = fabsf(dx) * 0.5f, fy = fabsf(dy) * 0.5f;
-            float k = (0.32f + 0.38f * beat + 0.4f * sm[gx]) * (0.75f + 0.25f * gy / (GY - 1.f));   // the beat, its own band, a little more light low down
-            UINT32 o = 0xFF000000;
-            for (int q = 0; q < 3; q++) {
-                float c = grid[gy][gx][q] * (1 - fx - fy) + grid[gy][nx][q] * fx + grid[ny][gx][q] * fy;
-                o |= (UINT32)(std::max(0.f, std::min(1.f, c * k)) * 255) << (q == 0 ? 16 : q == 1 ? 8 : 0);
-            }
-            px[gy * GX + gx] = o;
-        }
-        static ID2D1Bitmap1* gb = nullptr; static ID2D1DeviceContext* gbOf = nullptr;
-        if (gbOf != dc) { if (gb) gb->Release(); gb = nullptr; gbOf = dc; }   // (a new graphics device: a new bitmap)
-        if (!gb) { D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.f, 96.f); dc->CreateBitmap(D2D1::SizeU(GX, GY), px, GX * 4, &bp, &gb); }
-        else gb->CopyFromMemory(nullptr, px, GX * 4);
-        if (gb) { D2D1_RECT_F all = D2D1::RectF(-W * 0.08f, -H * 0.1f, W * 1.08f, H * 1.1f); dc->DrawBitmap(gb, &all, 1.f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr); }
-        sigma = W * 0.05f;   // only the light is left
     } else {   // light line: one smooth line across the middle; each part of the song swings it up or down
-        const int n = 40;
-        std::vector<D2D1_POINT_2F> pts; pts.push_back(D2D1::Point2F(0, H / 2.f));
-        for (int k = 0; k < n; k++) pts.push_back(D2D1::Point2F((k + .5f) / n * W, H / 2.f - LvBar(k, n) * H * 0.44f * sinf(k * 1.1f + t * 2.4f)));
-        pts.push_back(D2D1::Point2F(W, H / 2.f));
-        if (g_pf1 && SUCCEEDED(g_pf1->CreatePathGeometry(&line)) && line) {
-            ID2D1GeometrySink* sink = nullptr;
-            if (SUCCEEDED(line->Open(&sink)) && sink) {   // smooth curves through the midpoints of the points
+        // the line, and two fainter ones with it that follow the music more slowly and swing a little differently: depth, one clear line in front
+        const int n = 40; static float sm[3][n] = {};
+        static const float tUp[3] = {0.03f, 0.16f, 0.32f}, tDown[3] = {0.16f, 0.55f, 0.9f}, amp[3] = {0.44f, 0.36f, 0.28f}, ph[3] = {0.f, 0.9f, -0.8f};
+        for (int L = 0; L < 3; L++) for (int k = 0; k < n; k++) {
+            float v = std::min(1.f, powf(LvBar(k, n), 0.6f) * 1.15f);   // quiet parts lifted: the whole width moves, not only the middle
+            sm[L][k] += (v - sm[L][k]) * (v > sm[L][k] ? 1 - expf(-dt / tUp[L]) : 1 - expf(-dt / tDown[L]));
+        }
+        auto makeLine = [&](int L) -> ID2D1PathGeometry* {
+            std::vector<D2D1_POINT_2F> pts; pts.push_back(D2D1::Point2F(0, H / 2.f));
+            for (int k = 0; k < n; k++) pts.push_back(D2D1::Point2F((k + .5f) / n * W, H / 2.f - sm[L][k] * H * amp[L] * sinf(k * 1.1f + t * 2.4f + ph[L])));
+            pts.push_back(D2D1::Point2F(W, H / 2.f));
+            ID2D1PathGeometry* pg = nullptr; ID2D1GeometrySink* sink = nullptr;
+            if (!g_pf1 || FAILED(g_pf1->CreatePathGeometry(&pg)) || !pg) return nullptr;
+            if (SUCCEEDED(pg->Open(&sink)) && sink) {   // smooth curves through the midpoints of the points
                 sink->BeginFigure(pts[0], D2D1_FIGURE_BEGIN_HOLLOW);
                 for (size_t i = 1; i + 1 < pts.size(); i++) {
                     D2D1_POINT_2F e = D2D1::Point2F((pts[i].x + pts[i + 1].x) / 2, (pts[i].y + pts[i + 1].y) / 2);
@@ -6716,13 +6711,17 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
                 sink->AddLine(pts.back());
                 sink->EndFigure(D2D1_FIGURE_END_OPEN); sink->Close(); sink->Release();
             }
+            return pg;
+        };
+        line = makeLine(0); g_lineEcho[0] = makeLine(1); g_lineEcho[1] = makeLine(2);
+        if (line) {
             ID2D1GradientStopCollection* gsl = nullptr;   // the cover's colour, drifting through its neighbours across the width; slowly moves
             { D2D1_GRADIENT_STOP gst[7]; for (int q = 0; q < 7; q++) { float r, g, b; PalAt(q / 6.f, t, r, g, b); gst[q] = {q / 6.f, D2D1::ColorF(r, g, b, 1.f)}; }   // the cover's own colours across the width
               dc->CreateGradientStopCollection(gst, 7, &gsl); }
             if (gsl) { dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(W, 0)), gsl, &gradBr); gsl->Release(); }
             ID2D1Brush* br = gradBr; if (br) br->SetOpacity(0.5f);
             ID2D1StrokeStyle* ss = nullptr; g_pf1->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.f, D2D1_DASH_STYLE_SOLID, 0.f), nullptr, 0, &ss);
-            if (br) dc->DrawGeometry(line, br, W * 0.012f, ss);
+            if (br) { for (auto* e2 : g_lineEcho) if (e2) { br->SetOpacity(0.22f); dc->DrawGeometry(e2, br, W * 0.007f, ss); } br->SetOpacity(0.5f); dc->DrawGeometry(line, br, W * 0.012f, ss); }
             if (ss) ss->Release();
         }
         sigma = W * 0.009f;
@@ -6735,6 +6734,7 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         g_pblur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
         dc->DrawImage(g_pblur);
     }
+    for (auto*& e2 : g_lineEcho) if (e2) { if (gradBr) { gradBr->SetOpacity(0.4f); dc->DrawGeometry(e2, gradBr, S(1.5f)); } e2->Release(); e2 = nullptr; }   // the two fainter lines, sharp
     if (line) {   // the line itself, sharp, over its glow
         if (gradBr) { gradBr->SetOpacity(1.f); dc->DrawGeometry(line, gradBr, S(3)); }
         line->Release();
@@ -7475,7 +7475,7 @@ static std::vector<std::wstring> PvOpts(int id) {
     case 56: return std::vector<std::wstring>(PV_POS, PV_POS + 9);
     case 51: return {L"Move", L"Crop"};
     case 58: case 62: return {L"Small", L"Medium", L"Large"};
-    case 19: return {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2], PARTY_LOOKS[3]};
+    case 19: return {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]};
     }
     return {};
 }
@@ -9094,7 +9094,7 @@ static void PaintSettings(HDC hdc) {
                     ddCard(18, L"Party screen shows on", L"", o, cur, -1);
                 }
                 switchCard(31, L"Only Esc ends the Party screen", L"Off: any key or moving the mouse ends it", g_partyClose != 0);
-                ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2], PARTY_LOOKS[3]}, g_partyLook, -1);
+                ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]}, g_partyLook, -1);
                 switchCard(28, L"Show what's playing", L"The cover, title and artist, small", g_partyInfo);
                 if (g_partyInfo) ddCard(56, L"Playing at", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right"}, g_partyNp, -1);
                 btnCard(L"Preview", L"Try the looks with the music; change them live from a panel over the screen", SK_BUTTON, 30, g_pvPanel ? L"Close preview" : L"Preview");
@@ -9530,7 +9530,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (dd == 52 || dd == 53 || dd == 56) PvApply(dd, k);
             if (dd == 49) { g_pipPos = std::max(0, std::min(3, k)); SaveSettings(); }
             if (dd == 31) { g_partyClose = std::max(0, std::min(1, k)); SaveSettings(); }
-            if (dd == 19) { g_partyLook = std::max(0, std::min(3, k)); SaveSettings(); }
+            if (dd == 19) { g_partyLook = std::max(0, std::min(2, k)); SaveSettings(); }
             if (dd >= 1000 && dd - 1000 < (int)g_sc.size()) {   // which speaker / profile a shortcut uses
                 Shortcut& s2 = g_sc[dd - 1000];
                 if (HkParamKind(s2.act) == 1 && k < (int)g_out.size()) s2.param = OutLabel(g_out[k]);
