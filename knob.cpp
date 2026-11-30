@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.24"
+#define APP_VERSION L"1.44.25"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2306,7 +2306,7 @@ static void SetDisplayMode(int idx, int dupOf) {   // dupOf -1 = extend, else sh
 // night light: a warm tint through the screen's gamma ramp; strength 0-100
 static std::set<std::wstring> g_gammaSet;          // GDI sources Knob has tinted (put back on exit)
 // "Sunset to sunrise": where you are comes from your internet address (looked up once a week, only with that schedule on)
-static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs);
+static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs, const wchar_t* agent = nullptr);
 static DWORD WINAPI GeoProc(void*) {
     std::string js;
     if (HttpGet(L"https://ipapi.co/json/", js, L"", nullptr, 0)) {
@@ -4667,12 +4667,12 @@ static int ParseVer(const std::wstring& v) {   // "v1.10.2" -> packed number
     swscanf(v.c_str() + (v.size() && (v[0] == L'v' || v[0] == L'V') ? 1 : 0), L"%d.%d.%d", &a, &b, &c);
     return (a << 16) | (b << 8) | c;
 }
-static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs) {
+static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs, const wchar_t* agent) {
     URL_COMPONENTS uc = {sizeof(uc)};
     wchar_t host[256] = {}, path[2048] = {};
     uc.lpszHostName = host; uc.dwHostNameLength = 256; uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(url.c_str(), 0, 0, &uc)) return false;
-    HINTERNET ses = WinHttpOpen(L"Knob/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET ses = WinHttpOpen(agent ? agent : L"Knob/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!ses) return false;
     if (timeoutMs > 0) WinHttpSetTimeouts(ses, timeoutMs, timeoutMs, timeoutMs, timeoutMs);
     bool ok = false;
@@ -4995,7 +4995,7 @@ static void ReadSess(void* s, MSess& m) {
         Rel(mp);
     }
 }
-static Gdiplus::Bitmap* ReadCover(void* s) {   // the cover, squared and kept small (128 px): it's only ever shown small or blurred
+static Gdiplus::Bitmap* ReadCover(void* s, bool* wide = nullptr) {   // the cover, squared and kept small (128 px): it's only ever shown small or blurred; wide: it was a video frame
     Gdiplus::Bitmap* out = nullptr;
     void* op = nullptr, *mp = nullptr, *ref = nullptr;
     if (FAILED(GetP(s, 7, &op)) || !Await(op, &mp) || !mp) return nullptr;
@@ -5007,6 +5007,7 @@ static Gdiplus::Bitmap* ReadCover(void* s) {   // the cover, squared and kept sm
                 Gdiplus::Bitmap* b = Gdiplus::Bitmap::FromStream(st);
                 if (b && b->GetLastStatus() == Ok && b->GetWidth() > 0 && b->GetHeight() > 0) {
                     UINT w = b->GetWidth(), h = b->GetHeight(), sq = std::min(w, h);
+                    if (wide) *wide = w > h * 5 / 4;   // 16:9 and the like: a video's thumbnail, not an album cover
                     out = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB);
                     Graphics g(out); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(PixelOffsetModeHalf);
                     g.DrawImage(b, Rect(0, 0, 128, 128), (INT)(w - sq) / 2, (INT)(h - sq) / 2, (INT)sq, (INT)sq, UnitPixel);
@@ -5030,49 +5031,84 @@ static std::string UrlEnc(const std::wstring& w) {
     for (unsigned char c : u8) { if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(b, 4, "%%%02X", c); o += b; } }
     return o;
 }
-static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist) {   // a song's cover from Apple's music search, squared to 128 px
-    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 2) title = title.substr(0, bar);   // "Song | Channel | Season 2" -> "Song"
-    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 2) title = title.substr(0, a); }
-    for (const wchar_t* suf : {L" - Topic", L" - Official", L"VEVO"}) { size_t a = artist.find(suf); if (a != std::wstring::npos && a > 0) artist = artist.substr(0, a); }   // YouTube channels: "Artist - Topic"
-    while (!title.empty() && title.back() == L' ') title.pop_back();
-    std::vector<std::wstring> tries;   // the exact song first, then looser guesses
-    tries.push_back(title + L" " + artist);
-    size_t dash = title.find(L" - ");
-    if (dash != std::wstring::npos && dash > 0) { tries.push_back(title.substr(dash + 3) + L" " + title.substr(0, dash)); tries.push_back(title); }   // a video title of the form "Artist - Song"
-    else tries.push_back(title);
-    std::string art;
-    for (auto& q : tries) {
-        std::string term = UrlEnc(q);
-        std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=1&term=" + std::wstring(term.begin(), term.end());
-        std::string js; DWORD code = 0;
-        bool ok = HttpGet(url, js, L"", &code, 4000);
-        size_t a = ok ? js.find("\"artworkUrl100\":\"") : std::string::npos;
-        KLog(L"COVER", L"online lookup \"%s\": %s (HTTP %lu)", q.c_str(), a != std::string::npos ? L"found" : L"nothing", (unsigned long)code);
-        if (a == std::string::npos) continue;
-        a += 18; size_t e = js.find('"', a); if (e == std::string::npos) continue;
-        art = js.substr(a, e - a); break;
-    }
-    if (art.empty()) return nullptr;
-    DWORD code = 0;
-    size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
-    std::string img;
-    if (!HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000) || img.size() < 200) return nullptr;
+static Gdiplus::Bitmap* SquareFrom(const std::string& img, int size) {   // downloaded picture bytes -> a square from its middle
+    if (img.size() < 200) return nullptr;
     IStream* st = SHCreateMemStream((const BYTE*)img.data(), (UINT)img.size());
     if (!st) return nullptr;
     Gdiplus::Bitmap* out = nullptr; Gdiplus::Bitmap* b = Gdiplus::Bitmap::FromStream(st);
     if (b && b->GetLastStatus() == Ok && b->GetWidth() > 0 && b->GetHeight() > 0) {
         UINT w = b->GetWidth(), h = b->GetHeight(), sq = std::min(w, h);
-        out = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB);
+        out = new Gdiplus::Bitmap(size, size, PixelFormat32bppPARGB);
         Graphics g(out); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(PixelOffsetModeHalf);
-        g.DrawImage(b, Rect(0, 0, 128, 128), (INT)(w - sq) / 2, (INT)(h - sq) / 2, (INT)sq, (INT)sq, UnitPixel);
+        g.DrawImage(b, Rect(0, 0, size, size), (INT)(w - sq) / 2, (INT)(h - sq) / 2, (INT)sq, (INT)sq, UnitPixel);
     }
     delete b; st->Release();
     return out;
 }
-struct OnlineJob { std::wstring key, title, artist; };
+static std::string Norm(const std::string& u8) { std::string o; for (unsigned char c : u8) if (isalnum(c)) o += (char)tolower(c); return o; }   // for "is this the same name": letters and digits only
+static std::string JsonStr(const std::string& js, const char* field) {   // the first "field":"value" (the first result)
+    std::string k = std::string("\"") + field + "\":\""; size_t a = js.find(k); if (a == std::string::npos) return "";
+    a += k.size(); size_t e = js.find('"', a); return e == std::string::npos ? "" : js.substr(a, e - a);
+}
+static std::string U8(const std::wstring& w) { if (w.empty()) return ""; int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string o(n, '\0'); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &o[0], n, nullptr, nullptr); return o; }
+// A cover for a song its player gave no album cover for: Apple's music search, from the exact song to the artist's own albums,
+// so there's an album cover whenever one can be found; only then (thumb) the video's thumbnail from YouTube. Never the player's icon.
+static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist, bool thumb) {
+    auto clean = [](std::wstring t) {   // no emoji or symbols ("Study Session 📚"), single spaces
+        std::wstring o; for (wchar_t c : t) { if ((c >= 0xD800 && c <= 0xDFFF) || (c >= 0x2190 && c <= 0x2BFF) || c == 0xFE0F || c == 0x200D) continue; if (c == L' ' && (o.empty() || o.back() == L' ')) continue; o += c; }
+        while (!o.empty() && o.back() == L' ') o.pop_back(); return o;
+    };
+    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 2) title = title.substr(0, bar);   // "Song | Channel | Season 2" -> "Song"
+    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 2) title = title.substr(0, a); }
+    for (const wchar_t* suf : {L" - Topic", L" - Official", L"VEVO"}) { size_t a = artist.find(suf); if (a != std::wstring::npos && a > 0) artist = artist.substr(0, a); }   // YouTube channels: "Artist - Topic"
+    title = clean(title); artist = clean(artist);
+    struct Try { std::wstring term; const wchar_t* entity; const char* field; std::wstring must; };   // must: the result's field has to name this
+    std::vector<Try> tries;
+    if (!title.empty()) tries.push_back({title + L" " + artist, L"song", nullptr, L""});
+    size_t dash = title.find(L" - ");
+    if (dash != std::wstring::npos && dash > 0) tries.push_back({title.substr(dash + 3) + L" " + title.substr(0, dash), L"song", nullptr, L""});   // a video title of the form "Artist - Song"
+    if (!title.empty()) tries.push_back({title, L"song", "trackName", dash != std::wstring::npos ? title.substr(dash + 3) : title});
+    if (!title.empty() && !artist.empty()) tries.push_back({title + L" " + artist, L"album", "artistName", artist});
+    if (!artist.empty()) tries.push_back({artist + L"&attribute=artistTerm", L"album", "artistName", artist});   // the artist's own albums: still their album cover
+    std::string art;
+    for (auto& t : tries) {
+        size_t amp = t.term.find(L"&attribute="); std::wstring q = amp == std::wstring::npos ? t.term : t.term.substr(0, amp), extra = amp == std::wstring::npos ? L"" : t.term.substr(amp);
+        std::string term = UrlEnc(q);
+        std::wstring url = L"https://itunes.apple.com/search?media=music&limit=1&entity=" + std::wstring(t.entity) + extra + L"&term=" + std::wstring(term.begin(), term.end());
+        std::string js; DWORD code = 0;
+        bool ok = HttpGet(url, js, L"", &code, 4000);
+        std::string a = ok ? JsonStr(js, "artworkUrl100") : "";
+        if (!a.empty() && t.field) {   // a looser search: only if it really is that song or that artist
+            std::string got = Norm(JsonStr(js, t.field)), want = Norm(U8(t.must));
+            if (want.size() < 3 || got.empty() || (got.find(want) == std::string::npos && want.find(got) == std::string::npos)) a.clear();
+        }
+        KLog(L"COVER", L"online lookup (%s) \"%s\": %s (HTTP %lu)", t.entity, q.c_str(), a.empty() ? L"nothing" : L"found", (unsigned long)code);
+        if (!a.empty()) { art = a; break; }
+    }
+    if (!art.empty()) {
+        size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
+        std::string img; DWORD code = 0;
+        if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) return b;
+    }
+    if (!thumb || title.empty()) return nullptr;
+    {   // the last resort: the video's own thumbnail (the first YouTube result for the title and channel)
+        std::string term = UrlEnc(title + L" " + artist), html; DWORD code = 0;
+        if (!HttpGet(L"https://www.youtube.com/results?search_query=" + std::wstring(term.begin(), term.end()), html, L"", &code, 5000, L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")) { KLog(L"COVER", L"thumbnail search failed (HTTP %lu)", (unsigned long)code); return nullptr; }
+        size_t a = html.find("\"videoId\":\""); if (a == std::string::npos || a + 22 > html.size()) { KLog(L"COVER", L"thumbnail search: no video"); return nullptr; }
+        std::string id = html.substr(a + 11, 11);
+        for (char c : id) if (!isalnum((unsigned char)c) && c != '-' && c != '_') return nullptr;
+        std::string img;
+        for (const char* name : {"hq720", "mqdefault"}) {   // 16:9 without black bars (hqdefault has them)
+            std::string u = "https://i.ytimg.com/vi/" + id + "/" + name + ".jpg";
+            if (HttpGet(std::wstring(u.begin(), u.end()), img, L"", &code, 4000) && code == 200) if (Gdiplus::Bitmap* b = SquareFrom(img, 160)) { KLog(L"COVER", L"thumbnail from video %hs", id.c_str()); return b; }
+        }
+    }
+    return nullptr;
+}
+struct OnlineJob { std::wstring key, title, artist; bool thumb; };   // thumb: a video thumbnail will do if no album cover is found
 static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a slow network never delays the play and pause buttons
     OnlineJob* j = (OnlineJob*)p;
-    Gdiplus::Bitmap* b = OnlineCover(j->title, j->artist);
+    Gdiplus::Bitmap* b = OnlineCover(j->title, j->artist, j->thumb);
     if (b) {
         EnterCriticalSection(&g_mcs); g_onlineKey = j->key; LeaveCriticalSection(&g_mcs);
         OnlineCoverMsg* m = new OnlineCoverMsg{j->key, b};
@@ -5132,12 +5168,16 @@ static DWORD WINAPI MediaProc(LPVOID) {
             std::wstring key = c.aumid + L"|" + c.title + L"|" + c.artist;
             bool haveOnline; { EnterCriticalSection(&g_mcs); haveOnline = g_onlineKey == key; LeaveCriticalSection(&g_mcs); }
             if (!c.title.empty() && (key != coverKey || haveOnline)) {
-                Gdiplus::Bitmap* cv = ReadCover(subs[m->cur].s);   // the player's own cover always wins over an online one
-                if (cv) { m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); } }
-                else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
+                bool wide = false; Gdiplus::Bitmap* cv = ReadCover(subs[m->cur].s, &wide);
+                if (cv && wide && haveOnline) {   // an album cover was found online: it stays, the player's video frame doesn't come back over it
+                    delete cv; coverKey = key; EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs);
+                } else if (cv) {   // the player's album cover always wins over an online one; its video frame shows now, while an album cover is looked for
+                    m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); }
+                    if (wide && g_coverOnline && key != onlineAsked) { onlineAsked = key; KLog(L"COVER", L"%s gave a video frame for \"%s\", asking online for an album cover", c.app.c_str(), c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, false}, 0, nullptr)); }
+                } else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
                     m->newCover = true;
                     if (key != onlineAsked) KLog(L"COVER", L"%s gave no cover for \"%s\"%s", c.app.c_str(), c.title.c_str(), g_coverOnline ? L", asking online" : L"");
-                    if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist}, 0, nullptr)); }
+                    if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, true}, 0, nullptr)); }
                 }
             }
             if (!c.title.empty()) {
@@ -5488,11 +5528,9 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
                 gg.DrawImage(g_popCoverBmp, RectF(r.X, r.Y, (float)cw, (float)ch), 0, 0, (REAL)cw, (REAL)ch, UnitPixel);
             }
-            else {   // last resort, after the player's cover and the online one: the player's own icon on a quiet tile (never an empty box or a block of the app's colour)
+            else {   // only while it's being looked up, or offline: a quiet tile with a note (never the player's icon or its colours)
                 SolidBrush tile(T.dark ? Color(255, 44, 44, 48) : Color(255, 226, 226, 230)); gg.FillPath(&tile, &p);
-                Gdiplus::Bitmap* ai = MediaIcon(m->aumid);
-                if (ai) { float s2 = r.Width * .56f; gg.SetInterpolationMode(InterpolationModeHighQualityBicubic); gg.DrawImage(ai, RectF(r.X + (r.Width - s2) / 2, r.Y + (r.Height - s2) / 2, s2, s2)); }
-                else Icon(gg, "mPlay", r.Width * .4f, T.t2, r.X + r.Width / 2, r.Y + r.Height / 2);
+                Font fn(g_famText, r.Width * .38f, FontStyleRegular, UnitPixel); Text(gg, L"\u266A", &fn, T.t3, r, StringAlignmentCenter);
             }
             Pen edge(Color(20, 255, 255, 255), S(1)); gg.DrawPath(&edge, &p);
         };
@@ -5736,10 +5774,6 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 // Only what the pill doesn't have (artist, times, controls) fades in.
                 RectF open(bx + S(138), fromBottom ? by + bh - S(12) - S(112) : by + S(12), S(230), S(112));
                 float restCy = fromBottom ? by + bh - PopPillH() / 2 : by + PopPillH() / 2, xW = g_fStayMs == 0 ? S(28) : 0;
-                auto volW = [&]() { if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen || DefaultOut() < 0) return 0.f;
-                                    int di = DefaultOut(); std::wstring t = g_out[di].mute ? L"Mute" : std::to_wstring((int)lround(g_out[di].level * 100));
-                                    return S(8) + S(14) + S(5) + std::max(TextW(g, t.c_str(), &fChip), S(16)) + S(9) + S(6); };
-                float vw = volW();
                 // the app: its round slot at the pill's end becomes its name tag at the top right
                 RectF slot(bx + bw - (PopPillH() - S(32)) / 2 - S(32), restCy - S(16), S(32), S(32));   // as far from the end as from the top and bottom
                 float chipW = g_fPlayer ? chipSize(g) : 0;
@@ -5773,8 +5807,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                         tg.DrawString(m->title.c_str(), -1, &fMq, RectF(0, 0, full + S(10), S(20)), &sf, &tb);
                     }
                     float full = (float)g_popMqBmp->GetWidth();
-                    float rx0 = bx + (PopPillH() - S(34)) / 2 + S(34) + S(13), rx1 = slot.X - S(12) - vw * restA;                                    // in the pill
-                    float ox1 = (g_fPlayer ? tag.X - S(8) : open.X + open.Width - xW) - vw, ox0 = open.X;      // opened
+                    float rx0 = bx + (PopPillH() - S(34)) / 2 + S(34) + S(13), rx1 = slot.X - S(12);                                    // in the pill
+                    float ox1 = g_fPlayer ? tag.X - S(8) : open.X + open.Width - xW, ox0 = open.X;      // opened
                     if (g_fCentre) ox0 += std::max(0.f, (ox1 - ox0 - full) / 2);
                     float x0 = lerp(rx0, ox0), x1 = std::max(x0 + S(10), lerp(rx1, ox1)), cy = lerp(restCy, open.Y + S(8.5f)), tw = x1 - x0;
                     float off = 0, restW = rx1 - rx0;
@@ -5796,17 +5830,17 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     }
                     g.DrawImage(&vb, RectF(x0, cy - vh / 2.f, (REAL)vwp, (REAL)vh));
                 }
-                faded(RectF(slot.X - S(120), slot.Y, S(120), slot.Height), restA, 0, [&](Graphics& gg) { volPill(gg, slot.X - S(10), restCy - S(11)); });   // a volume change, beside the slot
                 faded(open, openA, (1 - openA) * S(8), [&](Graphics& gg) {   // opened, the rest of the player: artist, times, controls
                     float x0 = open.X, x1 = open.X + open.Width;
                     closeX(gg, x1, open.Y);
-                    if (vw > 0) volPill(gg, (g_fPlayer ? tag.X - S(6) : x1 - xW), open.Y);
                     StringAlignment al = g_fCentre ? StringAlignmentCenter : StringAlignmentNear;
                     Text(gg, m->artist.c_str(), &fA, T.t2, RectF(x0, open.Y + S(19), (g_fPlayer ? tag.X - S(8) : x1 - xW) - x0, S(17)), al);
-                    std::wstring tm = Mmss(pos) + L" / " + Mmss(m->end);
-                    Font fTm(g_famText, S(11.5f), FontStyleRegular, UnitPixel);
-                    Text(gg, tm.c_str(), &fTm, T.t3, RectF(x0, open.Y + S(42), x1 - x0, S(16)), al);
-                    float ww = ctlW(S(42), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(112) - S(19), S(42), S(4), true);
+                    float ww = ctlW(S(42), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(66), S(42), S(4), true);
+                    if (m->end > 0) {   // where you are, like every other layout: elapsed on the left, the length on the right, just above the bar (the bottom edge)
+                        float ty = open.Y + open.Height - S(16);
+                        Text(gg, Mmss(pos).c_str(), &fTime, cDim, RectF(x0, ty, (x1 - x0) / 2, S(16)));
+                        Text(gg, Mmss(m->end).c_str(), &fTime, cDim, RectF(x0 + (x1 - x0) / 2, ty, (x1 - x0) / 2, S(16)), StringAlignmentFar);
+                    }
                     playerList(gg);
                 });
                 {   // the progress: the bottom edge lit in the cover's colour up to the current spot, brightest there, with a soft glow above it
