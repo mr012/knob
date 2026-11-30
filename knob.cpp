@@ -49,6 +49,7 @@
 #include <cwchar>
 #include <ctime>
 #include <map>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -57,7 +58,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.43.45"
+#define APP_VERSION L"1.44.0"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -390,7 +391,8 @@ static void LoadSettings() {
         g_partyNp = gi(L"partynp", 7, 0, 8); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 2); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = gi(L"coveronline", 1, 0, 1);
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
-        g_fLayout = gi(L"flayout", 0, 0, 1); { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; g_fGlow = gi(L"fglow2", og, 0, 4); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth
+        g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5);   // Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
+        { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 3); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = gi(L"fcentre", 1, 0, 1); g_fPlayer = gi(L"fplayer", 1, 0, 1);
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -471,7 +473,7 @@ static void SaveSettingsImpl() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, g_picX[q]); wi(my, g_picY[q]); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partynp", g_partyNp); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
-        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout", g_fLayout); wi(L"fglow2", g_fGlow); wi(L"lkkeys", g_lkKeys);
+        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
@@ -5240,7 +5242,7 @@ static const wchar_t* LOCK_TXT[4][3] = {{L"Caps Lock", L"Caps Lock is on", L"Cap
                                        {L"Scroll Lock", L"Scroll Lock is on", L"Scroll Lock is off"}, {L"Insert", L"Overwrite mode", L"Insert mode"}};
 static int PopDur() { int d = std::max(0, std::min(2000, g_fAnimMs)); return g_popKind == POP_LOCK ? std::min(d, 200) : d; }   // a lock-key flyout only needs a quick slide
 static Color PopAcc() { return g_fCover && g_coverHas ? g_coverAcc : T.accent; }
-static bool PopAnimatedGlow() { return g_popKind == POP_MEDIA && (g_fGlow == 3 || g_fGlow == 4); }
+static bool PopAnimatedGlow() { return g_popKind == POP_MEDIA && g_fGlow == 3 && g_fLayout != 4; }   // pulse with the music (the poster layout is the cover itself)
 static void BoxBlur(std::vector<UINT32>& px, int w, int h, int r, int passes) {   // premultiplied ARGB, separable box blur (a few passes look Gaussian)
     if (r < 1 || w < 2 || h < 2) return;
     std::vector<UINT32> tmp(px.size());
@@ -5329,51 +5331,26 @@ static Gdiplus::Bitmap* MediaIcon(const std::wstring& aumid) {
     g_mediaIcons[aumid] = out;
     return out;
 }
-static void PopGlow(Graphics& g, float W, float H) {   // the cover glow behind the media flyout
-    bool lt = !T.dark; Color a = PopAcc();
-    float t = GetTickCount() / 1000.f;
+static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1) {   // the cover glow behind the media flyout; a scales it (the island's pill shows less)
+    bool lt = !T.dark; Color c = PopAcc();
     switch (g_fGlow) {
-    case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), lt ? .3f : .34f); break;   // rising glow
-    case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), lt ? .38f : .45f); break;   // blurred cover
-    case 3: {   // edge light: a line in the cover's colour travelling round the edge, with a soft glow around it
-        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .12f);
-        float head = fmodf(t / 3.2f, 1.f) * 360.f, rad = S(8), cx = W / 2, cy = H / 2;
-        std::vector<PointF> pts;   // the rounded edge, one point every few pixels
-        auto arc = [&](float ax, float ay, float a0) { for (int i = 0; i <= 6; i++) { float an = (a0 + i * 15) * 3.14159265f / 180; pts.push_back(PointF(ax + rad * cosf(an), ay + rad * sinf(an))); } };
-        float in = S(1);
-        auto line = [&](PointF p0, PointF p1) { int n = std::max(2, (int)(hypotf(p1.X - p0.X, p1.Y - p0.Y) / S(4))); for (int i = 0; i < n; i++) pts.push_back(PointF(p0.X + (p1.X - p0.X) * i / n, p0.Y + (p1.Y - p0.Y) * i / n)); };
-        line(PointF(in + rad, in), PointF(W - in - rad, in)); arc(W - in - rad, in + rad, 270);
-        line(PointF(W - in, in + rad), PointF(W - in, H - in - rad)); arc(W - in - rad, H - in - rad, 0);
-        line(PointF(W - in - rad, H - in), PointF(in + rad, H - in)); arc(in + rad, H - in - rad, 90);
-        line(PointF(in, H - in - rad), PointF(in, in + rad)); arc(in + rad, in + rad, 180);
-        auto f = [](float u) { return u < .45f ? 0.f : u < .68f ? (u - .45f) / .23f * .55f : u < .8f ? .55f + (u - .68f) / .12f * .45f : u < .9f ? 1 - (u - .8f) / .1f * .45f : .55f * (1 - (u - .9f) / .1f); };
-        for (int pass = 0; pass < 4; pass++) {   // three wide faint strokes for the glow, then the line
-            static const float wd[4] = {20, 13, 7, 2.5f}, al[4] = {.06f, .09f, .13f, .30f};
-            for (size_t i = 0; i + 1 < pts.size() + 1; i++) {
-                PointF p0 = pts[i], p1 = pts[(i + 1) % pts.size()];
-                float ang = atan2f((p0.X + p1.X) / 2 - cx, -((p0.Y + p1.Y) / 2 - cy)) * 180 / 3.14159265f; if (ang < 0) ang += 360;
-                float u = fmodf(ang - head + 720.f, 360.f) / 360.f, k = f(u) * al[pass];
-                if (k < 0.01f) continue;
-                Pen pen(Color((BYTE)(k * 255), a.GetR(), a.GetG(), a.GetB()), S(wd[pass])); pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound);
-                g.DrawLine(&pen, p0, p1);
-            }
-        }
-        break;
-    }
-    case 4: {   // pulse with the music: 22 blurred bars rising from the bottom edge (zero = the edge)
-        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .1f);
+    case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .3f : .34f) * a); break;   // rising glow
+    case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
+    case 3: {   // pulse with the music: 22 blurred bars rising from the bottom edge (zero = the edge)
+        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .1f * a);
+        if (barsA <= 0.01f) break;
         const int n = 22, bw = 88, bh = 40; std::vector<UINT32> px(bw * bh, 0);
         for (int k = 0; k < n; k++) {
             float v = LvBar(k, n) * 0.72f; int top = bh - (int)(v * bh), x0 = k * bw / n, x1 = (k + 1) * bw / n - 1;
             for (int y = std::max(0, top); y < bh; y++) {
                 float fy = (bh - y) / (float)std::max(1, bh - top), m = 1 - 0.6f * fy;   // full at the bottom, 40% at the top of the bar
-                UINT32 c = ((UINT32)(255 * m) << 24) | ((UINT32)(a.GetR() * m) << 16) | ((UINT32)(a.GetG() * m) << 8) | (UINT32)(a.GetB() * m);
-                for (int x = x0; x < x1; x++) px[y * bw + x] = c;
+                UINT32 cc = ((UINT32)(255 * m) << 24) | ((UINT32)(c.GetR() * m) << 16) | ((UINT32)(c.GetG() * m) << 8) | (UINT32)(c.GetB() * m);
+                for (int x = x0; x < x1; x++) px[y * bw + x] = cc;
             }
         }
         BoxBlur(px, bw, bh, 2, 2);
         Gdiplus::Bitmap* b = BitmapFrom(px, bw, bh);
-        DrawFaded(g, b, RectF(0.02f * W, 0, 0.96f * W, H), lt ? .5f : .6f);
+        DrawFaded(g, b, RectF(0.02f * W, 0, 0.96f * W, H), (lt ? .5f : .6f) * barsA);
         delete b;
         break;
     }
@@ -5385,60 +5362,138 @@ static void PopIconBtn(Graphics& g, int id, RectF r, const char* icon, Color c, 
     Icon(g, icon, S(size), enabled ? c : WithAlpha(c, 77), r.X + r.Width / 2, r.Y + r.Height / 2);
 }
 struct PopCacheKey { int gen, glow, w, h, rad; bool lt; DWORD acc; };
-static Gdiplus::Bitmap* g_popGlowBmp = nullptr, *g_popCoverBmp = nullptr; static PopCacheKey g_popGlowK = {}, g_popCoverK = {};
-static void PopCacheFree() { delete g_popGlowBmp; g_popGlowBmp = nullptr; delete g_popCoverBmp; g_popCoverBmp = nullptr; }
-static void PaintPop(HDC hdc) {
+static Gdiplus::Bitmap* g_popGlowBmp = nullptr, *g_popCoverBmp = nullptr, *g_popDiscBmp = nullptr, *g_popMqBmp = nullptr; static PopCacheKey g_popGlowK = {}, g_popCoverK = {};
+static int g_popDiscK = 0; static std::wstring g_popMqK;
+static void PopCacheFree() { delete g_popGlowBmp; g_popGlowBmp = nullptr; delete g_popCoverBmp; g_popCoverBmp = nullptr; delete g_popDiscBmp; g_popDiscBmp = nullptr; g_popDiscK = 0; delete g_popMqBmp; g_popMqBmp = nullptr; g_popMqK.clear(); }
+// Media flyout layouts (Settings › Flyouts › Layout), the design's E, B, J2, G, F and C
+enum { FL_STANDARD, FL_BIG, FL_ISLAND, FL_VINYL, FL_POSTER, FL_SLIM };
+static const float POP_RAD = 14, POP_COVER_RAD = 6;   // one corner for every flyout and one for every cover; the island's pill is a true capsule
+// The island: a pill that opens into the standard flyout while the mouse is on it. Only its size and the cover change shape, on one curve;
+// the pill's words and the opened player are two layers that cross-fade, already in place, so nothing reflows while it moves.
+static float g_isK = 0; static DWORD g_isLast = 0;   // 0 the pill, 1 opened
+static float g_popClock = 0; static DWORD g_popClockLast = 0;   // seconds that only run while the song plays: the title's glide, the edge's breathing, the record's turn
+static bool PopIsland() { return g_popKind == POP_MEDIA && g_fLayout == FL_ISLAND; }
+static float PopIslandTarget() { return (g_popHover || g_popList || g_popDrag >= 0) ? 1.f : 0.f; }
+static bool PopIslandMoving() { return PopIsland() && g_popShown && fabsf(PopIslandTarget() - g_isK) > 0.001f; }
+static void PopIslandStep() {
+    DWORD now = GetTickCount(); float dt = (g_isLast && now - g_isLast < 100) ? (now - g_isLast) / 1000.f : 0.016f; g_isLast = now;
+    float tgt = PopIslandTarget();
+    if (g_fAnimMs <= 0) { g_isK = tgt; return; }
+    float tau = 0.075f * std::max(0.3f, std::min(3.f, g_fAnimMs / 300.f));   // follows Settings › Animation
+    g_isK += (tgt - g_isK) * (1 - expf(-dt / tau));   // eases out, and turning round half way never jumps
+    if (fabsf(tgt - g_isK) < 0.002f) g_isK = tgt;
+}
+static bool PopLive() {   // something on the flyout moves by itself
+    if (PopAnimatedGlow()) return true;
+    MSess* m = MediaCur(); bool playing = m && m->status == 4;
+    return g_popKind == POP_MEDIA && playing && (g_fLayout == FL_VINYL || (g_fLayout == FL_ISLAND && g_isK < 1));
+}
+static RectF PopBox(float& rad) {   // the flyout's shape inside its window: the whole window, or the island's pill growing from its resting spot
+    float W = (float)g_popW, H = (float)g_popH;
+    rad = S(POP_RAD);
+    if (!PopIsland()) return RectF(0, 0, W, H);
+    float k = g_isK, w = S(300) + (W - S(300)) * k, h = S(56) + (H - S(56)) * k;
+    rad = S(28) + (S(POP_RAD) - S(28)) * k;
+    float x = (g_fPos == 1 || g_fPos == 4) ? 0 : (g_fPos == 2 || g_fPos == 5) ? W - w : (W - w) / 2;   // grows away from the edge it sits at
+    float y = g_fPos >= 3 ? 0 : H - h;
+    return RectF(x, y, w, h);
+}
+static void PopShapeMask(BYTE* bits, int w, int h, RectF box, float rad) {   // everything outside the rounded shape goes, its edge antialiased
+    static std::vector<BYTE> mask; static int mw = 0, mh = 0; static RectF mb; static float mr = -1;
+    if (mw != w || mh != h || mr != rad || !mb.Equals(box)) {
+        mw = w; mh = h; mb = box; mr = rad; mask.assign((size_t)w * h, 0);
+        Gdiplus::Bitmap mbmp(w, h, PixelFormat32bppPARGB);
+        { Graphics mg(&mbmp); mg.SetSmoothingMode(SmoothingModeAntiAlias); mg.SetPixelOffsetMode(PixelOffsetModeHalf);
+          GraphicsPath p; AddRound(p, box, rad); SolidBrush wb(Color(255, 255, 255, 255)); mg.FillPath(&wb, &p); }
+        BitmapData bd; Rect rc(0, 0, w, h);
+        if (mbmp.LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &bd) == Ok) {
+            for (int y = 0; y < h; y++) { const UINT32* row = (const UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride); for (int x = 0; x < w; x++) mask[(size_t)y * w + x] = (BYTE)(row[x] >> 24); }
+            mbmp.UnlockBits(&bd);
+        }
+    }
+    UINT32* px = (UINT32*)bits;
+    for (size_t i = 0; i < mask.size(); i++) {
+        BYTE a = mask[i]; if (a == 255) continue;
+        if (!a) { px[i] = 0; continue; }
+        UINT32 c = px[i], o = 0; for (int k = 0; k < 4; k++) o |= ((((c >> (k * 8)) & 255) * a + 127) / 255) << (k * 8);
+        px[i] = o;
+    }
+}
+static RECT g_popRgnK = {}; static int g_popRgnR = -1;
+static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premultiplied, transparent outside its shape)
     int w = g_popW, h = g_popH;
     if (w <= 0 || h <= 0) return;
     void* bits = nullptr;
     HBITMAP dib = CanvasFor(g_cvPop, hdc, w, h, &bits);
     if (!dib) return;
-    HDC mdc = CreateCompatibleDC(hdc); HGDIOBJ old = SelectObject(mdc, dib);
     g_popHits.clear();
+    if (PopIsland()) PopIslandStep();
+    float rad; RectF box = PopBox(rad);
     {
         Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
         Graphics g(&canvas);
         g.SetSmoothingMode(SmoothingModeAntiAlias);
-        g.SetTextRenderingHint(g_popGlass ? TextRenderingHintAntiAliasGridFit : TextRenderingHintClearTypeGridFit);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);   // the window has see-through pixels now: ClearType needs an opaque background
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetCompositingMode(CompositingModeSourceCopy);
-        { Color sf = g_popGlass ? T.surface : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, 0, 0, w, h); }
+        { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
+        { Color sf = g_popGlass ? T.surface : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, box); }
         g.SetCompositingMode(CompositingModeSourceOver);
         float W = (float)w, H = (float)h;
-        { GraphicsPath rc; AddRound(rc, RectF(0, 0, W, H), S(8)); g.SetClip(&rc); }   // nothing, glow included, draws square into the rounded corners or past the edges
+        g.SetClip(box);
         Color acc = PopAcc();
         Font fT(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fA(g_famText, S(12), FontStyleRegular, UnitPixel), fTime(g_famText, S(10.5f), FontStyleRegular, UnitPixel);
         Font fLbl(g_famSemi, S(11.5f), FontStyleRegular, UnitPixel), fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fChip(g_famText, S(11), FontStyleRegular, UnitPixel);
+        Font fBig(g_famSemi, S(16), FontStyleRegular, UnitPixel), fMq(g_famSemi, S(13), FontStyleRegular, UnitPixel);
         MSess* m = MediaCur();
-        if (!m && g_popTry) { g_popNone = MSess(); g_popNone.title = L"Nothing is playing"; g_popNone.artist = L"Play something and it shows up here"; g_popNone.app = L"Knob"; m = &g_popNone; }
-        auto cover = [&](RectF r, float rad, bool shadow) {
-            if (shadow) { FillRound(g, Color(40, 0, 0, 0), RectF(r.X, r.Y + S(3), r.Width, r.Height + S(1)), rad + S(1)); FillRound(g, Color(30, 0, 0, 0), RectF(r.X - S(1), r.Y + S(2), r.Width + S(2), r.Height + S(4)), rad + S(2)); }
-            GraphicsPath p; AddRound(p, r, rad);
+        if (!m && g_popTry) {
+            g_popNone = MSess(); g_popNone.title = L"Nothing is playing"; g_popNone.artist = L"Play something and it shows up here"; g_popNone.app = L"Knob";
+#ifdef KNOB_DEMO
+            if (g_demo) { g_popNone.title = L"Martin Garrix & Arijit Singh - Angels For Each Other"; g_popNone.artist = L"Martin Garrix"; g_popNone.app = L"Spotify"; g_popNone.status = 4;
+                          g_popNone.canNext = g_popNone.canPrev = g_popNone.canShuf = g_popNone.canRep = g_popNone.canSeek = g_popNone.canPP = true; g_popNone.end = 2300000000LL; g_popNone.pos = 570000000LL; }
+#endif
+            m = &g_popNone;
+        }
+        auto cover = [&](Graphics& gg, RectF r, float crad) {
+            GraphicsPath p; AddRound(p, r, crad);
             if (g_cover) {   // scaled and rounded once per cover and size, then only copied
                 int cw = std::max(1, (int)lroundf(r.Width)), ch = std::max(1, (int)lroundf(r.Height));
-                PopCacheKey k = {g_coverGen, 0, cw, ch, (int)lroundf(rad), false, 0};
+                PopCacheKey k = {g_coverGen, 0, cw, ch, (int)lroundf(crad * 4), false, 0};
                 if (!g_popCoverBmp || memcmp(&k, &g_popCoverK, sizeof k) != 0) {
                     delete g_popCoverBmp; g_popCoverBmp = new Gdiplus::Bitmap(cw, ch, PixelFormat32bppPARGB); g_popCoverK = k;
                     Graphics cg(g_popCoverBmp); cg.SetSmoothingMode(SmoothingModeAntiAlias); cg.SetPixelOffsetMode(PixelOffsetModeHalf); cg.SetInterpolationMode(InterpolationModeHighQualityBicubic);
-                    GraphicsPath cp; AddRound(cp, RectF(0, 0, (float)cw, (float)ch), rad); cg.SetClip(&cp); cg.DrawImage(g_cover, RectF(0, 0, (float)cw, (float)ch));
+                    GraphicsPath cp; AddRound(cp, RectF(0, 0, (float)cw, (float)ch), crad);
+                    TextureBrush tb(g_cover); tb.ScaleTransform((REAL)cw / g_cover->GetWidth(), (REAL)ch / g_cover->GetHeight()); cg.FillPath(&tb, &cp);   // painted through the rounded shape: smooth corners (a clip would leave them jagged)
                 }
-                g.DrawImage(g_popCoverBmp, Rect((int)lroundf(r.X), (int)lroundf(r.Y), cw, ch), 0, 0, cw, ch, UnitPixel);
+                gg.DrawImage(g_popCoverBmp, RectF(r.X, r.Y, (float)cw, (float)ch), 0, 0, (REAL)cw, (REAL)ch, UnitPixel);
             }
-            else { LinearGradientBrush lb(PointF(r.X, r.Y), PointF(r.X + r.Width, r.Y + r.Height), acc, WithAlpha(acc, 140)); g.FillPath(&lb, &p); Icon(g, "mPlay", r.Width * .4f, Color(230, 255, 255, 255), r.X + r.Width / 2, r.Y + r.Height / 2); }
-            Pen edge(Color(20, 255, 255, 255), S(1)); g.DrawPath(&edge, &p);
+            else { LinearGradientBrush lb(PointF(r.X, r.Y), PointF(r.X + r.Width, r.Y + r.Height), acc, WithAlpha(acc, 140)); gg.FillPath(&lb, &p); Icon(gg, "mPlay", r.Width * .4f, Color(230, 255, 255, 255), r.X + r.Width / 2, r.Y + r.Height / 2); }
+            Pen edge(Color(20, 255, 255, 255), S(1)); gg.DrawPath(&edge, &p);
         };
-        auto textCol = [&](const std::wstring& t, const std::wstring& a, RectF r, bool centre) {
+        auto textCol = [&](Graphics& gg, const std::wstring& t, const std::wstring& a, RectF r, bool centre, Font* ft = nullptr, Color c1 = Color(0, 0, 0, 0), Color c2 = Color(0, 0, 0, 0)) {
             StringFormat sf; sf.SetAlignment(centre ? StringAlignmentCenter : StringAlignmentNear); sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-            SolidBrush b1(T.t1), b2(T.t2);
-            g.DrawString(t.c_str(), -1, &fT, RectF(r.X, r.Y, r.Width, S(19)), &sf, &b1);
-            g.DrawString(a.c_str(), -1, &fA, RectF(r.X, r.Y + S(20), r.Width, S(17)), &sf, &b2);
+            SolidBrush b1(c1.GetA() ? c1 : T.t1), b2(c2.GetA() ? c2 : T.t2);
+            float th = ft ? S(22) : S(19);
+            gg.DrawString(t.c_str(), -1, ft ? ft : &fT, RectF(r.X, r.Y, r.Width, th), &sf, &b1);
+            gg.DrawString(a.c_str(), -1, &fA, RectF(r.X, r.Y + th + S(1), r.Width, S(17)), &sf, &b2);
         };
         if (g_popKind == POP_MEDIA && m) {
-            bool compact = g_fLayout == 1;
+            int lay = std::max(0, std::min(5, g_fLayout));
+            bool island = lay == FL_ISLAND, poster = lay == FL_POSTER;
             INT64 pos = g_popDrag == 7 ? (INT64)(g_popSeek * m->end) : MediaPos(*m);
             float frac = m->end > 0 ? std::max(0.f, std::min(1.f, (float)pos / m->end)) : 0.f;
+            bool playing = m->status == 4;
+            { DWORD now = GetTickCount(); if (g_popClockLast && playing) g_popClock += std::min(0.2f, (now - g_popClockLast) / 1000.f); g_popClockLast = now; }
+            float bx = box.X, by = box.Y, bw = box.Width, bh = box.Height;
             g_crumb = "flyout glow";
-            if (g_fGlow == 1 || g_fGlow == 2) {   // the still looks are drawn once, then copied
+            if (poster) {   // the cover itself, blurred, fills the flyout; darker toward the bottom so white words read
+                DrawFaded(g, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), 1.f);
+                LinearGradientBrush shade(PointF(0, 0), PointF(0, H), Color(13, 0, 0, 0), Color(140, 0, 0, 0)); g.FillRectangle(&shade, 0.f, 0.f, W, H);
+            } else if (g_fGlow && island) {   // the island changes size as it opens: drawn fresh, a little fainter while it's a pill
+                GraphicsState st = g.Save(); g.TranslateTransform(bx, by);
+                PopGlow(g, bw, bh, 0.64f + 0.36f * g_isK, g_isK);
+                g.Restore(st);
+            } else if (g_fGlow == 1 || g_fGlow == 2) {   // the still looks are drawn once, then copied
                 PopCacheKey k = {g_coverGen, g_fGlow, w, h, 0, !T.dark, (DWORD)PopAcc().GetValue()};
                 if (!g_popGlowBmp || memcmp(&k, &g_popGlowK, sizeof k) != 0) {
                     delete g_popGlowBmp; g_popGlowBmp = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB); g_popGlowK = k;
@@ -5450,10 +5505,10 @@ static void PaintPop(HDC hdc) {
                             for (int y = 0; y < h; y++) {
                                 UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
                                 for (int x = 0; x < ramp; x++) {
-                                    float u = (x + 0.5f) / ramp, m = u * u * (3 - 2 * u);
+                                    float u = (x + 0.5f) / ramp, mm = u * u * (3 - 2 * u);
                                     for (int side = 0; side < 2; side++) {
                                         UINT32& px = row[side ? w - 1 - x : x];
-                                        UINT32 a = (UINT32)(((px >> 24) & 255) * m), r = (UINT32)(((px >> 16) & 255) * m), gg = (UINT32)(((px >> 8) & 255) * m), b = (UINT32)((px & 255) * m);
+                                        UINT32 a = (UINT32)(((px >> 24) & 255) * mm), r = (UINT32)(((px >> 16) & 255) * mm), gg = (UINT32)(((px >> 8) & 255) * mm), b = (UINT32)((px & 255) * mm);
                                         px = (a << 24) | (r << 16) | (gg << 8) | b;
                                     }
                                 }
@@ -5465,89 +5520,281 @@ static void PaintPop(HDC hdc) {
                 g.DrawImage(g_popGlowBmp, Rect(0, 0, w, h), 0, 0, w, h, UnitPixel);
             } else if (g_fGlow) PopGlow(g, W, H);
             g_crumb = "flyout body";
-            auto bar = [&](RectF tr) {   // the track, the part played, and the knob when the mouse is on it
+            // ---- the parts every layout is made of
+            Color cMain = poster ? Color(255, 255, 255, 255) : T.t1, cSub = poster ? Color(191, 255, 255, 255) : T.t2, cIcon = poster ? Color(217, 255, 255, 255) : T.t2, cDim = poster ? Color(128, 255, 255, 255) : T.t3;
+            auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
-                FillRound(g, T.track, tr, tr.Height / 2);
-                if (frac > 0) FillRound(g, acc, RectF(tr.X, tr.Y, std::max(tr.Height, tr.Width * frac), tr.Height), tr.Height / 2);
-                if (g_popHot == 7 || g_popDrag == 7) { float kx = tr.X + tr.Width * frac, cy = tr.Y + tr.Height / 2; SolidBrush sh(Color(70, 0, 0, 0)); g.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12)); SolidBrush wb(Color(255, 255, 255, 255)); g.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12)); }
+                Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = poster ? Color(255, 255, 255, 255) : acc;
+                if (square) { SolidBrush tb(tc); gg.FillRectangle(&tb, tr); SolidBrush pb(pc); gg.FillRectangle(&pb, RectF(tr.X, tr.Y, tr.Width * frac, tr.Height)); return; }
+                FillRound(gg, tc, tr, tr.Height / 2);
+                if (frac > 0) FillRound(gg, pc, RectF(tr.X, tr.Y, std::max(tr.Height, tr.Width * frac), tr.Height), tr.Height / 2);
+                if (g_popHot == 7 || g_popDrag == 7) { float kx = tr.X + tr.Width * frac, cy = tr.Y + tr.Height / 2; SolidBrush sh(Color(70, 0, 0, 0)); gg.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12)); SolidBrush wb(Color(255, 255, 255, 255)); gg.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12)); }
             };
-            bool playing = m->status == 4;
-            auto volPill = [&](float rightEdge, float y) {   // after a volume change: the speaker and its level, for a moment
-                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen) return;   // Windows' own volume bar is up: one volume indicator is enough
-                int di = DefaultOut(); if (di < 0) return;
+            auto timesBar = [&](Graphics& gg, float x0, float x1, float cy) {   // 0:57 ———— 3:50
+                std::wstring a0 = Mmss(pos), a1 = Mmss(m->end);
+                float tw0 = TextW(gg, L"00:00", &fTime);
+                Text(gg, a0.c_str(), &fTime, cDim, RectF(x0, cy - S(8), tw0, S(16)));
+                Text(gg, a1.c_str(), &fTime, cDim, RectF(x1 - tw0, cy - S(8), tw0, S(16)), StringAlignmentFar);
+                if (m->canSeek || m->end > 0) bar(gg, RectF(x0 + tw0 + S(8), cy - S(1.5f), x1 - x0 - 2 * (tw0 + S(8)), S(3)), false);
+            };
+            auto ctlW = [&](float pp, float gap, bool five) { return (five ? 4 : 2) * S(30) + pp + (five ? 4 : 2) * gap; };
+            auto controls = [&](Graphics& gg, float x, float cy, float pp, float gap, bool five) {   // shuffle, previous, play, next, repeat from x
+                auto ib = [&](int id, const char* ic, bool on, bool en, float sz) {
+                    RectF r(x, cy - S(15), S(30), S(30));
+                    PopIconBtn(gg, id, r, ic, on ? (poster ? Color(255, 255, 255, 255) : acc) : (id == 1 || id == 5 ? (poster ? cDim : T.t2) : cIcon), en, sz);
+                    if (on) { SolidBrush d(poster ? Color(255, 255, 255, 255) : acc); gg.FillEllipse(&d, r.X + S(13), cy + S(11), S(4), S(4)); if (id == 5 && m->repeat == 2) Text(gg, L"1", &fChip, poster ? Color(255, 255, 255, 255) : acc, RectF(r.X + S(19), cy - S(15), S(10), S(12))); }
+                    x += S(30) + gap;
+                };
+                if (five) ib(1, "mShuf", m->shuffle && m->canShuf, m->canShuf, 14);
+                ib(2, "mPrev", false, m->canPrev, 15);
+                { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
+                  Color pc = poster ? Color(255, 255, 255, 255) : acc; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
+                  SolidBrush pb(pc); gg.FillEllipse(&pb, pr);
+                  Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, poster ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255), pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
+                  x += pp + gap; }
+                ib(4, "mNext", false, m->canNext, 15);
+                if (five) ib(5, "mRep", m->repeat && m->canRep, m->canRep, 14);
+            };
+            auto chipSize = [&](Graphics& gg) { bool many = g_ms.s.size() > 1; float tw2 = std::min(S(60), TextW(gg, m->app.c_str(), &fChip)); return S(4) + S(13) + S(5) + tw2 + (many ? S(16) : 0) + S(7); };
+            auto appIcon = [&](Graphics& gg, RectF ic) {
+                static const DWORD tint[6] = {0xd9532b, 0x5865f2, 0x1a9f48, 0x2a7de1, 0xe07a10, 0x8e44ad};
+                unsigned hsh = 0; for (wchar_t ch : m->app) hsh = hsh * 31 + ch;
+                g_crumb = "flyout player icon"; Gdiplus::Bitmap* pic = MediaIcon(m->aumid); g_crumb = "flyout body";
+                if (pic) DrawAppIcon(gg, pic, ic);
+                else { FillRound(gg, Hex(tint[hsh % 6]), ic, ic.Width * .22f); Font fI(g_famSemi, ic.Width * .58f, FontStyleBold, UnitPixel); Text(gg, m->app.substr(0, 1).c_str(), &fI, Color(255, 255, 255, 255), ic, StringAlignmentCenter); }
+            };
+            RectF chipR(0, 0, 0, 0);
+            auto appChip = [&](Graphics& gg, float x, float y, bool fromRight) {   // which player; a list to switch when there's more than one
+                if (!g_fPlayer) return 0.f;
+                bool many = g_ms.s.size() > 1;
+                float cw = chipSize(gg), tw2 = std::min(S(60), TextW(gg, m->app.c_str(), &fChip));
+                RectF chip(fromRight ? x - cw : x, y, cw, S(22)); chipR = chip;
+                if (many) g_popHits.push_back({6, chip});
+                Color bg = poster ? Color(g_popList || (many && g_popHot == 6) ? 64 : 41, 255, 255, 255) : (g_popList || (many && g_popHot == 6) ? T.subtle3 : T.subtle2);
+                FillRound(gg, bg, chip, S(11));
+                RectF ic(chip.X + S(5), chip.Y + S(4), S(14), S(14));
+                appIcon(gg, ic);
+                Text(gg, m->app.c_str(), &fChip, poster ? Color(255, 255, 255, 255) : (g_popList || g_popHot == 6 ? T.t1 : T.t2), RectF(ic.X + S(18), chip.Y, tw2 + S(2), chip.Height));
+                if (many) Icon(gg, "chevron", S(11), poster ? Color(255, 255, 255, 255) : T.t2, chip.X + chip.Width - S(7) - S(5.5f), chip.Y + chip.Height / 2, g_popList ? 180.f : 0.f);
+                return cw;
+            };
+            auto volPill = [&](Graphics& gg, float rightEdge, float y) {   // after a volume change: the speaker and its level, for a moment; returns where it starts
+                if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen) return rightEdge;   // Windows' own volume bar is up: one volume indicator is enough
+                int di = DefaultOut(); if (di < 0) return rightEdge;
                 bool mu = g_out[di].mute; int pc = (int)lround(g_out[di].level * 100);
                 std::wstring t = mu ? L"Mute" : std::to_wstring(pc);
-                float tw = TextW(g, t.c_str(), &fChip), w = S(8) + S(14) + S(5) + std::max(tw, S(16)) + S(9);
-                RectF pr(rightEdge - w, y, w, S(20));
-                FillRound(g, T.subtle2, pr, S(10));
-                Glyph(g, mu ? G_MUTE : G_VOLUME, g_fIcon, T.t1, pr.X + S(8) + S(7), pr.Y + S(10));
-                Text(g, t.c_str(), &fChip, T.t1, RectF(pr.X + S(8) + S(14) + S(5), pr.Y, std::max(tw, S(16)) + S(4), pr.Height));
+                float tw = TextW(gg, t.c_str(), &fChip), pw = S(8) + S(14) + S(5) + std::max(tw, S(16)) + S(9);
+                RectF pr(rightEdge - pw, y, pw, S(22));
+                FillRound(gg, poster ? Color(41, 255, 255, 255) : T.subtle2, pr, S(11));
+                Glyph(gg, mu ? G_MUTE : G_VOLUME, g_fIcon, cMain, pr.X + S(8) + S(7), pr.Y + S(11));
+                Text(gg, t.c_str(), &fChip, cMain, RectF(pr.X + S(8) + S(14) + S(5), pr.Y, std::max(tw, S(16)) + S(4), pr.Height));
+                return pr.X - S(6);
             };
-            if (compact) volPill(W - S(12), S(3));
-            else volPill(W - S(14) - (g_fStayMs == 0 ? S(30) : 0), S(10));
-            if (!compact) {
-                cover(RectF(S(14), S(18), S(58), S(58)), S(10), true);
-                textCol(m->title, m->artist, RectF(S(84), S(36), W - S(84) - S(14), S(40)), g_fCentre);
-                float cy = S(103), x = (W - S(198)) / 2;
-                PopIconBtn(g, 1, RectF(x, cy - S(16), S(32), S(32)), "mShuf", m->shuffle && m->canShuf ? acc : T.t2, m->canShuf);
-                if (m->shuffle && m->canShuf) { SolidBrush d(acc); g.FillEllipse(&d, x + S(14), cy + S(12), S(4), S(4)); }
-                x += S(38); PopIconBtn(g, 2, RectF(x, cy - S(16), S(32), S(32)), "mPrev", T.t2, m->canPrev);
-                x += S(38);
-                { RectF pr(x + S(4), cy - S(19), S(38), S(38)); g_popHits.push_back({3, pr}); SolidBrush pb(g_popHot == 3 ? Color(255, std::min(255, acc.GetR() + 20), std::min(255, acc.GetG() + 20), std::min(255, acc.GetB() + 20)) : acc); g.FillEllipse(&pb, pr);
-                  Icon(g, playing ? "mPause" : "mPlay", S(16), Color(255, 255, 255, 255), pr.X + pr.Width / 2 + (playing ? 0 : S(1)), pr.Y + pr.Height / 2); }
-                x += S(52); PopIconBtn(g, 4, RectF(x, cy - S(16), S(32), S(32)), "mNext", T.t2, m->canNext);
-                x += S(38); PopIconBtn(g, 5, RectF(x, cy - S(16), S(32), S(32)), "mRep", m->repeat && m->canRep ? acc : T.t2, m->canRep);
-                if (m->repeat && m->canRep) { SolidBrush d(acc); g.FillEllipse(&d, x + S(14), cy + S(12), S(4), S(4)); if (m->repeat == 2) Text(g, L"1", &fChip, acc, RectF(x + S(20), cy - S(16), S(10), S(12))); }
-                if (g_fPlayer) {   // which player; a list to switch when there's more than one
-                    bool many = g_ms.s.size() > 1;
-                    float tw2 = std::min(S(60), TextW(g, m->app.c_str(), &fChip)), cw = S(4) + S(13) + S(5) + tw2 + (many ? S(16) : 0) + S(7);
-                    RectF chip(W - S(14) - cw, cy - S(10), cw, S(20));
-                    if (many) g_popHits.push_back({6, chip});
-                    FillRound(g, g_popList || (many && g_popHot == 6) ? T.subtle3 : T.subtle2, chip, S(10));
-                    static const DWORD tint[6] = {0xd9532b, 0x5865f2, 0x1a9f48, 0x2a7de1, 0xe07a10, 0x8e44ad};
-                    unsigned hsh = 0; for (wchar_t ch : m->app) hsh = hsh * 31 + ch;
-                    RectF ic(chip.X + S(3.5f), chip.Y + S(3), S(14), S(14));
-                    g_crumb = "flyout player icon"; Gdiplus::Bitmap* pic = MediaIcon(m->aumid); g_crumb = "flyout player chip";
-                    if (pic) DrawAppIcon(g, pic, ic);
-                    else { FillRound(g, Hex(tint[hsh % 6]), ic, S(3)); Font fI(g_famSemi, S(8), FontStyleBold, UnitPixel); Text(g, m->app.substr(0, 1).c_str(), &fI, Color(255, 255, 255, 255), ic, StringAlignmentCenter); }
-                    Text(g, m->app.c_str(), &fChip, g_popList || g_popHot == 6 ? T.t1 : T.t2, RectF(ic.X + S(18), chip.Y, tw2 + S(2), chip.Height));
-                    if (many) Icon(g, "chevron", S(11), T.t2, chip.X + chip.Width - S(7) - S(5.5f), chip.Y + chip.Height / 2, g_popList ? 180.f : 0.f);
+            auto closeX = [&](Graphics& gg, float right, float y) {   // Stay on screen 0: it stays until you close it
+                if (g_fStayMs != 0) return right;
+                RectF xr(right - S(22), y, S(22), S(22)); g_popHits.push_back({8, xr});
+                if (g_popHot == 8) FillRound(gg, poster ? Color(41, 255, 255, 255) : T.subtle2, xr, S(6));
+                Icon(gg, "exit", S(10), g_popHot == 8 ? cMain : cDim, xr.X + S(11), xr.Y + S(11));
+                return xr.X - S(6);
+            };
+            auto playerList = [&](Graphics& gg) {   // the players, under the chip (or over it when it sits low)
+                if (!g_popList || chipR.Width <= 0) return;
+                float rowH = S(30), lw = S(190);
+                for (auto& s2 : g_ms.s) lw = std::max(lw, std::min(S(300), S(28) + TextW(gg, (s2.app + L" · " + s2.title).c_str(), &fA)));
+                bool down = chipR.Y + chipR.Height / 2 < by + bh / 2;
+                float room = down ? by + bh - (chipR.Y + chipR.Height + S(6)) - S(6) : chipR.Y - S(6) - (by + S(6));
+                int n = (int)g_ms.s.size(), fit = std::max(1, (int)((room - S(8)) / rowH)), shown = std::min(n, fit);
+                float boxH = shown * rowH + S(8), left = std::max(bx + S(6), std::min(chipR.X + chipR.Width - lw, bx + bw - S(6) - lw));
+                RectF lb(left, down ? chipR.Y + chipR.Height + S(6) : chipR.Y - S(6) - boxH, lw, boxH);
+                FillRound(gg, Color(90, 0, 0, 0), RectF(lb.X, lb.Y + S(3), lb.Width, lb.Height + S(2)), S(9));
+                FillRound(gg, T.dark ? Color(255, 44, 44, 44) : Color(255, 251, 251, 251), lb, S(8));
+                for (int i = 0; i < shown; i++) {
+                    RectF it(lb.X + S(4), lb.Y + S(4) + i * rowH, lb.Width - S(8), rowH);
+                    g_popHits.push_back({100 + i, it});
+                    if (g_popHot == 100 + i) FillRound(gg, T.subtle2, it, S(5));
+                    bool sel = i == g_ms.cur;
+                    Text(gg, (g_ms.s[i].app + L" · " + g_ms.s[i].title).c_str(), sel ? &fLbl : &fA, sel ? acc : T.t1, RectF(it.X + S(10), it.Y, it.Width - S(14), it.Height));
                 }
-                std::wstring a0 = Mmss(pos), a1 = Mmss(m->end);
-                float tw0 = TextW(g, L"00:00", &fTime);
-                Text(g, a0.c_str(), &fTime, T.t3, RectF(S(14), S(130), tw0, S(16)));
-                Text(g, a1.c_str(), &fTime, T.t3, RectF(W - S(14) - tw0, S(130), tw0, S(16)), StringAlignmentFar);
-                if (m->canSeek || m->end > 0) bar(RectF(S(14) + tw0 + S(8), S(136), W - 2 * (S(14) + tw0 + S(8)), S(3)));
-                if (g_fStayMs == 0) {   // stays until you close it
-                    RectF xr(W - S(10) - S(22), S(8), S(22), S(22)); g_popHits.push_back({8, xr});
-                    if (g_popHot == 8) FillRound(g, T.subtle2, xr, S(6));
-                    Icon(g, "exit", S(10), g_popHot == 8 ? T.t1 : T.t3, xr.X + S(11), xr.Y + S(11));
+            };
+            auto faded = [&](RectF area, float alpha, float dy, const std::function<void(Graphics&)>& draw) {   // a layer of the island, drawn whole and then faded
+                if (alpha <= 0.01f) return;
+                size_t hits0 = g_popHits.size();
+                if (alpha >= 0.99f && fabsf(dy) < 0.5f) draw(g);
+                else {
+                    int lw = std::max(1, (int)ceilf(area.Width) + 2), lh = std::max(1, (int)ceilf(area.Height) + 2);
+                    Gdiplus::Bitmap lb(lw, lh, PixelFormat32bppPARGB);
+                    { Graphics lg(&lb); lg.SetSmoothingMode(SmoothingModeAntiAlias); lg.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); lg.SetPixelOffsetMode(PixelOffsetModeHalf);
+                      lg.TranslateTransform(-area.X + 1, -area.Y + 1); draw(lg); }
+                    ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, alpha, 0}, {0, 0, 0, 0, 1}}};
+                    ImageAttributes ia; ia.SetColorMatrix(&cm);
+                    g.DrawImage(&lb, RectF(area.X - 1, area.Y - 1 + dy, (REAL)lw, (REAL)lh), 0, 0, (REAL)lw, (REAL)lh, UnitPixel, &ia);
                 }
-                if (g_popList) {   // the players, opening upwards over the cover
-                    float rowH = S(30), lw = S(190);
-                    for (auto& s2 : g_ms.s) lw = std::max(lw, std::min(S(300), S(28) + TextW(g, (s2.app + L" · " + s2.title).c_str(), &fA)));
-                    int n = (int)g_ms.s.size(), fit = std::max(1, (int)((cy - S(10) - S(6) - S(8)) / rowH));
-                    RectF box(W - S(14) - lw, std::max(S(6), cy - S(10) - S(6) - std::min(n, fit) * rowH - S(8)), lw, std::min(n, fit) * rowH + S(8));
-                    FillRound(g, Color(90, 0, 0, 0), RectF(box.X, box.Y + S(3), box.Width, box.Height + S(2)), S(9));
-                    FillRound(g, T.dark ? Color(255, 44, 44, 44) : Color(255, 251, 251, 251), box, S(8));
-                    for (int i = 0; i < std::min(n, fit); i++) {
-                        RectF it(box.X + S(4), box.Y + S(4) + i * rowH, box.Width - S(8), rowH);
-                        g_popHits.push_back({100 + i, it});
-                        if (g_popHot == 100 + i) FillRound(g, T.subtle2, it, S(5));
-                        bool sel = i == g_ms.cur;
-                        Text(g, (g_ms.s[i].app + L" · " + g_ms.s[i].title).c_str(), sel ? &fLbl : &fA, sel ? acc : T.t1, RectF(it.X + S(10), it.Y, it.Width - S(14), it.Height));
+                if (alpha < 0.5f) g_popHits.resize(hits0);   // half gone: its buttons no longer answer
+            };
+            float pad = S(12);
+            if (lay == FL_STANDARD) {   // E: the big cover; title, artist and the player on top; all five controls and the bar beside it
+                cover(g, RectF(pad, pad, S(112), S(112)), S(POP_COVER_RAD));
+                float x0 = pad + S(112) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
+                float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8);
+                right = volPill(g, right, pad);
+                textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
+                float ww = ctlW(S(38), S(4), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(84), S(38), S(4), true);
+                timesBar(g, x0, x1, S(116));
+                playerList(g);
+            } else if (lay == FL_BIG) {   // B: the cover on the left, everything else on the right; the bar the full width underneath
+                cover(g, RectF(pad, pad, S(108), S(108)), S(POP_COVER_RAD));
+                float x0 = pad + S(108) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
+                textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
+                controls(g, x0 - S(6), S(76), S(36), S(2), true);
+                appChip(g, x0, S(98), false);
+                volPill(g, x1, S(98));
+                timesBar(g, pad, x1, S(140));
+                playerList(g);
+            } else if (lay == FL_VINYL) {   // G: the cover as a record sliding out of the left edge, turning while the song plays
+                float r = S(70), cx = S(36), cy = H / 2;
+                for (int i = 3; i >= 1; i--) { SolidBrush sh(Color((BYTE)(22 / i), 0, 0, 0)); g.FillEllipse(&sh, cx - r - S(2) * i, cy - r + S(6) - S(2) * i, 2 * (r + S(2) * i), 2 * (r + S(2) * i)); }
+                int key = (int)lroundf(r * 10);
+                if (!g_popDiscBmp || g_popDiscK != key) {   // the grooves, drawn once per size
+                    delete g_popDiscBmp; int d = (int)ceilf(2 * r) + 2; g_popDiscBmp = new Gdiplus::Bitmap(d, d, PixelFormat32bppPARGB); g_popDiscK = key;
+                    Graphics dg(g_popDiscBmp); dg.SetSmoothingMode(SmoothingModeAntiAlias); dg.SetPixelOffsetMode(PixelOffsetModeHalf);
+                    float c0 = d / 2.f; int i = 0;
+                    for (float rr = r; rr > r * 0.38f; rr -= S(2), i++) { SolidBrush gb(i % 2 ? Color(255, 31, 31, 31) : Color(255, 22, 22, 22)); dg.FillEllipse(&gb, c0 - rr, c0 - rr, 2 * rr, 2 * rr); }
+                }
+                g.DrawImage(g_popDiscBmp, RectF(cx - g_popDiscBmp->GetWidth() / 2.f, cy - g_popDiscBmp->GetHeight() / 2.f, (REAL)g_popDiscBmp->GetWidth(), (REAL)g_popDiscBmp->GetHeight()));
+                {   // the label: the cover, turning once every 6 seconds of play
+                    float lr = r * 0.4f; GraphicsState st = g.Save();
+                    g.TranslateTransform(cx, cy); g.RotateTransform(fmodf(g_popClock / 6.f, 1.f) * 360.f);
+                    GraphicsPath lp; lp.AddEllipse(-lr, -lr, 2 * lr, 2 * lr);
+                    if (g_cover) { TextureBrush tb(g_cover); tb.TranslateTransform(-lr, -lr); tb.ScaleTransform(2 * lr / g_cover->GetWidth(), 2 * lr / g_cover->GetHeight()); g.FillPath(&tb, &lp); }
+                    else { LinearGradientBrush lb2(PointF(-lr, -lr), PointF(lr, lr), acc, WithAlpha(acc, 140)); g.FillPath(&lb2, &lp); }
+                    g.Restore(st);
+                    SolidBrush hole(Color(255, 11, 11, 11)); g.FillEllipse(&hole, cx - S(4), cy - S(4), S(8), S(8));
+                }
+                float x0 = S(122), x1 = W - pad, right = closeX(g, x1, pad);
+                float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8);
+                right = volPill(g, right, pad);
+                textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
+                float ww = ctlW(S(36), S(8), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(79), S(36), S(8), true);
+                timesBar(g, x0, x1, S(116));
+                playerList(g);
+            } else if (lay == FL_POSTER) {   // F: white words and controls on the blurred cover
+                float x1 = W - pad, right = closeX(g, x1, pad);
+                volPill(g, right, pad);
+                appChip(g, pad, pad, false);
+                textCol(g, m->title, m->artist, RectF(pad, S(43), W - 2 * pad, S(44)), g_fCentre, &fBig, cMain, cSub);
+                float ww = ctlW(S(40), S(16), true); controls(g, (W - ww) / 2, S(112), S(40), S(16), true);
+                timesBar(g, pad, x1, S(150));
+                playerList(g);
+            } else if (lay == FL_SLIM) {   // C: one slim row; the bar along the bottom edge
+                cover(g, RectF(S(10), S(10), S(46), S(46)), S(POP_COVER_RAD));
+                float x1 = W - S(14), right = closeX(g, x1, S(22));
+                float ww = ctlW(S(34), S(2), false), xc = right - ww; controls(g, xc, S(33), S(34), S(2), false);
+                right = volPill(g, xc - S(8), S(22));
+                textCol(g, m->title, m->artist, RectF(S(68), S(14), right - S(68), S(40)), false);
+                if (m->end > 0) bar(g, RectF(0, H - S(3), W, S(3)), true);
+            } else if (island) {
+                float k = g_isK, restA = std::max(0.f, std::min(1.f, 1 - k / 0.35f)), openA = std::max(0.f, std::min(1.f, (k - 0.4f) / 0.5f));
+                bool fromBottom = g_fPos < 3;
+                auto lerp = [&](float a, float b) { return a + (b - a) * k; };
+                {   // the cover: a small circle in the pill, the big square opened
+                    float cs = lerp(S(40), S(112)), in = lerp(S(8), S(12));
+                    RectF cr(bx + in, fromBottom ? by + bh - in - cs : by + in, cs, cs);
+                    cover(g, cr, lerp(cs / 2, S(POP_COVER_RAD)));
+                    if (!playing && restA > 0.01f) {   // paused: the cover darkens and shows a pause sign
+                        GraphicsPath cp; cp.AddEllipse(cr); SolidBrush dk(Color((BYTE)(115 * restA), 0, 0, 0)); g.FillPath(&dk, &cp);
+                        Icon(g, "mPause", S(16), Color((BYTE)(255 * restA), 255, 255, 255), cr.X + cr.Width / 2, cr.Y + cr.Height / 2);
                     }
                 }
-            } else {   // compact: one slim row
-                cover(RectF(S(12), S(10), S(44), S(44)), S(8), false);
-                float cx0 = W - S(12) - S(106);
-                textCol(m->title, m->artist, RectF(S(66), S(13), cx0 - S(66) - S(10), S(40)), false);
-                float cy = S(32), x = cx0;
-                PopIconBtn(g, 2, RectF(x, cy - S(16), S(32), S(32)), "mPrev", T.t2, m->canPrev);
-                x += S(36);
-                { RectF pr(x, cy - S(17), S(34), S(34)); g_popHits.push_back({3, pr}); SolidBrush pb(acc); g.FillEllipse(&pb, pr); Icon(g, playing ? "mPause" : "mPlay", S(15), Color(255, 255, 255, 255), pr.X + pr.Width / 2 + (playing ? 0 : S(1)), pr.Y + pr.Height / 2); }
-                x += S(38); PopIconBtn(g, 4, RectF(x, cy - S(16), S(32), S(32)), "mNext", T.t2, m->canNext);
-                if (m->end > 0) bar(RectF(S(12), H - S(7) - S(2), W - S(24), S(3)));
+                RectF rest(bx + S(60), fromBottom ? by + bh - S(56) : by, std::max(S(10), bw - S(70)), S(56));
+                faded(rest, restA, 0, [&](Graphics& gg) {   // the pill: the title gliding past, and the icon of the app playing
+                    float cy = rest.Y + S(28), sx = rest.X + rest.Width - S(36);
+                    FillRound(gg, T.subtle2, RectF(sx, cy - S(18), S(36), S(36)), S(18));
+                    appIcon(gg, RectF(sx + S(10), cy - S(8), S(16), S(16)));
+                    float right = volPill(gg, sx - S(10), cy - S(11)) - S(2);
+                    float tw = right - rest.X; if (tw < S(20)) return;
+                    std::wstring mk = m->title + (T.dark ? L"|d" : L"|l") + std::to_wstring((int)S(100));
+                    if (!g_popMqBmp || g_popMqK != mk) {   // the title, drawn once
+                        delete g_popMqBmp; g_popMqK = mk;
+                        float full = TextW(gg, m->title.c_str(), &fMq) + S(4);
+                        g_popMqBmp = new Gdiplus::Bitmap(std::max(1, (int)ceilf(full)), (int)ceilf(S(20)), PixelFormat32bppPARGB);
+                        Graphics tg(g_popMqBmp); tg.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+                        SolidBrush tb(T.t1); StringFormat sf; sf.SetFormatFlags(StringFormatFlagsNoWrap); sf.SetLineAlignment(StringAlignmentCenter);
+                        tg.DrawString(m->title.c_str(), -1, &fMq, RectF(0, 0, full + S(10), S(20)), &sf, &tb);
+                    }
+                    float full = (float)g_popMqBmp->GetWidth(), off = 0;
+                    bool over = full > tw;
+                    if (over) {   // too long: it rests, glides to its end, rests, and starts again (9 s)
+                        float ph = fmodf(g_popClock, 9.f) / 9.f, u = ph < .15f ? 0.f : ph > .85f ? 1.f : (ph - .15f) / .7f;
+                        u = u * u * (3 - 2 * u); off = (full - tw * 0.82f) * u;
+                    }
+                    int vw = std::max(1, (int)ceilf(tw)), vh = (int)g_popMqBmp->GetHeight();
+                    Gdiplus::Bitmap vb(vw, vh, PixelFormat32bppPARGB);
+                    { Graphics vg(&vb); vg.DrawImage(g_popMqBmp, RectF(-off, 0, full, (REAL)vh), 0, 0, full, (REAL)vh, UnitPixel); }
+                    if (over) {   // and fades out toward its right end
+                        BitmapData bd; Rect lr(0, 0, vw, vh);
+                        if (vb.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+                            int f0 = (int)(vw * 0.82f);
+                            for (int y = 0; y < vh; y++) { UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+                                for (int x = f0; x < vw; x++) { float mm = 1 - (x - f0 + 0.5f) / std::max(1, vw - f0); UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
+                            vb.UnlockBits(&bd);
+                        }
+                    }
+                    gg.DrawImage(&vb, RectF(rest.X, cy - vh / 2.f, (REAL)vw, (REAL)vh));
+                });
+                RectF open(bx + S(138), fromBottom ? by + bh - S(12) - S(112) : by + S(12), S(230), S(112));
+                faded(open, openA, (1 - openA) * S(8), [&](Graphics& gg) {   // opened: the standard flyout's right side, laid out once in its final place
+                    float x0 = open.X, x1 = open.X + open.Width, right = closeX(gg, x1, open.Y);
+                    float cw = appChip(gg, right, open.Y, true); if (cw > 0) right -= cw + S(8);
+                    right = volPill(gg, right, open.Y);
+                    textCol(gg, m->title, m->artist, RectF(x0, open.Y - S(1), right - x0, S(40)), g_fCentre);
+                    std::wstring tm = Mmss(pos) + L" / " + Mmss(m->end);
+                    Font fTm(g_famText, S(11.5f), FontStyleRegular, UnitPixel);
+                    Text(gg, tm.c_str(), &fTm, T.t3, RectF(x0, open.Y + S(44), x1 - x0, S(16)), g_fCentre ? StringAlignmentCenter : StringAlignmentNear);
+                    float ww = ctlW(S(38), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(112) - S(19), S(38), S(4), true);
+                    playerList(gg);
+                });
+                {   // the progress: the bottom edge lit in the cover's colour up to the current spot, brightest there, with a soft glow above it
+                    float edgeA = (!playing && k < 0.5f) ? .45f : 1.f;
+                    int rh = (int)ceilf(S(28)), rw = (int)ceilf(bw) + 2;
+                    Gdiplus::Bitmap rb(rw, rh, PixelFormat32bppPARGB);
+                    {
+                        Graphics rg(&rb); rg.SetSmoothingMode(SmoothingModeAntiAlias); rg.SetPixelOffsetMode(PixelOffsetModeHalf);
+                        rg.TranslateTransform(-bx + 1, -(by + bh - rh));
+                        GraphicsPath rp; AddRound(rp, RectF(bx + S(1), by + S(1), bw - S(2), bh - S(2)), std::max(1.f, rad - S(1)));
+                        float px = bw * frac, e = 0.0005f;
+                        float p1 = std::max(e, std::min(1 - 4 * e, (px - S(30)) / bw)), p2 = std::max(p1 + e, std::min(1 - 3 * e, (px - S(2)) / bw)), p3 = std::max(p2 + e, std::min(1 - 2 * e, (px + S(10)) / bw));
+                        auto mix = [&](Color a, Color b, float t) { return Color((BYTE)(a.GetA() + (b.GetA() - a.GetA()) * t), (BYTE)(a.GetR() + (b.GetR() - a.GetR()) * t), (BYTE)(a.GetG() + (b.GetG() - a.GetG()) * t), (BYTE)(a.GetB() + (b.GetB() - a.GetB()) * t)); };
+                        Color cs[5] = {WithAlpha(acc, 140), acc, mix(acc, Color(255, 255, 255, 255), .7f), Color(15, 255, 255, 255), Color(15, 255, 255, 255)};
+                        REAL ps[5] = {0, p1, p2, p3, 1};
+                        LinearGradientBrush lg(PointF(bx - 1, 0), PointF(bx + bw + 1, 0), cs[0], cs[4]); lg.SetInterpolationColors(cs, ps, 5);
+                        Pen pen(&lg, S(2)); rg.DrawPath(&pen, &rp);
+                    }
+                    {   // fades out upward, so only the bottom of the edge shows
+                        BitmapData bd; Rect lr(0, 0, rw, rh);
+                        if (rb.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+                            for (int y = 0; y < rh; y++) { float up = 1 - (y + 0.5f) / rh, mm = up <= .45f ? 1.f : std::max(0.f, 1 - (up - .45f) / .55f);
+                                if (mm >= 1) continue; UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+                                for (int x = 0; x < rw; x++) { UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
+                            rb.UnlockBits(&bd);
+                        }
+                    }
+                    ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, edgeA, 0}, {0, 0, 0, 0, 1}}};
+                    ImageAttributes ia; ia.SetColorMatrix(&cm);
+                    g.DrawImage(&rb, RectF(bx - 1, by + bh - rh, (REAL)rw, (REAL)rh), 0, 0, (REAL)rw, (REAL)rh, UnitPixel, &ia);
+                    float hx = bx + bw * frac, ga;
+                    if (g_fGlow == 3) { float lv = 0; for (int q = 0; q < 8; q++) lv += LvBar(q, 8); lv /= 8; ga = std::min(1.f, .25f + lv * .8f); }
+                    else ga = .4f + .45f * (0.5f + 0.5f * sinf(g_popClock * 6.2832f / 2.8f));   // breathes while the song plays
+                    ga *= edgeA;
+                    auto blob = [&](float cx, float wdt, float hgt, Color c) {   // a soft oval of light sitting on the bottom edge
+                        GraphicsPath ep; ep.AddEllipse(cx - wdt / 2, by + bh - hgt / 2, wdt, hgt);
+                        PathGradientBrush pg(&ep); pg.SetCenterColor(c); Color sc(0, c.GetR(), c.GetG(), c.GetB()); int one = 1; pg.SetSurroundColors(&sc, &one);
+                        g.FillPath(&pg, &ep);
+                    };
+                    blob(hx - S(40), S(120), S(24), Color((BYTE)(110 * ga), acc.GetR(), acc.GetG(), acc.GetB()));
+                    Color hot((BYTE)(170 * ga), (BYTE)((acc.GetR() + 255 * 2) / 3), (BYTE)((acc.GetG() + 255 * 2) / 3), (BYTE)((acc.GetB() + 255 * 2) / 3));
+                    blob(hx - S(4), S(40), S(18), hot);
+                    if (openA > 0.5f) g_popHits.push_back({7, RectF(bx - S(4), by + bh - S(10), bw + S(8), S(10))});   // opened: click or drag along the edge to move in the song
+                }
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22)); SolidBrush nb(acc); g.FillEllipse(&nb, nx);
@@ -5555,8 +5802,8 @@ static void PaintPop(HDC hdc) {
             float lw = TextW(g, L"Up next", &fLbl);
             Text(g, L"Up next", &fLbl, T.t2, RectF(S(44), 0, lw + S(4), H));
             float cx = S(44) + lw + S(13);
-            cover(RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(7), false);
-            textCol(m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false);
+            cover(g, RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(POP_COVER_RAD));
+            textCol(g, m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false);
         } else if (g_popKind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
             float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
             bool still = g_fAnimMs == 0;
@@ -5592,8 +5839,23 @@ static void PaintPop(HDC hdc) {
             Color bc(lerp(from.GetA(), to.GetA()), lerp(from.GetR(), to.GetR()), lerp(from.GetG(), to.GetG()), lerp(from.GetB(), to.GetB()));
             FillRound(g, bc, RectF(tx + (tw - bwv) / 2, ty + S(21), bwv, S(3)), S(1.5f));
         }
+        g.ResetClip();
+        {   // a hairline round the edge
+            GraphicsPath bp; AddRound(bp, RectF(box.X + S(.5f), box.Y + S(.5f), box.Width - S(1), box.Height - S(1)), std::max(1.f, rad - S(.5f)));
+            Pen bpen(T.dark ? Color(26, 255, 255, 255) : Color(22, 0, 0, 0), S(1)); g.DrawPath(&bpen, &bp);
+        }
     }
-    BitBlt(hdc, 0, 0, w, h, mdc, 0, 0, SRCCOPY);
+    PopShapeMask((BYTE*)bits, w, h, box, rad);
+    if (g_popGlass) {   // Glass: the blur behind takes the same shape (a window region; its edge can't be antialiased)
+        RECT k = {(LONG)lroundf(box.X), (LONG)lroundf(box.Y), (LONG)lroundf(box.X + box.Width), (LONG)lroundf(box.Y + box.Height)}; int rr = (int)lroundf(rad * 2);
+        if (memcmp(&k, &g_popRgnK, sizeof k) != 0 || rr != g_popRgnR) { g_popRgnK = k; g_popRgnR = rr; SetWindowRgn(g_pop, CreateRoundRectRgn(k.left, k.top, k.right + 1, k.bottom + 1, rr, rr), FALSE); }
+    }
+}
+static void PaintPop(HDC hdc) {   // Glass: drawn on WM_PAINT (the blur behind needs an ordinary window); Solid goes through PopRedraw
+    PopRender(hdc);
+    if (!g_cvPop.dib) return;
+    HDC mdc = CreateCompatibleDC(hdc); HGDIOBJ old = SelectObject(mdc, g_cvPop.dib);
+    BitBlt(hdc, 0, 0, g_cvPop.w, g_cvPop.h, mdc, 0, 0, SRCCOPY);
     SelectObject(mdc, old); DeleteDC(mdc);
 }
 static bool FullscreenBusy() {   // a game, a presentation or a full-screen app is in front: no flyouts
@@ -5621,13 +5883,34 @@ static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' 
 static int PopFixedLift() {   // bottom flyouts rest a fixed distance up, clear of where Windows' own volume bar appears
     return (int)std::max<long>(0, g_popAt.y + g_popH - (g_popWa.bottom - (int)S(84)));
 }
+// Solid: the flyout is a layered window drawn with its own see-through pixels (UpdateLayeredWindow), so its corners can be any shape and the
+// island can grow inside a window that never changes size; see-through pixels let clicks pass. Glass keeps an ordinary window (the blur needs it).
+static POINT g_popCur{}; static float g_popFade = 1;
+static void PopULW() {
+    if (!g_cvPop.dib || !g_pop) return;
+    HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvPop.dib);
+    POINT dst = g_popCur, src = {0, 0}; SIZE sz = {g_cvPop.w, g_cvPop.h};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_popFade))), AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_pop, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+}
+static void PopRedraw() {   // the flyout's picture changed
+    if (!g_pop || !g_popShown) return;
+    if (g_popGlass) { PopRedraw(); return; }
+    HDC dc = GetDC(g_pop); PopRender(dc); ReleaseDC(g_pop, dc);
+    PopULW();
+}
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
-    SetWindowPos(g_pop, HWND_TOPMOST, g_popAt.x + dx, g_popAt.y + dy - g_popLift, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
-    if (!g_popGlass) SetLayeredWindowAttributes(g_pop, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, k))), LWA_ALPHA);
+    g_popCur = POINT{g_popAt.x + dx, g_popAt.y + dy - g_popLift}; g_popFade = k;
+    if (g_popGlass) SetWindowPos(g_pop, HWND_TOPMOST, g_popCur.x, g_popCur.y, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
+    else {
+        SetWindowPos(g_pop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
+    }
 }
 static void PopTimer() {
-    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 ? 8 : PopAnimatedGlow() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
+    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -5635,7 +5918,7 @@ static void PopEnd() {   // gone: let go of what only the flyout needed
     if (g_tbp) { timeEndPeriod(1); g_tbp = false; }
     KLog(L"FLY", L"gone kind=%d", g_popKind);
     ShowWindow(g_pop, SW_HIDE);
-    g_popShown = false; g_popDir = 0; g_popList = false; g_popHot = -1; g_popDrag = -1; g_popTry = false;
+    g_popShown = false; g_popDir = 0; g_popList = false; g_popHot = -1; g_popDrag = -1; g_popTry = false; g_popHover = false;
     if (g_popLv) { g_popLv = false; LevelsStop(); }
     CanvasFree(g_cvPop);
 }
@@ -5657,20 +5940,33 @@ static void PopApplyStyle() {
     if (lastWnd == g_pop && lastKey == key) return;   // nothing about the look changed since the last time
     lastWnd = g_pop; lastKey = key;
     LONG ex = GetWindowLongW(g_pop, GWL_EXSTYLE);
-    LONG want = wantGlass ? (ex & ~WS_EX_LAYERED) : (ex | WS_EX_LAYERED);
-    if (want != ex) SetWindowLongW(g_pop, GWL_EXSTYLE, want);
+    if (wantGlass && (ex & WS_EX_LAYERED)) { ex &= ~WS_EX_LAYERED; SetWindowLongW(g_pop, GWL_EXSTYLE, ex); }
     int none = 1; DwmSetWindowAttribute(g_pop, 38, &none, sizeof(none));
     g_popGlass = wantGlass && SetAccent(g_pop, 4, T.dark ? 0xA8141414 : 0x98F3F3F3);
-    if (!g_popGlass) SetAccent(g_pop, 0, 0);
+    if (!g_popGlass) {   // Solid (or Glass that Windows refused): see-through pixels, any shape
+        SetAccent(g_pop, 0, 0);
+        SetWindowRgn(g_pop, nullptr, FALSE); g_popRgnK = RECT{}; g_popRgnR = -1;
+        if (!(ex & WS_EX_LAYERED)) SetWindowLongW(g_pop, GWL_EXSTYLE, ex | WS_EX_LAYERED);
+    }
     MARGINS mg = g_popGlass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pop, 20, &dark, sizeof(dark));
-    DWORD pref = 2; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));
+    DWORD pref = 1; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));   // Knob shapes it itself (Windows only rounds by 8 px)
     COLORREF bc = 0xFFFFFFFE; DwmSetWindowAttribute(g_pop, 34, &bc, sizeof(bc));
 }
 static void PopShow(int kind) {
     g_crumb = "PopShow";
     if ((kind == POP_MEDIA || kind == POP_NEXT) && !MediaCur() && !g_popTry) return;
     if (FullscreenBusy()) return;
+#ifdef KNOB_DEMO
+    if (g_demo && !g_cover) {   // demo: a cover like the design's, so the layouts can be compared side by side
+        g_cover = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB); g_coverGen++;
+        { Graphics cg(g_cover); cg.SetSmoothingMode(SmoothingModeAntiAlias);
+          LinearGradientBrush lb(PointF(0, 0), PointF(128, 128), Color(255, 0x1c, 0x24, 0x33), Color(255, 0xe8, 0x94, 0x4f)); Color cs[3] = {Color(255, 0x1c, 0x24, 0x33), Color(255, 0xb8, 0x57, 0x3a), Color(255, 0xe8, 0x94, 0x4f)}; REAL ps[3] = {0, .65f, 1}; lb.SetInterpolationColors(cs, ps, 3); cg.FillRectangle(&lb, 0, 0, 128, 128);
+          auto spot = [&](float x, float y, float r, Color c) { GraphicsPath p; p.AddEllipse(x - r, y - r, 2 * r, 2 * r); PathGradientBrush pg(&p); pg.SetCenterColor(c); Color o(0, c.GetR(), c.GetG(), c.GetB()); int n = 1; pg.SetSurroundColors(&o, &n); cg.FillPath(&pg, &p); };
+          spot(38, 32, 48, Color(255, 0xf7, 0xc2, 0x7a)); spot(96, 90, 40, Color(200, 0x7a, 0x2e, 0x2e)); }
+        CoverColours(); BuildGlows();
+    }
+#endif
     if (!g_pop) {
         WNDCLASSW wc = {}; wc.lpfnWndProc = PopProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobPop"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
         RegisterClassW(&wc);
@@ -5689,7 +5985,7 @@ static void PopShow(int kind) {
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(380), hh = 0;
-    if (kind == POP_MEDIA) hh = (int)S(g_fLayout ? 68 : 158);
+    if (kind == POP_MEDIA) { static const int lh[6] = {136, 160, 136, 136, 170, 70}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(52);
     else {
         int k = std::max(0, std::min(3, g_popLockKey));
@@ -5705,11 +6001,12 @@ static void PopShow(int kind) {
     int y = top ? wa.top + mH : wa.bottom - mB - hh;
     g_popAt = POINT{x, y}; g_popSlide = (int)S(20) * (top ? -1 : 1);
     g_popBottom = !top; g_popWa = wa;
+    if (!wasShown) { g_isK = 0; g_isLast = 0; }
     if (!wasShown) { g_popLift = g_popLiftTo = 0; g_popOsdSeen = false; if (g_popBottom) g_popLift = g_popLiftTo = PopFixedLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
     KLog(L"FLY", L"show kind=%d %s size=%dx%d at=%d,%d lift=%d pos=%d screen=%d work=%ld..%ld dpi=%u", kind, wasShown ? (sameKind ? L"refresh" : L"swap") : L"new", w, hh, x, y, g_popLift, g_fPos, g_fScreen, wa.top, wa.bottom, dx);
-    if (kind == POP_MEDIA && g_fGlow == 4 && !g_popLv) { g_popLv = true; LevelsStart(); }
-    if ((kind != POP_MEDIA || g_fGlow != 4) && g_popLv) { g_popLv = false; LevelsStop(); }
+    if (kind == POP_MEDIA && g_fGlow == 3 && g_fLayout != FL_POSTER && !g_popLv) { g_popLv = true; LevelsStart(); }
+    if ((kind != POP_MEDIA || g_fGlow != 3 || g_fLayout == FL_POSTER) && g_popLv) { g_popLv = false; LevelsStop(); }
     PopArm();
     if (wasShown) { if (g_popDir == 0) PopPlace(true, 1); }
     else {
@@ -5719,7 +6016,7 @@ static void PopShow(int kind) {
         ShowWindow(g_pop, SW_SHOWNOACTIVATE);
     }
     PopTimer();
-    InvalidateRect(g_pop, nullptr, FALSE);
+    PopRedraw();
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
     if (!g_popMedia || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) {   // Settings open behind another window doesn't stop it
@@ -5740,11 +6037,11 @@ static void PopLockKey(int k, bool on) {   // a lock key changed: show the old s
 static void PopClick(int id) {
     MSess* m = MediaCur();
     if (id == 8) { PopHide(); return; }
-    if (id == 6) { g_popList = !g_popList; InvalidateRect(g_pop, nullptr, FALSE); return; }
+    if (id == 6) { g_popList = !g_popList; PopRedraw(); return; }
     if (id >= 100) {   // picked a player: it stays the one shown until you pick another or it closes
         int i = id - 100;
         if (i < (int)g_ms.s.size()) { EnterCriticalSection(&g_mcs); g_mediaPick = g_ms.s[i].aumid; LeaveCriticalSection(&g_mcs); g_ms.cur = i; MediaRefresh(); }
-        g_popList = false; InvalidateRect(g_pop, nullptr, FALSE); return;
+        g_popList = false; PopRedraw(); return;
     }
     g_popList = false;
     if (!m) return;
@@ -5753,12 +6050,13 @@ static void PopClick(int id) {
     if (id == 4) MediaCmd(MCMD_NEXT);
     if (id == 1) { m->shuffle = !m->shuffle; MediaCmd(MCMD_SHUFFLE, m->shuffle); }
     if (id == 5) { m->repeat = (m->repeat + 1) % 3; MediaCmd(MCMD_REPEAT, m->repeat == 1 ? 2 : m->repeat == 2 ? 1 : 0); }
-    InvalidateRect(g_pop, nullptr, FALSE);
+    PopRedraw();
 }
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); DWORD t0 = GetTickCount(); PaintPop(dc); DWORD dt = GetTickCount() - t0; if (dt > 30) KLog(L"FLY", L"slow paint: %lu ms (kind %d)", dt, g_popKind); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); DWORD t0 = GetTickCount(); if (g_popGlass) PaintPop(dc);   // Solid draws through PopRedraw, not here
+        DWORD dt = GetTickCount() - t0; if (dt > 30) KLog(L"FLY", L"slow paint: %lu ms (kind %d)", dt, g_popKind); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_TIMER: {
         DWORD now = GetTickCount();
@@ -5777,33 +6075,33 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         PopTimer();
-        if (g_popDir == 0 || PopAnimatedGlow() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) InvalidateRect(h, nullptr, FALSE);   // sliding in or out only moves the window: its picture is already there
+        if (g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
     case WM_MOUSEMOVE: {
         float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
-        if (!g_popHover) { g_popHover = true; TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, h, 0}; TrackMouseEvent(&tme); }
+        if (!g_popHover) { g_popHover = true; TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, h, 0}; TrackMouseEvent(&tme); if (PopIsland()) { PopTimer(); PopRedraw(); } }   // the island opens
         if (g_popDrag == 7) {
             for (auto& ht : g_popHits) if (ht.first == 7) { RectF r = ht.second; g_popSeek = std::max(0.f, std::min(1.f, (x - r.X - S(4)) / (r.Width - S(8)))); }
-            InvalidateRect(h, nullptr, FALSE); return 0;
+            PopRedraw(); return 0;
         }
         int hot = -1; for (auto& ht : g_popHits) if (InRect(ht.second, x, y)) hot = ht.first;
-        if (hot != g_popHot) { g_popHot = hot; InvalidateRect(h, nullptr, FALSE); }
+        if (hot != g_popHot) { g_popHot = hot; PopRedraw(); }
         return 0;
     }
     case WM_MOUSELEAVE:
         g_popHover = false; g_popHot = -1;
         if (g_popHideAt) g_popHideAt = std::max(g_popHideAt, GetTickCount() + 1200);   // a moment more after the mouse leaves
-        InvalidateRect(h, nullptr, FALSE);
+        PopTimer(); PopRedraw();
         return 0;
     case WM_LBUTTONDOWN: {
         float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
         int hit = -1; for (auto& ht : g_popHits) if (InRect(ht.second, x, y)) hit = ht.first;
         if (hit == 7) {   // drag the progress bar to move in the song
             for (auto& ht : g_popHits) if (ht.first == 7) { RectF r = ht.second; g_popSeek = std::max(0.f, std::min(1.f, (x - r.X - S(4)) / (r.Width - S(8)))); }
-            g_popDrag = 7; SetCapture(h); PopTimer(); InvalidateRect(h, nullptr, FALSE); return 0;
+            g_popDrag = 7; SetCapture(h); PopTimer(); PopRedraw(); return 0;
         }
-        if (hit < 0) { if (g_popList) { g_popList = false; InvalidateRect(h, nullptr, FALSE); } return 0; }
+        if (hit < 0) { if (g_popList) { g_popList = false; PopRedraw(); } return 0; }
         PopClick(hit);
         return 0;
     }
@@ -5815,7 +6113,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 MediaCmd(MCMD_SEEK, (LPARAM)(p + m->start));
                 FILETIME ft; GetSystemTimeAsFileTime(&ft); m->pos = p; m->updated = ((INT64)ft.dwHighDateTime << 32) | ft.dwLowDateTime;   // stays where you let go
             }
-            InvalidateRect(h, nullptr, FALSE);
+            PopRedraw();
         }
         return 0;
     case WM_CAPTURECHANGED: if (g_popDrag >= 0 && (HWND)lp != h) g_popDrag = -1; return 0;
@@ -5838,7 +6136,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
     if (g_ckNow && g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
     if (why == 2 && g_popNext) PopShow(POP_NEXT);
-    if (g_popShown && g_pop) { if (!MediaCur() && g_popKind != POP_LOCK && !g_popTry) PopHide(); else InvalidateRect(g_pop, nullptr, FALSE); }
+    if (g_popShown && g_pop) { if (!MediaCur() && g_popKind != POP_LOCK && !g_popTry) PopHide(); else PopRedraw(); }
 }
 static void FlyoutKeysSync();   // listen to the keyboard only while a flyout that needs it is on
 
@@ -8228,9 +8526,9 @@ static void PaintSettings(HDC hdc) {
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
             snote(L"Solid or Glass and light or dark follow Settings \u203A Appearance.");
             h4(L"Media");
-            ddCard(14, L"Layout", L"Compact is one slim row: cover, title and play controls", {L"Standard", L"Compact"}, g_fLayout, -1);
-            ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Edge light", L"Pulse with the music"}, g_fGlow, -1);
-            if (g_fLayout == 0) {
+            ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"The blurred cover fills the flyout" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Standard", L"Big cover", L"Island", L"Vinyl", L"Poster", L"Slim"}, g_fLayout, -1);
+            if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music"}, g_fGlow, -1);
+            if (g_fLayout != 5) {
                 switchCard(24, L"Centre the title and artist", L"", g_fCentre);
                 switchCard(25, L"Show the player", L"Its name, and a list to switch when more than one is playing", g_fPlayer);
             }
@@ -8869,7 +9167,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (c && m && m->key == c->aumid + L"|" + c->title + L"|" + c->artist && g_coverOnline) {
             delete g_cover; g_coverGen++; g_cover = m->bmp; m->bmp = nullptr; CoverColours(); BuildGlows();
             if (g_party) PartyInfoBitmap();
-            if (g_popShown && g_pop) InvalidateRect(g_pop, nullptr, FALSE);
+            if (g_popShown && g_pop) PopRedraw();
         }
         if (m) { delete m->bmp; delete m; }
         return 0;
@@ -9300,7 +9598,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
             LoadTheme(); ApplyStyle(); UpdateTrayIcon(); AllowDarkMenus();
             if (g_cover) { CoverColours(); BuildGlows(); }
-            if (g_pop && g_popShown) { PopApplyStyle(); InvalidateRect(g_pop, nullptr, FALSE); }
+            if (g_pop && g_popShown) { PopApplyStyle(); PopRedraw(); }
             if (g_set) { BuildSettingsTheme(); ApplySettingsStyle(); }
         }
         return 0;
