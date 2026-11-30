@@ -6768,9 +6768,11 @@ static FontFamily* CkFam(int* style, float* stroke) {   // family, style and an 
     }
     *style = it->second.st; *stroke = it->second.sk; return it->second.f;
 }
-static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool preview) {   // the whole black screen: picture, clock, what's playing. Also drawn small for the preview in Settings
+static float g_scPsx = 0, g_scPsy = 0, g_scLev = 1, g_scPipPs = 0;   // what the full-size scene last used, so the graphics card draws the pictures the same way
+static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool preview, int layer = 0) {   // the whole black screen: picture, clock, what's playing. Also drawn small for the preview in Settings.
+    // layer 1: everything but the two pictures, on a see-through background (the preview's graphics card draws the pictures under and over it)
     {
-        g.Clear(Color(255, 0, 0, 0)); g.SetTextRenderingHint(preview ? TextRenderingHintAntiAlias : TextRenderingHintAntiAliasGridFit); g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.Clear(layer ? Color(0, 0, 0, 0) : Color(255, 0, 0, 0)); g.SetTextRenderingHint(preview ? TextRenderingHintAntiAlias : TextRenderingHintAntiAliasGridFit); g.SetSmoothingMode(SmoothingModeAntiAlias);
         static FontFamily* thin = nullptr; if (!thin) thin = PickFamily({L"Segoe UI Variable Display Light", L"Segoe UI Light", L"Segoe UI"});
         static FontFamily* semi = nullptr; if (!semi) semi = PickFamily({L"Segoe UI Variable Display Semibold", L"Segoe UI Semibold", L"Segoe UI"});
         float lv = g_ckBright / 100.f, lev = lv < 0.5f ? 0.36f + 0.26f * lv * 2 : 0.62f + 0.28f * (lv - 0.5f) * 2;   // anywhere from dim to bright; the old three steps are 0, 50 and 100
@@ -6787,6 +6789,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         float wx = ((seed % 97) / 48.f - 1) * w * dk, wy = (((seed / 97) % 97) / 48.f - 1) * hh * dk;
         float psx = 0, psy = 0;   // pixel shift: a slow Lissajous path, whole pixels, never more than ~0.6% of the width, so no stroke stays on the same pixels
         if (g_ckShift && !preview) PixelShiftAt((float)w, psx, psy);
+        if (!preview) { g_scPsx = psx; g_scPsy = psy; g_scLev = lev; }
         float dx = w * (gridX[gp] - 0.5f) + wx + psx, dy = hh * (gridY[gp] - 0.5f) + wy + psy;
         bool moving = !preview && PvGesturing(), lowPics = preview || moving;   // while a picture moves in the preview, the small copies keep it smooth
         Gdiplus::Bitmap* picF = lowPics ? ClockPicLow(0) : ClockPic(0), *picS = lowPics ? ClockPicLow(1) : ClockPic(1);
@@ -6797,8 +6800,8 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
             if (d.Width >= w) d.X = std::max(w - d.Width, std::min(0.f, d.X + psx)); else d.X += psx;
             if (d.Height >= hh) d.Y = std::max(hh - d.Height, std::min(0.f, d.Y + psy)); else d.Y += psy;
             if (!preview) { g_scPw[0] = pw; g_scPh[0] = ph; }   // (only the full-size preview: Settings' small copy must not move where a click lands)
-            DrawDimmed(g, picF, d, 0.05f + g_picDim / 100.f * 0.55f);
-            if (!preview && g_pvEdit == 1) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawRectangle(&op, d.X, d.Y, d.Width, d.Height); }
+            if (!layer) DrawDimmed(g, picF, d, 0.05f + g_picDim / 100.f * 0.55f);
+            if (!layer && !preview && g_pvEdit == 1) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawRectangle(&op, d.X, d.Y, d.Width, d.Height); }
         }
         float szv = g_ckSize / 100.f, sz = szv < 0.5f ? 0.7f + 0.3f * szv * 2 : 1.f + 0.35f * (szv - 0.5f) * 2;
         float big = std::max(64.f * g_scale, std::min(150.f * g_scale, w * 0.11f)) * sz * (g_ckStack ? 0.8f : 1.f);
@@ -6853,9 +6856,10 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 float fx = w * g_pipFX / 100.f + psx, fy = hh * g_pipFY / 100.f + psy;
                 pr = RectF(std::max(0.f, std::min(fx - ps / 2, w - ps)), std::max(0.f, std::min(fy - ps / 2, hh - ps)), ps, ps);
             }
-            if (!preview) g_scPipRc = pr;
+            if (!preview) { g_scPipRc = pr; g_scPipPs = ps; }
             GraphicsPath cp; AddRound(cp, pr, ps * g_pipRound / 100.f);
-            if (pipReal) {
+            if (pipReal && layer) { if (!preview) { g_scPw[1] = (float)picS->GetWidth(); g_scPh[1] = (float)picS->GetHeight(); } }
+            else if (pipReal) {
                 GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(moving ? InterpolationModeBilinear : InterpolationModeHighQualityBicubic);
                 float pw = (float)picS->GetWidth(), ph = (float)picS->GetHeight();
                 if (!preview) { g_scPw[1] = pw; g_scPh[1] = ph; }
@@ -6904,6 +6908,142 @@ static void PaintClock(HWND h, HDC dc) {   // on the black screen
     SelectObject(mdc, old); DeleteObject(bm); DeleteDC(mdc);
 }
 
+// ---- the full-screen preview on the graphics card. The clock, date and what's playing are drawn by GDI+ (above) into one layer, kept
+// as is while a picture moves; the background and the PiP are sent to the graphics card once and only placed there each frame, so a zoom
+// or a drag costs almost nothing. It uses the graphics chip that drives the preview's screen (checked each time, so a switched-off GPU
+// never matters), falls back to Windows' software renderer, and if none of it works, to the CPU drawing above. Gone when the preview closes.
+struct PvGpu { HWND hw = nullptr; int w = 0, h = 0; bool failed = false;
+               ID3D11Device* d3d = nullptr; ID2D1Factory1* f = nullptr; ID2D1Device* dev = nullptr; ID2D1DeviceContext* dc = nullptr; IDXGISwapChain1* sc = nullptr;
+               ID2D1Bitmap1* target = nullptr, *over = nullptr, *pic[2] = {}; Gdiplus::Bitmap* picFrom[2] = {}; std::wstring picFile[2]; Gdiplus::Bitmap* overCpu = nullptr; ID2D1StrokeStyle* dash = nullptr; };
+static PvGpu g_cg;
+static void CgFree() {
+    auto rel = [](auto*& x) { if (x) { x->Release(); x = nullptr; } };
+    if (g_cg.dc) g_cg.dc->SetTarget(nullptr);
+    rel(g_cg.dash); rel(g_cg.over); rel(g_cg.pic[0]); rel(g_cg.pic[1]); rel(g_cg.target); rel(g_cg.dc); rel(g_cg.dev); rel(g_cg.f); rel(g_cg.sc); rel(g_cg.d3d);
+    delete g_cg.overCpu; g_cg.overCpu = nullptr; g_cg.picFrom[0] = g_cg.picFrom[1] = nullptr; g_cg.picFile[0].clear(); g_cg.picFile[1].clear(); g_cg.hw = nullptr; g_cg.w = g_cg.h = 0;
+}
+static IDXGIAdapter* CgAdapterFor(HWND hw) {   // the graphics chip wired to the screen this window is on (null: let Windows choose)
+    typedef HRESULT (WINAPI* PFN_CDF1)(REFIID, void**);
+    static HMODULE dx = LoadLibraryW(L"dxgi.dll"); PFN_CDF1 cf = dx ? (PFN_CDF1)GetProcAddress(dx, "CreateDXGIFactory1") : nullptr;
+    IDXGIFactory1* f = nullptr; if (!cf || FAILED(cf(__uuidof(IDXGIFactory1), (void**)&f))) return nullptr;
+    HMONITOR hm = MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST); IDXGIAdapter1* found = nullptr;
+    for (UINT i = 0; !found; i++) {
+        IDXGIAdapter1* a = nullptr; if (f->EnumAdapters1(i, &a) == DXGI_ERROR_NOT_FOUND || !a) break;
+        for (UINT o = 0; !found; o++) { IDXGIOutput* out = nullptr; if (a->EnumOutputs(o, &out) == DXGI_ERROR_NOT_FOUND || !out) break; DXGI_OUTPUT_DESC od; if (SUCCEEDED(out->GetDesc(&od)) && od.Monitor == hm) found = a; out->Release(); }
+        if (!found) a->Release();
+    }
+    f->Release(); return found;
+}
+static bool CgInit(HWND hw, int w, int h) {
+    typedef HRESULT (WINAPI* PFN_D3DCD)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+    typedef HRESULT (WINAPI* PFN_D2DCF)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
+    static HMODULE d3 = LoadLibraryW(L"d3d11.dll"), d2 = LoadLibraryW(L"d2d1.dll");
+    PFN_D3DCD cd = d3 ? (PFN_D3DCD)GetProcAddress(d3, "D3D11CreateDevice") : nullptr; PFN_D2DCF cf = d2 ? (PFN_D2DCF)GetProcAddress(d2, "D2D1CreateFactory") : nullptr;
+    if (!cd || !cf) return false;
+    IDXGIAdapter* ad = CgAdapterFor(hw); const wchar_t* how = ad ? L"the screen's own graphics chip" : L"Windows' choice";
+    HRESULT hr = cd(ad, ad ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &g_cg.d3d, nullptr, nullptr);
+    if (ad) ad->Release();
+    if (FAILED(hr) && ad) { how = L"Windows' choice"; hr = cd(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &g_cg.d3d, nullptr, nullptr); }
+    if (FAILED(hr)) { how = L"Windows' software renderer"; hr = cd(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &g_cg.d3d, nullptr, nullptr); }
+    IDXGIDevice* dxd = nullptr; IDXGIAdapter* adp = nullptr; IDXGIFactory2* fac = nullptr; IDXGISurface* surf = nullptr; bool ok = false;
+    do {
+        if (FAILED(hr) || !g_cg.d3d) break;
+        if (FAILED(g_cg.d3d->QueryInterface(__uuidof(IDXGIDevice), (void**)&dxd))) break;
+        if (FAILED(cf(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, (void**)&g_cg.f))) break;
+        if (FAILED(g_cg.f->CreateDevice(dxd, &g_cg.dev))) break;
+        if (FAILED(g_cg.dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &g_cg.dc))) break;
+        if (FAILED(dxd->GetAdapter(&adp)) || FAILED(adp->GetParent(__uuidof(IDXGIFactory2), (void**)&fac))) break;
+        DXGI_SWAP_CHAIN_DESC1 sd = {}; sd.Width = w; sd.Height = h; sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM; sd.SampleDesc.Count = 1;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 2; sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;   // the copy model, like the Party screen: works with the window's fade-in
+        if (FAILED(fac->CreateSwapChainForHwnd(g_cg.d3d, hw, &sd, nullptr, nullptr, &g_cg.sc))) break;
+        fac->MakeWindowAssociation(hw, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+        if (FAILED(g_cg.sc->GetBuffer(0, __uuidof(IDXGISurface), (void**)&surf))) break;
+        D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.f, 96.f);
+        if (FAILED(g_cg.dc->CreateBitmapFromDxgiSurface(surf, &bp, &g_cg.target))) break;
+        float dashes[2] = {4.f, 3.f};
+        g_cg.f->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_CAP_STYLE_FLAT, D2D1_LINE_JOIN_MITER, 10.f, D2D1_DASH_STYLE_CUSTOM, 0.f), dashes, 2, &g_cg.dash);
+        g_cg.dc->SetDpi(96.f, 96.f);
+        ok = true;
+    } while (0);
+    if (surf) surf->Release(); if (fac) fac->Release(); if (adp) adp->Release(); if (dxd) dxd->Release();
+    if (!ok) { CgFree(); return false; }
+    g_cg.hw = hw; g_cg.w = w; g_cg.h = h;
+    KLog(L"PV", L"preview draws on the graphics card (%s), %dx%d", how, w, h);
+    return true;
+}
+static ID2D1Bitmap1* CgUpload(Gdiplus::Bitmap* src) {   // a GDI+ picture (premultiplied) as a graphics-card picture
+    if (!src) return nullptr;
+    BitmapData bd; Rect rc(0, 0, (INT)src->GetWidth(), (INT)src->GetHeight()); ID2D1Bitmap1* out = nullptr;
+    if (src->LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &bd) != Ok) return nullptr;
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f);
+    g_cg.dc->CreateBitmap(D2D1::SizeU(rc.Width, rc.Height), bd.Scan0, bd.Stride, &bp, &out);
+    src->UnlockBits(&bd);
+    return out;
+}
+static bool PaintClockGpu(HWND h, LONG_PTR seed) {   // false: draw it the old way
+    if (g_cg.failed) return false;
+    RECT rc; GetClientRect(h, &rc); int w = rc.right, hh = rc.bottom; if (w < 1 || hh < 1) return false;
+    if (g_cg.hw != h || g_cg.w != w || g_cg.h != hh) { CgFree(); if (!CgInit(h, w, hh)) { g_cg.failed = true; KLog(L"PV", L"no graphics card path: the preview draws on the CPU"); return false; } }
+    ID2D1DeviceContext* dc = g_cg.dc; bool moving = PvGesturing();
+    if (!g_cg.over || !moving) {   // the clock, date, what's playing (and the PiP's place before it has a picture): redrawn only when nothing is moving
+        if (!g_cg.overCpu) g_cg.overCpu = new Gdiplus::Bitmap(w, hh, PixelFormat32bppPARGB);
+        { Graphics g(g_cg.overCpu); DrawClockScene(g, w, hh, seed, false, 1); }
+        BitmapData bd; Rect r2(0, 0, w, hh);
+        if (g_cg.overCpu->LockBits(&r2, ImageLockModeRead, PixelFormat32bppPARGB, &bd) == Ok) {
+            if (g_cg.over) g_cg.over->CopyFromMemory(nullptr, bd.Scan0, bd.Stride);
+            else { D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f); dc->CreateBitmap(D2D1::SizeU(w, hh), bd.Scan0, bd.Stride, &bp, &g_cg.over); }
+            g_cg.overCpu->UnlockBits(&bd);
+        }
+    }
+    auto pic = [&](int sl) -> ID2D1Bitmap1* {   // each picture goes to the graphics card once
+        Gdiplus::Bitmap* src = ClockPic(sl); const std::wstring& f = sl ? g_picFile2 : g_picFile;
+        if (!src) { if (g_cg.pic[sl]) { g_cg.pic[sl]->Release(); g_cg.pic[sl] = nullptr; } g_cg.picFrom[sl] = nullptr; return nullptr; }
+        if (g_cg.pic[sl] && g_cg.picFrom[sl] == src && g_cg.picFile[sl] == f) return g_cg.pic[sl];
+        if (g_cg.pic[sl]) g_cg.pic[sl]->Release();
+        g_cg.pic[sl] = CgUpload(src); g_cg.picFrom[sl] = src; g_cg.picFile[sl] = f; return g_cg.pic[sl];
+    };
+    const float W = (float)w, H = (float)hh, lw = std::max(1.f, 1.5f * g_scale);
+    const D2D1_INTERPOLATION_MODE im = moving ? D2D1_INTERPOLATION_MODE_LINEAR : D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;   // sharp once it stops
+    ID2D1SolidColorBrush* edge = nullptr; dc->CreateSolidColorBrush(D2D1::ColorF(1.f, 1.f, 1.f, 90 / 255.f), &edge);
+    dc->SetTarget(g_cg.target); dc->BeginDraw(); dc->Clear(D2D1::ColorF(0, 0, 0, 1));
+    if (g_picFull) if (ID2D1Bitmap1* b = pic(0)) {   // the background, placed and dimmed exactly as the CPU drawing does it (dimming = drawn see-through over black)
+        D2D1_SIZE_U ps = b->GetPixelSize(); g_scPw[0] = (float)ps.width; g_scPh[0] = (float)ps.height;
+        RectF d = PicDest(0, (float)ps.width, (float)ps.height, RectF(0, 0, W, H), g_ckShift ? 1.04f : 1.f);
+        if (d.Width >= W) d.X = std::max(W - d.Width, std::min(0.f, d.X + g_scPsx)); else d.X += g_scPsx;
+        if (d.Height >= H) d.Y = std::max(H - d.Height, std::min(0.f, d.Y + g_scPsy)); else d.Y += g_scPsy;
+        D2D1_RECT_F dr = D2D1::RectF(d.X, d.Y, d.X + d.Width, d.Y + d.Height);
+        dc->DrawBitmap(b, &dr, 0.05f + g_picDim / 100.f * 0.55f, im, nullptr, nullptr);
+        if (g_pvEdit == 1 && edge) dc->DrawRectangle(dr, edge, lw, g_cg.dash);
+    }
+    if (g_cg.over) { D2D1_RECT_F all = D2D1::RectF(0, 0, W, H); dc->DrawBitmap(g_cg.over, &all, 1.f, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, nullptr, nullptr); }
+    if (g_picSmall && !g_picFile2.empty()) if (ID2D1Bitmap1* b = pic(1)) {   // the PiP, in its rounded frame, over the clock layer as before
+        RectF pr = g_scPipRc;
+        if (g_pipPos == 3 && g_scPipPs > 0) {   // free: its frame follows a drag here, without redrawing the clock layer
+            float ps = g_scPipPs, fx = W * g_pipFX / 100.f + g_scPsx, fy = H * g_pipFY / 100.f + g_scPsy;
+            pr = RectF(std::max(0.f, std::min(fx - ps / 2, W - ps)), std::max(0.f, std::min(fy - ps / 2, H - ps)), ps, ps); g_scPipRc = pr;
+        }
+        D2D1_SIZE_U ps = b->GetPixelSize(); g_scPw[1] = (float)ps.width; g_scPh[1] = (float)ps.height;
+        RectF d = PicDest(1, (float)ps.width, (float)ps.height, pr, 1.f);
+        float rad = std::min(pr.Width * g_pipRound / 100.f, pr.Width / 2);
+        ID2D1RoundedRectangleGeometry* geo = nullptr; g_cg.f->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(pr.X, pr.Y, pr.X + pr.Width, pr.Y + pr.Height), rad, rad), &geo);
+        if (geo) {
+            dc->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), geo), nullptr);
+            D2D1_RECT_F dr = D2D1::RectF(d.X, d.Y, d.X + d.Width, d.Y + d.Height);
+            dc->DrawBitmap(b, &dr, std::min(1.f, g_scLev + 0.1f), im, nullptr, nullptr);
+            dc->PopLayer();
+            if (g_pvEdit == 2 && edge) dc->DrawGeometry(geo, edge, lw, g_cg.dash);
+            geo->Release();
+        }
+    }
+    if (edge) edge->Release();
+    HRESULT hr = dc->EndDraw();
+    if (SUCCEEDED(hr)) hr = g_cg.sc->Present(1, 0);   // at the screen's refresh: one frame per refresh, never a queue
+    if (FAILED(hr)) {   // the graphics chip changed, reset or was switched off: start again on whatever is there now
+        KLog(L"PV", L"graphics card lost (0x%08lX): starting again", (unsigned long)hr);
+        CgFree(); InvalidateRect(h, nullptr, FALSE);
+    }
+    return true;
+}
 static bool g_pvPanel_alive();
 static void PvRaise();
 static void PvChanged();
@@ -6912,6 +7052,7 @@ static DWORD g_ckFadeT0 = 0;
 // ---- adjusting a picture on the preview, the way a photo app does: the wheel zooms in eased steps around the mouse, a touchpad pinch
 // zooms with the fingers (Windows sends it as Ctrl + very small wheel steps), two fingers move it, and dragging moves it too
 static float g_pzT = 100; static int g_pzSlot = 0; static PointF g_pzAt; static bool g_pzAnim = false;   // the eased wheel zoom: where it's going, for which picture, around which point
+static int g_pvFrames = 0; static float g_pvFrameSum = 0, g_pvFrameMax = 0;   // how long the preview's frames took while a picture moved (logged once it stops)
 static DWORD g_pvGestT = 0;   // the last gesture: small copies keep it smooth while it moves, the sharp picture and the save come once it stops
 static bool PvGesturing() { return g_pzAnim || g_pvDragging || GetTickCount() - g_pvGestT < 180; }
 static RectF PicFrame(HWND h, int sl) { RECT cr; GetClientRect(h, &cr); return sl == 0 ? RectF(0, 0, (float)cr.right, (float)cr.bottom) : g_scPipRc; }
@@ -6963,7 +7104,15 @@ static void PvWheel(HWND h, int delta, bool horiz, bool ctrl, POINT pt) {   // p
 static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND: return 1;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintClock(h, dc); EndPaint(h, &ps); return 0; }
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        LARGE_INTEGER q0, q1, fq; QueryPerformanceCounter(&q0);
+        if (!PaintClockGpu(h, GetWindowLongPtrW(h, GWLP_USERDATA) >> 1)) PaintClock(h, dc);
+        EndPaint(h, &ps);
+        QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&fq);
+        if (PvGesturing()) { float ms = (float)(q1.QuadPart - q0.QuadPart) * 1000.f / (float)fq.QuadPart; g_pvFrames++; g_pvFrameSum += ms; g_pvFrameMax = std::max(g_pvFrameMax, ms); }
+        return 0;
+    }
     case WM_TIMER:
         if (wp == 2) { float t = std::min(1.f, (GetTickCount() - g_ckFadeT0) / 260.f); SetLayeredWindowAttributes(h, 0, (BYTE)(255 * t), LWA_ALPHA); if (t >= 1) KillTimer(h, 2); return 0; }
         if (wp == 3) {   // the eased wheel zoom: most of the way each frame, in proportion (so 1x to 2x feels like 2x to 4x)
@@ -6972,7 +7121,9 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else PicZoomAt(g_pzSlot, z * expf(r * 0.28f), g_pzAt, PicFrame(h, g_pzSlot));
             PvGestureTick(h); return 0;
         }
-        if (wp == 4) { if (PvGesturing()) return 0; KillTimer(h, 4); SaveSettings(); InvalidateRect(h, nullptr, FALSE); PvChanged(); return 0; }   // it stopped: sharp again, saved, and the panel's sliders catch up
+        if (wp == 4) { if (PvGesturing()) return 0; KillTimer(h, 4);
+            if (g_pvFrames) { KLog(L"PV", L"picture moved: %d frames, %.1f ms each on average, slowest %.1f ms (%s)", g_pvFrames, g_pvFrameSum / g_pvFrames, g_pvFrameMax, g_cg.dc && !g_cg.failed ? L"graphics card" : L"CPU"); g_pvFrames = 0; g_pvFrameSum = g_pvFrameMax = 0; }
+            SaveSettings(); InvalidateRect(h, nullptr, FALSE); PvChanged(); return 0; }   // it stopped: sharp again, saved, and the panel's sliders catch up
         if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_SETCURSOR: {   // over the picture being adjusted: it moves; over another picture: a click picks it
@@ -7004,7 +7155,7 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)}; ScreenToClient(h, &pt);   // (wheel positions come in screen coordinates)
         PvWheel(h, GET_WHEEL_DELTA_WPARAM(wp), msg == WM_MOUSEHWHEEL, (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) != 0, pt); return 0;
     }
-    case WM_DESTROY: KillTimer(h, 1); KillTimer(h, 3); KillTimer(h, 4); g_pzAnim = false; if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
+    case WM_DESTROY: KillTimer(h, 1); KillTimer(h, 3); KillTimer(h, 4); g_pzAnim = false; if (g_cg.hw == h) CgFree(); g_cg.failed = false; if (g_clockPrev == h) g_clockPrev = nullptr; return 0;   // the graphics card's copies go with it
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
@@ -7573,7 +7724,7 @@ static void PvStepTo(int x) {
     for (const PvRow& r : g_pvRows) if (r.kind == 30 && r.id == g_pvStep) {
         RectF sl = PvStepRect(r.r);
         int k = StepSnap((int)lroundf(std::max(0.f, std::min(1.f, (x - sl.X) / sl.Width)) * 100));
-        if (k != PvCur(r.id)) { PvApply(r.id, k, false); PvChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
+        if (k != PvCur(r.id)) { PvApply(r.id, k, false); PvChanged(); if (g_clockPrev) { if (r.id == 50 || r.id == 54 || r.id == 55 || r.id == 57) PvGestureTick(g_clockPrev); else InvalidateRect(g_clockPrev, nullptr, FALSE); } }   // a picture's slider only moves pictures: the clock layer stays as it is
         return;
     }
 }
