@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.54"
+#define APP_VERSION L"1.44.55"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6691,14 +6691,14 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
     } else {   // light line: one smooth line across the middle; each part of the song swings it up or down
         // the line, and two fainter ones with it that follow the music more slowly and swing a little differently: depth, one clear line in front
         const int n = 40; static float sm[3][n] = {};
-        static const float tUp[3] = {0.03f, 0.16f, 0.32f}, tDown[3] = {0.16f, 0.55f, 0.9f}, amp[3] = {0.44f, 0.36f, 0.28f}, ph[3] = {0.f, 0.9f, -0.8f};
+        static const float tUp[3] = {0.03f, 0.16f, 0.32f}, tDown[3] = {0.16f, 0.55f, 0.9f}, amp[3] = {0.44f, 0.38f, 0.32f}, ph[3] = {0.f, 1.3f, -2.1f}, fr[3] = {1.1f, 0.82f, 1.42f}, sp[3] = {2.4f, 1.6f, 3.2f};
         for (int L = 0; L < 3; L++) for (int k = 0; k < n; k++) {
             float v = std::min(1.f, powf(LvBar(k, n), 0.6f) * 1.15f);   // quiet parts lifted: the whole width moves, not only the middle
             sm[L][k] += (v - sm[L][k]) * (v > sm[L][k] ? 1 - expf(-dt / tUp[L]) : 1 - expf(-dt / tDown[L]));
         }
         auto makeLine = [&](int L) -> ID2D1PathGeometry* {
             std::vector<D2D1_POINT_2F> pts; pts.push_back(D2D1::Point2F(0, H / 2.f));
-            for (int k = 0; k < n; k++) pts.push_back(D2D1::Point2F((k + .5f) / n * W, H / 2.f - sm[L][k] * H * amp[L] * sinf(k * 1.1f + t * 2.4f + ph[L])));
+            for (int k = 0; k < n; k++) pts.push_back(D2D1::Point2F((k + .5f) / n * W, H / 2.f - sm[L][k] * H * amp[L] * sinf(k * fr[L] + t * sp[L] + ph[L])));
             pts.push_back(D2D1::Point2F(W, H / 2.f));
             ID2D1PathGeometry* pg = nullptr; ID2D1GeometrySink* sink = nullptr;
             if (!g_pf1 || FAILED(g_pf1->CreatePathGeometry(&pg)) || !pg) return nullptr;
@@ -6721,7 +6721,11 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
             if (gsl) { dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, 0), D2D1::Point2F(W, 0)), gsl, &gradBr); gsl->Release(); }
             ID2D1Brush* br = gradBr; if (br) br->SetOpacity(0.5f);
             ID2D1StrokeStyle* ss = nullptr; g_pf1->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND, 10.f, D2D1_DASH_STYLE_SOLID, 0.f), nullptr, 0, &ss);
-            if (br) { for (auto* e2 : g_lineEcho) if (e2) { br->SetOpacity(0.55f); dc->DrawGeometry(e2, br, W * 0.011f, ss); } br->SetOpacity(0.85f); dc->DrawGeometry(line, br, W * 0.016f, ss); }   // the two back lines are only blurred; the top one gets a strong glow
+            if (br) {   // the second line soft, the third far softer (wide and faint, so the blur spreads it out more); the main line gets a strong glow
+                if (g_lineEcho[1]) { br->SetOpacity(0.28f); dc->DrawGeometry(g_lineEcho[1], br, W * 0.032f, ss); }
+                if (g_lineEcho[0]) { br->SetOpacity(0.6f); dc->DrawGeometry(g_lineEcho[0], br, W * 0.009f, ss); }
+                br->SetOpacity(0.85f); dc->DrawGeometry(line, br, W * 0.016f, ss);
+            }
             if (ss) ss->Release();
         }
         sigma = W * 0.009f;
