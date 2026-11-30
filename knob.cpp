@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.27"
+#define APP_VERSION L"1.44.28"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5761,8 +5761,9 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 bool fromBottom = g_fPos < 3;
                 auto lerp = [&](float a, float b) { return a + (b - a) * k; };
                 {   // the cover: a small circle in the pill, the big square opened
-                    float cs = lerp(S(34), S(112)), in = lerp((PopPillH() - S(34)) / 2, S(12));   // centred in the pill
-                    RectF cr(bx + in, fromBottom ? by + bh - in - cs : by + in, cs, cs);
+                    float cs = lerp(S(34), S(98)), in = lerp((PopPillH() - S(34)) / 2, S(14));   // centred in the pill; opened it sits at the top, with the times below it
+                    float ccy = lerp(fromBottom ? by + bh - PopPillH() / 2 : by + PopPillH() / 2, by + S(12) + cs / 2);
+                    RectF cr(bx + in, ccy - cs / 2, cs, cs);
                     cover(g, cr, lerp(cs / 2, S(POP_COVER_RAD)));
                     if (!playing && restA > 0.01f) {   // paused: the cover darkens and shows a pause sign
                         GraphicsPath cp; cp.AddEllipse(cr); SolidBrush dk(Color((BYTE)(115 * restA), 0, 0, 0)); g.FillPath(&dk, &cp);
@@ -5836,9 +5837,9 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     Text(gg, m->artist.c_str(), &fA, T.t2, RectF(x0, open.Y + S(19), (g_fPlayer ? tag.X - S(8) : x1 - xW) - x0, S(17)), al);
                     float ww = ctlW(S(42), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(66), S(42), S(4), true);
                     if (m->end > 0) {   // where you are, like every other layout: elapsed on the left, the length on the right, just above the bar (the bottom edge)
-                        float ty = open.Y + open.Height - S(16);
-                        Text(gg, Mmss(pos).c_str(), &fTime, cDim, RectF(x0, ty, (x1 - x0) / 2, S(16)));
-                        Text(gg, Mmss(m->end).c_str(), &fTime, cDim, RectF(x0 + (x1 - x0) / 2, ty, (x1 - x0) / 2, S(16)), StringAlignmentFar);
+                        float ty = by + bh - S(24), tl = bx + S(14), tr = bx + bw - S(14);   // below the cover, the full width
+                        Text(gg, Mmss(pos).c_str(), &fTime, cDim, RectF(tl, ty, (tr - tl) / 2, S(16)));
+                        Text(gg, Mmss(m->end).c_str(), &fTime, cDim, RectF(tl + (tr - tl) / 2, ty, (tr - tl) / 2, S(16)), StringAlignmentFar);
                     }
                     playerList(gg);
                 });
@@ -6709,8 +6710,9 @@ static Gdiplus::Bitmap* ClockPicLow(int slot) {   // a small copy (at most 480 p
     return low[slot];
 }
 static RectF PicDest(int slot, float pw, float ph, RectF fr, float extra) {   // where a picture goes so it fills its frame: zoomed, then moved by what the person set (it can be moved anywhere, leaving blank space)
-    float z = std::max(0.25f, g_picZ[slot] / 100.f), k = std::max(fr.Width / pw, fr.Height / ph) * z * extra, iw = pw * k, ih = ph * k;   // below 100 % the picture is smaller than its frame, so all of it can be brought in
-    float ox = fr.Width * g_picX[slot] / 1000.f, oy = fr.Height * g_picY[slot] / 1000.f;   // free, in tenths of a percent: 1000 moves it a whole frame, so it can leave blank space behind
+    float z = std::max(slot == 0 ? 1.f : 0.25f, g_picZ[slot] / 100.f), k = std::max(fr.Width / pw, fr.Height / ph) * z * extra, iw = pw * k, ih = ph * k;   // below 100 % the picture is smaller than its frame, so all of it can be brought in
+    float ox = fr.Width * g_picX[slot] / 1000.f, oy = fr.Height * g_picY[slot] / 1000.f;
+    if (slot == 0) { ox = std::max(-(iw - fr.Width) / 2, std::min((iw - fr.Width) / 2, ox)); oy = std::max(-(ih - fr.Height) / 2, std::min((ih - fr.Height) / 2, oy)); }   // only the PiP may leave blank space: the background always covers the whole screen   // free, in tenths of a percent: 1000 moves it a whole frame, so it can leave blank space behind
     return RectF(fr.X + (fr.Width - iw) / 2 + ox, fr.Y + (fr.Height - ih) / 2 + oy, iw, ih);
 }
 static void DrawDimmed(Graphics& g, Gdiplus::Bitmap* b, RectF dst, float k) {   // a picture at a fraction of its brightness
@@ -6914,7 +6916,7 @@ static void PicClampPan(int sl, RectF fr) {   // the background can't be pulled 
     lim(g_picX[0], fr.Width, d.Width); lim(g_picY[0], fr.Height, d.Height);
 }
 static void PicZoomAt(int sl, float z, PointF at, RectF fr) {   // a new zoom, keeping the point under the mouse (or between the fingers) where it is
-    z = std::max(25.f, std::min(400.f, z));
+    z = std::max(sl == 0 ? 100.f : 25.f, std::min(400.f, z));
     if (fr.Width < 1 || fr.Height < 1 || g_scPw[sl] <= 0 || g_scPh[sl] <= 0) { g_picZ[sl] = z; return; }
     RectF d0 = PicDest(sl, g_scPw[sl], g_scPh[sl], fr, PicExtra(sl));
     float u = (at.X - d0.X) / std::max(1.f, d0.Width), v = (at.Y - d0.Y) / std::max(1.f, d0.Height);
