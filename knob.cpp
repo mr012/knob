@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.21"
+#define APP_VERSION L"1.44.22"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5471,7 +5471,12 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
                 gg.DrawImage(g_popCoverBmp, RectF(r.X, r.Y, (float)cw, (float)ch), 0, 0, (REAL)cw, (REAL)ch, UnitPixel);
             }
-            else { LinearGradientBrush lb(PointF(r.X, r.Y), PointF(r.X + r.Width, r.Y + r.Height), acc, WithAlpha(acc, 140)); gg.FillPath(&lb, &p); Icon(gg, "mPlay", r.Width * .4f, Color(230, 255, 255, 255), r.X + r.Width / 2, r.Y + r.Height / 2); }
+            else {   // last resort, after the player's cover and the online one: the player's own icon on a quiet tile (never an empty box or a block of the app's colour)
+                SolidBrush tile(T.dark ? Color(255, 44, 44, 48) : Color(255, 226, 226, 230)); gg.FillPath(&tile, &p);
+                Gdiplus::Bitmap* ai = MediaIcon(m->aumid);
+                if (ai) { float s2 = r.Width * .56f; gg.SetInterpolationMode(InterpolationModeHighQualityBicubic); gg.DrawImage(ai, RectF(r.X + (r.Width - s2) / 2, r.Y + (r.Height - s2) / 2, s2, s2)); }
+                else Icon(gg, "mPlay", r.Width * .4f, T.t2, r.X + r.Width / 2, r.Y + r.Height / 2);
+            }
             Pen edge(Color(20, 255, 255, 255), S(1)); gg.DrawPath(&edge, &p);
         };
         auto textCol = [&](Graphics& gg, const std::wstring& t, const std::wstring& a, RectF r, bool centre, Font* ft = nullptr, Color c1 = Color(0, 0, 0, 0), Color c2 = Color(0, 0, 0, 0)) {
