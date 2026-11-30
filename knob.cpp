@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.4"
+#define APP_VERSION L"1.44.5"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5481,7 +5481,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             gg.DrawString(a.c_str(), -1, &fA, RectF(r.X, r.Y + th + S(1), r.Width, S(17)), &sf, &b2);
         };
         if (g_popKind == POP_MEDIA && m) {
-            int lay = std::max(0, std::min(5, g_fLayout));
+            int lay = std::max(0, std::min(5, g_fLayout)); { static const char* ln[6] = {"media flyout: standard", "media flyout: big cover", "media flyout: island", "media flyout: vinyl", "media flyout: poster", "media flyout: slim"}; g_crumb = ln[lay]; }
             bool island = lay == FL_ISLAND, poster = lay == FL_POSTER;
             INT64 pos = g_popDrag == 7 ? (INT64)(g_popSeek * m->end) : MediaPos(*m);
             float frac = m->end > 0 ? std::max(0.f, std::min(1.f, (float)pos / m->end)) : 0.f;
@@ -9784,6 +9784,36 @@ static void ReportProblem() {   // opens a GitHub issue with the version, Window
     if (GetFileAttributesW(cf.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + cf + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     else ShellExecuteW(nullptr, L"open", CrashDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+static DWORD WINAPI WatchdogProc(LPVOID tp) {   // if the window stops answering, note where it was stuck (the places in Knob's code its stack points to); nothing is sent anywhere
+    DWORD tid = (DWORD)(ULONG_PTR)tp; int stuck = 0; bool logged = false;
+    for (;;) {
+        Sleep(1000);
+        DWORD_PTR r = 0;
+        if (SendMessageTimeoutW(g_hwnd, WM_NULL, 0, 0, SMTO_BLOCK, 1500, &r)) { stuck = 0; logged = false; continue; }
+        if (++stuck < 4 || logged || !g_crashLog) continue;
+        logged = true;
+        HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+        char b[900]; BYTE* base = (BYTE*)GetModuleHandleW(nullptr);
+        DWORD imgSize = ((IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew))->OptionalHeader.SizeOfImage;
+        int n = snprintf(b, sizeof(b), "Knob %ls, Windows build %u: the window stopped answering for %d s, last step: %s, stuck at", APP_VERSION, WinBuild(), stuck + 1, g_crumb);
+        if (th && SuspendThread(th) != (DWORD)-1) {
+            CONTEXT cx = {}; cx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+            if (GetThreadContext(th, &cx)) {
+                n += snprintf(b + n, sizeof(b) - n, " +%llX, stack:", (unsigned long long)(cx.Rip - (ULONG_PTR)base));
+                ULONG_PTR stk[256]; SIZE_T got = 0;
+                if (ReadProcessMemory(GetCurrentProcess(), (void*)cx.Rsp, stk, sizeof(stk), &got)) {
+                    int found = 0;
+                    for (size_t i = 0; i < got / sizeof(ULONG_PTR) && found < 14 && n < (int)sizeof(b) - 24; i++)
+                        if (stk[i] >= (ULONG_PTR)base + 0x1000 && stk[i] < (ULONG_PTR)base + imgSize) { n += snprintf(b + n, sizeof(b) - n, " +%llX", (unsigned long long)(stk[i] - (ULONG_PTR)base)); found++; }
+                }
+            }
+            ResumeThread(th);
+        }
+        if (th) CloseHandle(th);
+        n += snprintf(b + n, sizeof(b) - n, "\r\n"); CrashAppend(b, n);
+    }
+    return 0;
+}
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     SetUnhandledExceptionFilter(CrashLog); std::set_terminate(CrashTerminate); signal(SIGABRT, CrashAbort);
 #ifdef KNOB_DEMO
@@ -9844,6 +9874,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, APP_NAME, WS_POPUP, 0, 0, 380, 568, nullptr, nullptr, hi, nullptr);
     if (!g_hwnd) return 1;
+    CloseHandle(CreateThread(nullptr, 0, WatchdogProc, (LPVOID)(ULONG_PTR)GetCurrentThreadId(), 0, nullptr));
     {
         DWORD pref = 2;   // DWMWCP_ROUND (Windows 11)
         g_dwmRound = SUCCEEDED(DwmSetWindowAttribute(g_hwnd, 33, &pref, sizeof(pref)));
