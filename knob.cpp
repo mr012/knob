@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.25"
+#define APP_VERSION L"1.44.27"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -4135,18 +4135,17 @@ static void Paint(HDC hdc) {
         Icon(g, "mixer", S(14), T.t1, S(16) + S(7), fy);
         {   // "Knob" with the version (or the update pill) underneath
             float nx = S(16) + S(14) + S(10);
-            Text(g, APP_NAME, g_fSmall600, T.t1, RectF(nx, fy - S(14), S(120), S(15)));
+            bool upd = g_updState != UPD_NONE; Color red(255, 240, 90, 90);   // an update is waiting: the name and the version turn red, and a click on either one updates
+            Text(g, APP_NAME, g_fSmall600, upd ? red : T.t1, RectF(nx, fy - S(14), S(120), S(15)));
             std::wstring vt = L"v" APP_VERSION;
-            bool upd = g_updState != UPD_NONE;
             if (g_updState == UPD_AVAILABLE) vt = L"Update to v" + g_updVersion;
             else if (g_updState == UPD_DOWNLOADING) vt = L"Updating\u2026";
             else if (g_updState == UPD_FAILED) vt = L"Update failed \u00B7 retry";
             float vw = TextW(g, vt.c_str(), g_fSmall);
             if (upd) {
-                g_verRect = RectF(nx - S(6), fy + S(1), vw + S(12), S(17)); g_verClick = RectF();
-                bool hov = g_hover.h == H_UPDATE;
-                FillRound(g, Color((BYTE)(hov ? 80 : 50), 232, 72, 72), g_verRect, S(8.5f));
-                Text(g, vt.c_str(), g_fSmall, Color(255, 240, 90, 90), g_verRect, StringAlignmentCenter);
+                g_verRect = RectF(nx - S(6), fy - S(17), std::max(S(130), vw + S(12)), S(35)); g_verClick = RectF();
+                if (g_hover.h == H_UPDATE) FillRound(g, T.subtle2, g_verRect, S(6));
+                Text(g, vt.c_str(), g_f11, red, RectF(nx, fy + S(1), vw + S(8), S(14)));
             } else {
                 g_verRect = RectF();
                 g_verClick = RectF(nx - S(6), fy - S(17), S(130), S(35));
@@ -5853,10 +5852,10 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                         float px = bw * frac, e = 0.0005f;
                         float p1 = std::max(e, std::min(1 - 4 * e, (px - S(30)) / bw)), p2 = std::max(p1 + e, std::min(1 - 3 * e, (px - S(2)) / bw)), p3 = std::max(p2 + e, std::min(1 - 2 * e, (px + S(10)) / bw));
                         auto mix = [&](Color a, Color b, float t) { return Color((BYTE)(a.GetA() + (b.GetA() - a.GetA()) * t), (BYTE)(a.GetR() + (b.GetR() - a.GetR()) * t), (BYTE)(a.GetG() + (b.GetG() - a.GetG()) * t), (BYTE)(a.GetB() + (b.GetB() - a.GetB()) * t)); };
-                        Color cs[5] = {WithAlpha(acc, 140), acc, mix(acc, Color(255, 255, 255, 255), .7f), Color(15, 255, 255, 255), Color(15, 255, 255, 255)};
+                        Color cs[5] = {WithAlpha(acc, 190), mix(acc, Color(255, 255, 255, 255), .2f), mix(acc, Color(255, 255, 255, 255), .85f), Color(32, 255, 255, 255), Color(32, 255, 255, 255)};
                         REAL ps[5] = {0, p1, p2, p3, 1};
                         LinearGradientBrush lg(PointF(bx - 1, 0), PointF(bx + bw + 1, 0), cs[0], cs[4]); lg.SetInterpolationColors(cs, ps, 5);
-                        Pen pen(&lg, S(2)); rg.DrawLine(&pen, PointF(bx - S(2), by + bh - S(1)), PointF(bx + bw + S(2), by + bh - S(1)));   // a straight line end to end: the pill's rounded corners crop it, it doesn't follow them up
+                        Pen pen(&lg, S(2.6f)); rg.DrawLine(&pen, PointF(bx - S(2), by + bh - S(1)), PointF(bx + bw + S(2), by + bh - S(1)));   // a straight line end to end: the pill's rounded corners crop it, it doesn't follow them up
                     }
                     {   // fades out upward, so only the bottom of the edge shows
                         BitmapData bd; Rect lr(0, 0, rw, rh);
