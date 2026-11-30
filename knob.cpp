@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.18"
+#define APP_VERSION L"1.44.19"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5876,7 +5876,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
     }
     PopShapeMask((BYTE*)bits, w, h, box, rad);
     {   // the whole window is cropped to the flyout's shape (Glass: the blur takes it; Solid: nothing outside it can show or take a click)
-        RECT k = {(LONG)lroundf(box.X), (LONG)lroundf(box.Y), (LONG)lroundf(box.X + box.Width), (LONG)lroundf(box.Y + box.Height)}; int rr = (int)lroundf(rad * 2);
+        int in = g_popGlass ? 1 : 0;   // Glass: the blur's hard edge sits a pixel inside the soft edge of the shape, so no tinted ring shows past the corners
+        RECT k = {(LONG)lroundf(box.X) + in, (LONG)lroundf(box.Y) + in, (LONG)lroundf(box.X + box.Width) - in, (LONG)lroundf(box.Y + box.Height) - in}; int rr = std::max(2, (int)lroundf(rad * 2) - 2 * in);
         if (memcmp(&k, &g_popRgnK, sizeof k) != 0 || rr != g_popRgnR) { g_popRgnK = k; g_popRgnR = rr; SetWindowRgn(g_pop, CreateRoundRectRgn(k.left, k.top, k.right + 1, k.bottom + 1, rr, rr), FALSE); }
     }
 }
