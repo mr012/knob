@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.8"
+#define APP_VERSION L"1.44.9"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -6005,6 +6005,7 @@ static void PopShow(int kind) {
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
     g_styleKind = kind; PopApplyStyle();
+    KLog(L"FLY", L"style: glass %d, layout %d, kind %d", g_popGlass ? 1 : 0, g_fLayout, kind);
     HMONITOR hm;
     if (g_fScreen == 1) { POINT pt; GetCursorPos(&pt); hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); }
     else if (g_fScreen == 2) hm = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
@@ -6103,6 +6104,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
+        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
         if (g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
