@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.51"
+#define APP_VERSION L"1.44.52"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2564,15 +2564,20 @@ static bool OutHasApps(int i) {   // some app is sent to this speaker on its own
 }
 static void KickAnim();
 static bool g_animating = false;   // something on the panel is still moving: keep drawing frames
-static std::map<std::wstring, float> g_outOpen; static DWORD g_outOpenT = 0;   // each speaker's row: 0 one line (nothing plays there), 1 open with volume and mute; eased between
-static float OutOpen(int i) { auto it = g_outOpen.find(g_out[i].id); return it == g_outOpen.end() ? (OutPlays(i) ? 1.f : 0.f) : it->second; }
-static void OutOpenStep() {   // by the time that passed, so it's the same speed however often it's drawn
-    DWORD now = GetTickCount(); float dt = g_outOpenT ? std::min(0.1f, (now - g_outOpenT) / 1000.f) : 1.f; g_outOpenT = now; bool moving = false;
+struct OutTween { float from, to, now; DWORD t0; };   // a speaker row easing between one line (0) and open (1)
+static std::map<std::wstring, OutTween> g_outOpen;
+static const DWORD OUT_TWEEN_MS = 240;
+static float OutOpen(int i) { auto it = g_outOpen.find(g_out[i].id); return it == g_outOpen.end() ? (OutPlays(i) ? 1.f : 0.f) : it->second.now; }
+static void OutOpenStep() {   // each row goes from where it is to its new size in a fixed time, slow-fast-slow, timed from the moment it changed
+    DWORD now = GetTickCount(); bool moving = false;
     for (int i = 0; i < (int)g_out.size(); i++) {
         float tgt = OutPlays(i) ? 1.f : 0.f; auto it = g_outOpen.find(g_out[i].id);
-        if (it == g_outOpen.end()) { g_outOpen[g_out[i].id] = tgt; continue; }   // a speaker seen for the first time: as it is, no animation
-        float& a = it->second; a += (tgt - a) * (1 - expf(-dt / 0.07f));
-        if (fabsf(tgt - a) < 0.004f) a = tgt; else moving = true;
+        if (it == g_outOpen.end()) { g_outOpen[g_out[i].id] = {tgt, tgt, tgt, now}; continue; }   // a speaker seen for the first time: as it is
+        OutTween& w = it->second;
+        if (w.to != tgt) { w.from = w.now; w.to = tgt; w.t0 = now; }   // a new target: start from wherever it is (even mid-way)
+        float p = std::min(1.f, (now - w.t0) / (float)OUT_TWEEN_MS), e = p < .5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2;   // ease in and out (cubic)
+        w.now = w.from + (w.to - w.from) * e;
+        if (p < 1) moving = true;
     }
     if (moving) { g_animating = true; KickAnim(); }
 }
@@ -2590,7 +2595,7 @@ static void Layout() {
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
             if (OutHasApps(i)) { g_els.back().r.Height += S(APPLINE); y += S(APPLINE); }   // a line of app icons under the name
-            { float a = OutOpen(i), e = a * a * (3 - 2 * a), cut = (S(ROWH) - S(OUTIDLEH)) * (1 - e); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
+            { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
