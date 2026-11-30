@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.29"
+#define APP_VERSION L"1.44.30"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -399,8 +399,8 @@ static void LoadSettings() {
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 3); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
-        g_fStyle = 0;   // the flyouts are always Solid (the Solid / Glass choice is gone)
-        g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = gi(L"fcentre", 1, 0, 1); g_fPlayer = gi(L"fplayer", 1, 0, 1);
+        g_fStyle = gi(L"fstyle", g_style, 0, 1);   // until it's set, the flyouts keep the look they had (the panel's)
+        g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
       if (swscanf(b, L"%lf,%lf,%lld", &la, &lo, &w) == 3) { g_geoLat = la; g_geoLon = lo; g_geoWhen = w; } }
@@ -6047,9 +6047,9 @@ static void PopApplyStyle() {
         SetWindowRgn(g_pop, nullptr, FALSE); g_popRgnK = RECT{}; g_popRgnR = -1;
         if (!(ex & WS_EX_LAYERED)) SetWindowLongW(g_pop, GWL_EXSTYLE, ex | WS_EX_LAYERED);
     }
-    MARGINS mg = g_popGlass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);
+    MARGINS mg = {0, 0, 0, 0}; DwmExtendFrameIntoClientArea(g_pop, &mg);   // (no sheet of glass over the whole rectangle: it ignored the rounded shape and showed square corners; the blur comes from the accent alone)
     BOOL dark = T.dark; DwmSetWindowAttribute(g_pop, 20, &dark, sizeof(dark));
-    DWORD pref = 1; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));   // Knob shapes it itself (Windows only rounds by 8 px)
+    DWORD pref = g_popGlass ? 2 : 1; DwmSetWindowAttribute(g_pop, 33, &pref, sizeof(pref));   // Solid: Knob shapes it itself (Windows only rounds by 8 px); Glass: Windows rounds the blur too, under Knob's own region
     COLORREF bc = 0xFFFFFFFE; DwmSetWindowAttribute(g_pop, 34, &bc, sizeof(bc));
 }
 static void PopShow(int kind) {
@@ -6120,7 +6120,7 @@ static void PopShow(int kind) {
     PopRedraw();
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
-    if (!g_popMedia || (g_set && GetForegroundWindow() == g_set) || !MediaCur()) {   // Settings open behind another window doesn't stop it
+    if (!g_popMedia || !MediaCur()) {   // Settings being open or in front doesn't stop it
         KLog(L"FLY", L"volume changed, no flyout: media flyout %s, panel %s, Settings in front %s, player %s", g_popMedia ? L"on" : L"off", g_visible ? L"open" : L"closed", (g_set && GetForegroundWindow() == g_set) ? L"yes" : L"no", MediaCur() ? L"known" : L"none");
         return;
     }
@@ -6233,7 +6233,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
         if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
-        if (flip && g_popMedia && !g_visible && !(g_set && GetForegroundWindow() == g_set) && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
+        if (flip && g_popMedia && !g_visible && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
     }
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
     if (g_ckNow && g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
@@ -8742,13 +8742,14 @@ static void PaintSettings(HDC hdc) {
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
+            {
+                std::vector<const wchar_t*> L2 = {L"Solid", L"Glass"};
+                RectF r; auto draw = cardStart(L"Style", L"The Island layout is always Solid", segW(L2), -1, r); draw(r, card);
+                segc(r, 4, SK_FSTYLE, L2, g_fStyle); cardEnd(r);
+            }
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"The blurred cover fills the flyout" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Poster", L"Slim"}, g_fLayout - 1, -1);
             if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music"}, g_fGlow, -1);
-            if (g_fLayout != 5) {
-                switchCard(24, L"Centre the title and artist", L"", g_fCentre);
-                switchCard(25, L"Show the player", L"Its name, and a list to switch when more than one is playing", g_fPlayer);
-            }
             h4(L"Lock keys");
             {   // which keys show a flyout: one chip each
                 static const wchar_t* kn[4] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert"};
@@ -9565,7 +9566,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) ScreenOffNow();
             return 0;
-        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); if (!(g_set && GetForegroundWindow() == g_set)) { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
+        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
