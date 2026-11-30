@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.43"
+#define APP_VERSION L"1.44.44"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1050,6 +1050,12 @@ static bool UpdatePeaks() {   // returns true if anything is (or just was) playi
 
 // ---------------------------------------------------------------- audio: mirroring (loopback of default output -> extra outputs)
 struct RouterTarget { std::wstring id; int delayMs; };
+// Speakers that play a copy (Play together, or an app sent to them) are muted by Knob itself: their copy becomes silence. Windows' own mute
+// isn't used for them: on some Bluetooth drivers (MediaTek MT7925) muting one Bluetooth speaker silences every Bluetooth speaker.
+static SRWLOCK g_copyMuteLock = SRWLOCK_INIT; static std::set<std::wstring> g_copyMute;
+static bool CopyMuted(const std::wstring& id) { AcquireSRWLockShared(&g_copyMuteLock); bool m = g_copyMute.count(id) > 0; ReleaseSRWLockShared(&g_copyMuteLock); return m; }
+static void CopyMuteSet(const std::wstring& id, bool m) { AcquireSRWLockExclusive(&g_copyMuteLock); if (m) g_copyMute.insert(id); else g_copyMute.erase(id); ReleaseSRWLockExclusive(&g_copyMuteLock); }
+static void CopyMuteClear() { AcquireSRWLockExclusive(&g_copyMuteLock); g_copyMute.clear(); ReleaseSRWLockExclusive(&g_copyMuteLock); }
 struct RouterCtx { std::wstring src; DWORD pid = 0; std::vector<RouterTarget> targets; volatile LONG stop = 0; HANDLE thread = nullptr;
                    volatile LONG calOnly = -1; bool mic = false; };   // auto sync: -1 normal, -2 all copies silent, k = only target k plays; mic: src is a microphone
 static RouterCtx* g_router;
@@ -1195,9 +1201,9 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 }
                 UINT32 room = pad < hiFrames ? std::min(o.buf - pad, hiFrames - pad) : 0;
                 UINT32 n = std::min(room, queued);
-                if (n) {
-                    BYTE* dst = nullptr;
-                    if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) { memcpy(dst, &o.q[o.head], (size_t)n * fb); o.rc->ReleaseBuffer(n, 0); o.head += (size_t)n * fb; }
+                if (n) {   // (muted in Knob: the same timing, but silence)
+                    BYTE* dst = nullptr; bool hush = CopyMuted(ctx->targets[o.ti].id);
+                    if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) { if (!hush) memcpy(dst, &o.q[o.head], (size_t)n * fb); o.rc->ReleaseBuffer(n, hush ? AUDCLNT_BUFFERFLAGS_SILENT : 0); o.head += (size_t)n * fb; }
                 } else if (!got && queued == 0 && pad < preFrames / 2) {   // idle: keep a small silent cushion
                     UINT32 nfr = std::min(preFrames - pad, o.buf - pad);
                     BYTE* dst = nullptr;
@@ -2528,6 +2534,7 @@ struct El { ElKind k; int idx; RectF r; std::wstring text; };
 enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
+static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
 static const float LW = 380, TABH = 54, FTR = 44, PANEH = 470, ROWH = 78, ROWGAP = 3;
 static std::vector<El> g_els;
 static int g_W = 0, g_H = 0;
@@ -2564,6 +2571,7 @@ static void Layout() {
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
             if (OutHasApps(i)) { g_els.back().r.Height += S(APPLINE); y += S(APPLINE); }   // a line of app icons under the name
+            if (!OutPlays(i)) { float cut = S(ROWH) - S(OUTIDLEH); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name, no volume or mute
         }
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
@@ -2839,6 +2847,7 @@ static Hit HitTest(float x, float y) {
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
+        if (e.k == E_OUT && !OutPlays(e.idx)) { h.h = H_ROW; return h; }   // only its name: a click plays there
         if (IsRowKind(e.k)) {
             float cy2 = RowCy2(e);
             RectF sl = CtlSlider(e, cy2); sl.X -= S(10); sl.Width += S(20);
@@ -2893,7 +2902,7 @@ static float ElValue(const El& e) {
 }
 static bool ElMuted(const El& e) {
     switch (e.k) {
-    case E_OUT: return g_out[e.idx].mute;
+    case E_OUT: return g_out[e.idx].mute || (!g_out[e.idx].isDefault && CopyMuted(g_out[e.idx].id));
     case E_IN: return g_in[e.idx].mute;
     case E_APP: return g_apps[e.idx].mute;
     case E_MASTER: { int d = DefaultOut(); return d >= 0 && g_out[d].mute; }
@@ -2939,7 +2948,13 @@ static void SetElValue(const El& e, float v) {
 
 static void ToggleMute(const El& e) {
     switch (e.k) {
-    case E_OUT: case E_IN: { Endpoint& p = (e.k == E_OUT ? g_out : g_in)[e.idx]; if (p.vol) { p.mute = !p.mute; p.vol->SetMute(p.mute, nullptr); }
+    case E_OUT: case E_IN: { Endpoint& p = (e.k == E_OUT ? g_out : g_in)[e.idx];
+        if (e.k == E_OUT && !p.isDefault && !p.mute) {   // a speaker playing a copy: Knob silences its copy (no Windows mute: see CopyMuted)
+            bool m = !CopyMuted(p.id); CopyMuteSet(p.id, m);
+            KLog(L"AUDIO", L"%s %s in Knob (its copy)", m ? L"muted" : L"unmuted", p.name.c_str());
+            break;
+        }
+        if (p.vol) { p.mute = !p.mute; p.vol->SetMute(p.mute, nullptr); }
         if (e.k == E_OUT) {   // what got muted, and where everything was playing at that moment (to find out why muting one speaker silenced another)
             std::wstring st; for (auto& o : g_out) { if (!st.empty()) st += L", "; st += o.name + (o.isDefault ? L" [default]" : L"") + (g_mirror.count(o.id) ? L" [copy]" : L"") + (o.mute ? L" [muted]" : L""); }
             std::wstring ap; for (auto& a : g_apps) if (!a.outId.empty()) { for (auto& o : g_out) if (o.id == a.outId) ap += L" " + a.name + L"->" + o.name; }
@@ -3615,6 +3630,7 @@ static void DrawEl(Graphics& g, int index) {
                 FillRound(g, T.accent, RectF(bx + b * S(4.5f), cy1 + S(5) - hgt, S(2.5f), hgt), S(1));
             }
         }
+        if (e.k == E_OUT && !OutPlays(e.idx)) return;   // nothing plays here: no volume or mute
         RectF mr = CtlMute(e, cy2);
         DrawIconBtn(g, mr, muteG, muted ? T.t3 : T.t1, hovEl && g_hover.h == H_MUTE);
         int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
@@ -4620,7 +4636,7 @@ static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play t
     g_prevOutKnown = true;
 }
 static void ClickOutput(int i) {   // a click switches to that speaker alone, like Windows; several speakers live in Settings › Sound
-    bool had = !g_mirror.empty();
+    bool had = !g_mirror.empty(); CopyMuteClear();
     g_mirror.clear();
     if (!g_out[i].isDefault) SetDefaultDevice(g_out[i].id);
     LoadEndpoints(eRender, g_out);
