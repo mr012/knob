@@ -14,6 +14,8 @@
 #endif
 #define NOMINMAX
 #include <windows.h>
+#include <csignal>
+#include <exception>
 #include <windowsx.h>
 #include <objbase.h>
 #include <shellapi.h>
@@ -58,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.1"
+#define APP_VERSION L"1.44.2"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -454,6 +456,7 @@ static void LoadSettings() {
     }
 }
 static void SaveSettingsImpl();
+static void RunFlagEnd();
 static void SaveSettings() { SaveSettingsImpl(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
 static void SaveSettingsImpl() {
     if (g_noSave) return;
@@ -9253,6 +9256,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_FOCUSPANEL:
         if (g_visible && !g_set) { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); ForceForeground(h); }
         return 0;
+    case WM_ENDSESSION: if (wp) { SaveSettings(); RunFlagEnd(); } return 0;   // Windows is shutting down or signing out: that is a clean end, not a crash
     case WM_APP_QUIT: DestroyWindow(h); return 0;
     case WM_APP_VOLCHANGED:
         InterlockedExchange(&g_volPending, 0);
@@ -9737,6 +9741,14 @@ static void RunFlagStart() {   // a file that exists only while Knob runs: if it
     if (f != INVALID_HANDLE_VALUE) { char v[32]; int n = snprintf(v, sizeof(v), "%ls", APP_VERSION); DWORD w; WriteFile(f, v, n, &w, nullptr); CloseHandle(f); }
 }
 static void RunFlagEnd() { DeleteFileW(RunFlagPath().c_str()); }
+static void CrashNote(const char* what) {   // a crash that isn't a Windows exception (an uncaught C++ error, an abort): say which, and where Knob had got to
+    char b[500]; int n = snprintf(b, sizeof(b), "Knob %ls, Windows build %u: %s, last step: %s\r\n", APP_VERSION, WinBuild(), what, g_crumb); CrashAppend(b, n);
+}
+static void CrashTerminate() {
+    const char* w = "uncaught C++ error or library failure (std::terminate)";
+    CrashNote(w); abort();
+}
+static void CrashAbort(int) { CrashNote("abort (the program stopped itself)"); _exit(3); }
 static std::string UrlEnc(const std::string& in) {
     std::string o; char h[4];
     for (unsigned char c : in) { if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(h, sizeof(h), "%%%02X", c); o += h; } }
@@ -9755,7 +9767,7 @@ static void ReportProblem() {   // opens a GitHub issue with the version, Window
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
-    SetUnhandledExceptionFilter(CrashLog);
+    SetUnhandledExceptionFilter(CrashLog); std::set_terminate(CrashTerminate); signal(SIGABRT, CrashAbort);
 #ifdef KNOB_DEMO
     g_demo = cmd && wcsstr(cmd, L"--demo");
 #endif
