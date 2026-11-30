@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.16"
+#define APP_VERSION L"1.44.17"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6878,9 +6878,9 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
 // with a Clock | Party switch. Every option of the shown screen is in it, so changes show up at once and nothing hides the picture (it can be hidden with the arrow).
 static HWND g_pvPanel = nullptr; static int g_pvView = 0;   // 0 clock, 1 party
 static bool g_pvHidden = false, g_pvManual = false, g_pvDrag = false, g_pvSlide = false; static int g_pvStep = 0;   // g_pvStep: the id of the size or brightness slider being dragged
-static float g_pvScroll = 0, g_pvScrollT = 0, g_pvHeadH = 0, g_pvContentH = 0, g_pvViewH = 0, g_pvSbOff = 0; static bool g_pvSecOpen[3] = {true, false, false}; static int g_pvSb = 0;   // the panel scrolls: eased towards a target; sections (clock, background, PiP) fold
+static float g_pvScroll = 0, g_pvScrollT = 0, g_pvHeadH = 0, g_pvContentH = 0, g_pvViewH = 0, g_pvSbOff = 0; static bool g_pvSecOpen[3] = {true, false, false}; static float g_pvSecA[3] = {1.f, 0.f, 0.f}; static int g_pvEditLast = 1; static int g_pvSb = 0;   // the panel scrolls: eased towards a target; sections (clock, background, PiP) fold
 static int g_pvOpen = -1, g_pvHot = -1, g_pvW = 0, g_pvH = 0; static POINT g_pvPos = {0, 0}, g_pvDragOff = {0, 0};
-struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown, 2 switch, 3 slider, 4 note, 5 option of the open list
+struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; float clipB = 0; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown, 2 switch, 3 slider, 4 note, 5 option of the open list
 static std::vector<PvRow> g_pvRows;
 static const wchar_t* PV_POS[10] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"};
 static void PvDestroyScenes();
@@ -7174,37 +7174,38 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
         if (file.empty()) { const wchar_t* cl = L"Choose…"; float bw = MeasureW(cl, g_f11) + S(22); add(22, pickId, cl, L"", RectF(pad + iw - S(4) - bw, y + (rh - S(26)) / 2, bw, S(26))); }
         else add(20, swId, L"", L"", RectF(pad + iw - S(4) - S(40), y + (rh - S(20)) / 2, S(40), S(20)), on);
         y += rh;
-        if (g_pvSecOpen[sec] && !file.empty()) {
-            float gap = S(6), bw = (iw - 2 * gap) / 3;
+    };
+    auto featBody = [&](int pickId, int clearId, const std::wstring& file) {
+        if (!file.empty()) {
+            float gap = S(6), bw = (iw - gap) / 2;
             add(22, pickId, L"Change", L"", RectF(pad, y + S(1), bw, S(28)));
-            add(22, editId, L"Edit", L"", RectF(pad + bw + gap, y + S(1), bw, S(28)), g_pvEdit == sec);
-            add(23, clearId, L"Remove", L"", RectF(pad + 2 * (bw + gap), y + S(1), bw, S(28)));
+            add(23, clearId, L"Remove", L"", RectF(pad + bw + gap, y + S(1), bw, S(28)));
             y += S(36);
         }
     };
+    size_t gi0 = 0; float gy0 = 0;   // a folding section's rows: they are laid out whole, and while it opens or closes only the part that has opened shows
+    auto gbeg = [&]() { gi0 = g_pvRows.size(); gy0 = y; };
+    auto gend = [&](int sec) { float a = g_pvSecA[sec], hf = y - gy0; if (hf > 0 && a < 0.999f) { float e = a * a * (3 - 2 * a); y = gy0 + hf * e; for (size_t i = gi0; i < g_pvRows.size(); i++) g_pvRows[i].clipB = y; } };
+    auto shown = [&](int sec) { return g_pvSecOpen[sec] || g_pvSecA[sec] > 0.002f; };
     if (g_pvView == 0) {
         section(0, L"Clock");
-        if (g_pvSecOpen[0]) {
+        if (shown(0)) { gbeg();
             dd(40, L"Layout"); dd(52, L"Weight"); dd(53, L"Font"); sw(44, L"Italic", g_ckItal);
             divider(); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
             divider(); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
             divider(); dd(46, L"Position"); if (g_ckNow) dd(47, L"What's playing");
+            gend(0);
         }
         divider();
         feat(1, L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
-        if (g_pvSecOpen[1] && !g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; dd(54, L"Zoom"); }
+        if (shown(1)) { gbeg(); featBody(59, 61, g_picFile); if (!g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; dd(54, L"Zoom"); } gend(1); }
         divider();
         feat(2, L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
-        if (g_pvSecOpen[2]) { dd(49, L"Position"); if (!g_picFile2.empty()) dd(55, L"Zoom"); }
-        if (g_pvEdit && !(g_pvEdit == 1 ? g_picFile : g_picFile2).empty()) {   // the editing section: one place to move and zoom either picture, on the preview itself
-            divider(); hdr(g_pvEdit == 1 ? L"Editing the background" : L"Editing the PiP");
-            if (g_pvEdit == 1) { add(4, 0, L"Drag on the screen to move it.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
-            else if (g_pipPos == 3) { dd(51, L"Drag"); add(4, 0, g_pvPipCrop ? L"Drag moves the picture inside the PiP." : L"Drag moves the PiP anywhere on the screen.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
-            else { add(4, 0, L"Drag moves the picture inside the PiP.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); add(4, 0, L"To place the PiP anywhere, set its Position to Free.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18); }
-            add(4, 0, L"Scroll to zoom out or in.", L"", RectF(pad + S(6), y, iw, S(18))); y += S(18);
-            if (g_pvEdit == 2) dd(50, L"Corners");
-            add(22, 69, L"Reset", L"", RectF(pad, y + S(6), S(80), S(30))); add(22, 68, L"Done", L"", RectF(pad + iw - S(80), y + S(6), S(80), S(30))); y += S(42);
-        } else g_pvEdit = 0;
+        if (shown(2)) { gbeg(); featBody(63, 65, g_picFile2); dd(49, L"Position"); if (!g_picFile2.empty()) dd(55, L"Zoom"); gend(2); }
+        {   // no Edit button: a picture's section being open is what lets you drag it on the preview (the PiP only when its position is Free) and scroll to zoom
+            bool e1 = g_pvSecOpen[1] && !g_picFile.empty(), e2 = g_pvSecOpen[2] && !g_picFile2.empty() && g_pipPos == 3;
+            g_pvEdit = e1 && e2 ? g_pvEditLast : e1 ? 1 : e2 ? 2 : 0;
+        }
     } else {
         hdr(L"Party screen"); dd(19, L"Look"); divider(); sw(28, L"What's playing", g_partyInfo); if (g_partyInfo) dd(56, L"Position");
     }
@@ -7216,7 +7217,7 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
     float contentH = y + S(12), maxH = (float)(g_pvMonRc.bottom - g_pvMonRc.top) - S(56) - S(28), vh = std::min(contentH, maxH), maxS = std::max(0.f, contentH - vh);
     g_pvHeadH = headH; g_pvContentH = contentH; g_pvViewH = vh;
     g_pvScrollT = std::max(0.f, std::min(g_pvScrollT, maxS)); g_pvScroll = std::max(0.f, std::min(g_pvScroll, maxS));
-    if (g_pvScroll > 0) for (auto& r : g_pvRows) if (r.kind < 10 || r.kind > 13) r.r.Y -= g_pvScroll;
+    if (g_pvScroll > 0) for (auto& r : g_pvRows) if (r.kind < 10 || r.kind > 13) { r.r.Y -= g_pvScroll; if (r.clipB > 0) r.clipB -= g_pvScroll; }
     return vh;
 }
 static bool PvSbThumb(RectF* thumb, RectF* track) {   // the scrollbar, when there is more than fits
@@ -7258,7 +7259,7 @@ static void PvRender() {
     Color lineC = T.dark ? Color(34, 255, 255, 255) : Color(40, 0, 0, 0);
     for (int i = 0; i < (int)g_pvRows.size(); i++) {
         const PvRow& r = g_pvRows[i]; bool hot = i == g_pvHot;
-        if (r.kind >= 10 && r.kind <= 13) g.ResetClip(); else g.SetClip(RectF(0, g_pvHeadH, (float)W, (float)H - g_pvHeadH));   // the rows slide under the tabs
+        if (r.kind >= 10 && r.kind <= 13) g.ResetClip(); else g.SetClip(RectF(0, g_pvHeadH, (float)W, r.clipB > 0 ? std::max(0.f, std::min((float)H, r.clipB) - g_pvHeadH) : (float)H - g_pvHeadH));   // the rows slide under the tabs
         if (r.kind == 25) { Pen lp(lineC, 1.f); g.DrawLine(&lp, r.r.X + S(4), r.r.Y, r.r.X + r.r.Width - S(4), r.r.Y); }
         else if (r.kind == 24) {   // a section that folds
             if (hot) FillRound(g, T.subtle, r.r, S(7));
@@ -7398,7 +7399,7 @@ static void PvDropSync() {   // shows, moves or hides the open dropdown's list t
     SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 static int PvHit(int x, int y) {
-    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18 || r.kind == 25) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18 || r.kind == 25) continue; if (r.clipB > 0 && y >= r.clipB) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
     return -1;
 }
 static void PvSlideTo(int x) {
@@ -7437,7 +7438,7 @@ static void PvPick(HWND owner, int id) {   // choose or remove one of the two bl
     wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)};
     of.hwndOwner = owner; of.lpstrFilter = L"Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Background picture for the black screen" : L"PiP picture for the black screen";
-    if (GetOpenFileNameW(&of)) { dst = f; on = true; g_pvSecOpen[id == 59 ? 1 : 2] = true; }
+    if (GetOpenFileNameW(&of)) { dst = f; on = true; g_pvSecOpen[id == 59 ? 1 : 2] = true; g_pvEditLast = id == 59 ? 1 : 2; if (g_pvPanel) SetTimer(g_pvPanel, 9, 15, nullptr); }
 }
 static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -7458,6 +7459,12 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMER:
         if (wp == 5) { KillTimer(h, 5); PvFlushOld(); }
+        else if (wp == 9) {   // a folding section opens or closes smoothly
+            bool moving = false;
+            for (int q = 0; q < 3; q++) { float t = g_pvSecOpen[q] ? 1.f : 0.f, d = t - g_pvSecA[q]; if (std::fabs(d) < 0.01f) g_pvSecA[q] = t; else { g_pvSecA[q] += d * 0.22f; moving = true; } }
+            if (!moving) KillTimer(h, 9);
+            PvRender();
+        }
         else if (wp == 8) {   // the scroll eases to where the wheel sent it
             float d = g_pvScrollT - g_pvScroll;
             if (std::fabs(d) < 0.5f) { g_pvScroll = g_pvScrollT; KillTimer(h, 8); } else g_pvScroll += d * 0.3f;
@@ -7486,7 +7493,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (i < 0) { if (y < S(48)) { POINT p; GetCursorPos(&p); g_pvDragOff = {p.x - g_pvPos.x, p.y - g_pvPos.y}; g_pvDrag = true; SetCapture(h); } return 0; }   // the strip at the top moves it
         PvRow r = g_pvRows[i];
         if (r.kind == 13) { PvClose(); return 0; }
-        if (r.kind == 24) { g_pvSecOpen[r.id] = !g_pvSecOpen[r.id]; PvRender(); return 0; }
+        if (r.kind == 24) { g_pvSecOpen[r.id] = !g_pvSecOpen[r.id]; if (g_pvSecOpen[r.id] && r.id > 0) g_pvEditLast = r.id; SetTimer(h, 9, 15, nullptr); PvRender(); return 0; }
         if (r.kind == 12) { g_pvHidden = !g_pvHidden; g_pvOpen = -1; PvRender(); return 0; }
         if (r.kind == 10 || r.kind == 11) {
             int v = r.kind == 11;
