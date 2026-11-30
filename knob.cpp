@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.3"
+#define APP_VERSION L"1.44.4"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -9663,6 +9663,18 @@ static void WaitForExit(HWND w) {
     if (ph) { WaitForSingleObject(ph, 6000); CloseHandle(ph); }
     else for (int i = 0; i < 60 && IsWindow(w); i++) Sleep(100);
 }
+static int FileVerPacked(const std::wstring& path) {   // the version stamped in an exe, in ParseVer's packing (0 if it can't be read)
+    HMODULE vd = LoadLibraryW(L"version.dll"); if (!vd) return 0;
+    typedef DWORD (WINAPI* Sz_t)(LPCWSTR, LPDWORD); typedef BOOL (WINAPI* Gi_t)(LPCWSTR, DWORD, DWORD, LPVOID); typedef BOOL (WINAPI* Vq_t)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
+    Sz_t sz = (Sz_t)GetProcAddress(vd, "GetFileVersionInfoSizeW"); Gi_t gi2 = (Gi_t)GetProcAddress(vd, "GetFileVersionInfoW"); Vq_t vq = (Vq_t)GetProcAddress(vd, "VerQueryValueW");
+    int r = 0;
+    if (sz && gi2 && vq) {
+        DWORD z = 0, n = sz(path.c_str(), &z); std::vector<BYTE> buf(n ? n : 1);
+        VS_FIXEDFILEINFO* fi = nullptr; UINT fl = 0;
+        if (n && gi2(path.c_str(), 0, n, buf.data()) && vq(buf.data(), L"\\", (LPVOID*)&fi, &fl) && fi) r = (HIWORD(fi->dwFileVersionMS) << 16) | (LOWORD(fi->dwFileVersionMS) << 8) | HIWORD(fi->dwFileVersionLS);
+    }
+    FreeLibrary(vd); return r;
+}
 // Returns true when this process should exit (another copy takes over).
 static bool InstallOrUpdate() {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -9683,6 +9695,9 @@ static bool InstallOrUpdate() {
     if (HWND old = FindWindowW(L"LiteMixFlyout", nullptr)) {   // the app's previous name
         PostMessageW(old, WM_CLOSE, 0, 0);
         WaitForExit(old);
+    }
+    if (!installed && GetFileAttributesW(inst.c_str()) != INVALID_FILE_ATTRIBUTES && FileVerPacked(inst) > ParseVer(APP_VERSION)) {   // an old Knob.exe started by hand: run the newer installed one instead of replacing it with this
+        if ((INT_PTR)ShellExecuteW(nullptr, L"open", inst.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32) return true;
     }
     if (!installed) {
         bool copied = false;
