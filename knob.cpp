@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.50"
+#define APP_VERSION L"1.44.51"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5762,7 +5762,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             Color cMain = poster ? Color(255, 255, 255, 255) : T.t1, cSub = poster ? Color(191, 255, 255, 255) : T.t2, cIcon = poster ? Color(217, 255, 255, 255) : T.t2, cDim = poster ? Color(128, 255, 255, 255) : T.t3;
             // The backgrounds that already show the cover's colour (Blurred cover, Cover photo): the play button and the bar are neutral, white
             // (near black on a light Blurred cover), so the colour isn't shown twice; the other backgrounds: the cover's colour on them
-            const bool neutral = poster || g_fGlow == 2;
+            const bool neutral = g_fCover && (poster || g_fGlow == 2);   // (Colours from the cover off: Knob's accent on every layout and background)
             const Color ctl = !neutral ? acc : (poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34)), ctlIcon = neutral && (poster || T.dark) ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
