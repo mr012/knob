@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.35"
+#define APP_VERSION L"1.44.36"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5721,7 +5721,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 timesBar(g, pad, x1, S(140));
                 playerList(g);
             } else if (lay == FL_VINYL) {   // G: the cover as a record sliding out of the left edge, turning while the song plays
-                float r = S(70), cx = S(36), cy = H / 2;
+                float cx = S(30), cy = H / 2, r = sqrtf(cx * cx + cy * cy) + S(3);   // big enough that the record covers both left corners completely (the card's edge crops it)
                 for (int i = 3; i >= 1; i--) { SolidBrush sh(Color((BYTE)(22 / i), 0, 0, 0)); g.FillEllipse(&sh, cx - r - S(2) * i, cy - r + S(6) - S(2) * i, 2 * (r + S(2) * i), 2 * (r + S(2) * i)); }
                 int key = (int)lroundf(r * 10);
                 if (!g_popDiscBmp || g_popDiscK != key) {   // the grooves, drawn once per size
