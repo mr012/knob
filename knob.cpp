@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.23"
+#define APP_VERSION L"1.44.24"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -87,6 +87,7 @@ static const GUID KNOB_TRAY_GUID = {0x5b3c1e7a, 0x2f4d, 0x4c8e, {0x9a, 0x61, 0x3
 static bool g_keepAwake = false;
 static int g_tab = T_SOUND;
 static int g_style = 1;      // 0 = Solid, 1 = Glass
+static int g_fStyle = 1;     // the flyouts' own Solid or Glass (Settings › Flyouts)
 static int g_accentId = 0;   // 0 = Windows accent, 1 = custom (g_accentHue / g_accentSat)
 static int g_accentHue = 25, g_accentSat = 85;
 static float g_scroll[4] = {0, 0, 0, 0};   // per tab + shortcuts page
@@ -151,10 +152,12 @@ static int g_ckStyle = 0, g_ckSize = 50, g_ckBright = 0, g_ckColour = 0, g_ckHou
 static bool g_crashLog = true;   // a log of crashes on this PC (nothing is sent anywhere)
 static void ReportProblem();
 static int g_npPos = 7;   // where "what's playing" sits: the same grid as the clock, 9 = moves around
-static int g_pvEdit = 0, g_pipFX = 50, g_pipFY = 20, g_pvPipCrop = 0;   // g_pvEdit: 0 not editing, 1 the background, 2 the PiP (in the full-screen preview); the free PiP's centre in % of the screen; Move or Crop
+static int g_pvEdit = 0, g_pvPipCrop = 0; static float g_pipFX = 50, g_pipFY = 20;   // g_pvEdit: 0 not editing, 1 the background, 2 the PiP (in the full-screen preview); the free PiP's centre in % of the screen; Move or Crop
 static bool g_pvDragging = false; static POINT g_pvDragLast = {0, 0};
+static bool PvGesturing();   // a picture is moving or zooming on the preview right now
 static Gdiplus::RectF g_scPipRc; static float g_scPw[2] = {1, 1}, g_scPh[2] = {1, 1};   // what the preview scene last drew, so dragging can be turned into a move
-static int g_picZ[2] = {100, 100}, g_picX[2] = {0, 0}, g_picY[2] = {0, 0}, g_pipRound = 20;   // the frame of each picture: zoom in %, how far it is moved (-100..100 of what is hidden), and the PiP's corner roundness in % of its side (50 = a circle)
+static float g_picZ[2] = {100, 100}, g_picX[2] = {0, 0}, g_picY[2] = {0, 0}; static int g_pipRound = 20;   // (decimals, so a pinch or a slow wheel moves them smoothly)
+   // the frame of each picture: zoom in %, how far it is moved (-100..100 of what is hidden), and the PiP's corner roundness in % of its side (50 = a circle)
 static int g_pipPos = 0;   // where the PiP picture sits against the clock: above, left of it, right of it (always stuck to the clock)
 static int g_ckPos = 0, g_ckDrift = 0;   // where the clock sits (a 3 x 3 grid, 0 = centre) and how far it wanders each minute (off, a little, more)
 static bool g_ckDate = true, g_ckNow = false, g_picFull = false, g_picSmall = false;
@@ -386,8 +389,8 @@ static void LoadSettings() {
         auto gi = [&](const wchar_t* k, int d, int lo, int hi) { return std::max(lo, std::min(hi, (int)GetPrivateProfileIntW(L"main", k, d, g_iniPath.c_str()))); };
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
         { int od = gi(L"offdelay2", -1, -1, 6); if (od < 0) { int old = gi(L"offdelay", 0, 0, 4); static const int mapOld[5] = {0, 3, 4, 5, 6}; od = mapOld[old]; } g_offDelay = od; } g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
-        g_ckStyle = gi(L"ckstyle", 0, 0, 3); { int v = gi(L"cksz", -1, -1, 100); g_ckSize = v >= 0 ? v : gi(L"cksize", 1, 0, 2) * 50; } if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx", 50, 0, 100); g_pipFY = gi(L"pipfy", 20, 0, 100); g_pipRound = gi(L"piprnd", 20, 0, 50);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); g_picZ[q] = gi(kz, 100, 25, 400); { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); g_picX[q] = gi(mx, -9999, -9999, 1000); g_picY[q] = gi(my, -9999, -9999, 1000); if (g_picX[q] == -9999) g_picX[q] = gi(kx, 0, -100, 100) * 10; if (g_picY[q] == -9999) g_picY[q] = gi(ky, 0, -100, 100) * 10; } }   // the old "Small" style is Light at the small size
+        g_ckStyle = gi(L"ckstyle", 0, 0, 3); { int v = gi(L"cksz", -1, -1, 100); g_ckSize = v >= 0 ? v : gi(L"cksize", 1, 0, 2) * 50; } if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx10", gi(L"pipfx", 50, 0, 100) * 10, 0, 1000) / 10.f; g_pipFY = gi(L"pipfy10", gi(L"pipfy", 20, 0, 100) * 10, 0, 1000) / 10.f; g_pipRound = gi(L"piprnd", 20, 0, 50);
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); int zt = gi(kt, -1, -1, 4000); g_picZ[q] = zt >= 250 ? zt / 10.f : (float)gi(kz, 100, 25, 400); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); g_picX[q] = gi(mx, -9999, -9999, 1000); g_picY[q] = gi(my, -9999, -9999, 1000); if (g_picX[q] == -9999) g_picX[q] = gi(kx, 0, -100, 100) * 10; if (g_picY[q] == -9999) g_picY[q] = gi(ky, 0, -100, 100) * 10; } }   // the old "Small" style is Light at the small size
         { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
@@ -396,6 +399,7 @@ static void LoadSettings() {
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 3); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
+        g_fStyle = gi(L"fstyle", g_style, 0, 1);   // until it's set, the flyouts keep the look they had (the panel's)
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = gi(L"fcentre", 1, 0, 1); g_fPlayer = gi(L"fplayer", 1, 0, 1);
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -473,12 +477,12 @@ static void SaveSettingsImpl() {
         auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
         wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
         wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); WritePrivateProfileStringW(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
-        wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", g_pipFX); wi(L"pipfy", g_pipFY); wi(L"piprnd", g_pipRound);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, g_picZ[q]); { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, g_picX[q]); wi(my, g_picY[q]); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
+        wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partynp", g_partyNp); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
-        wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
+        wi(L"fstyle", g_fStyle); wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
     { std::wstring n; for (auto& kv : g_night) { n += kv.first + L"=" + (kv.second.on ? L"1," : L"0,") + std::to_wstring(kv.second.str); n.push_back(0); } n.push_back(0);
@@ -5454,7 +5458,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
         g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetCompositingMode(CompositingModeSourceCopy);
         { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
-        { Color sf = g_popGlass ? T.surface : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, box); }
+        { Color sf = g_popGlass ? (T.dark ? Color(40, 16, 16, 16) : Color(40, 250, 250, 250)) : (T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243)); SolidBrush b(sf); g.FillRectangle(&b, box); }
         g.SetCompositingMode(CompositingModeSourceOver);
         float W = (float)w, H = (float)h;
         g.SetClip(box);
@@ -5996,7 +6000,7 @@ static void PopArm() {   // how long it stays: the setting, longer while the mou
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
 static int g_styleKind = -1;   // the kind of flyout the style is being set for
 static void PopApplyStyle() {
-    bool wantGlass = g_style == 1 && TransparencyOn() && T.glass && !(g_styleKind == POP_MEDIA && g_fLayout == FL_ISLAND);   // the island changes shape as it opens: it is drawn solid, so no blurred box shows behind the pill
+    bool wantGlass = g_fStyle == 1 && TransparencyOn() && !(g_styleKind == POP_MEDIA && g_fLayout == FL_ISLAND);   // the island changes shape as it opens: it is drawn solid, so no blurred box shows behind the pill
     static int lastKey = -1; static HWND lastWnd = nullptr; int key = (wantGlass ? 1 : 0) | (T.dark ? 2 : 0);
     if (lastWnd == g_pop && lastKey == key) return;   // nothing about the look changed since the last time
     lastWnd = g_pop; lastKey = key;
@@ -6664,7 +6668,7 @@ static Gdiplus::Bitmap* ClockPicLow(int slot) {   // a small copy (at most 480 p
     if (!full) { delete low[slot]; low[slot] = nullptr; from[slot].clear(); src[slot] = nullptr; return nullptr; }
     if (!low[slot] || from[slot] != f || src[slot] != full) {
         delete low[slot]; from[slot] = f; src[slot] = full;
-        float k = std::min(1.f, 480.f / (float)std::max(full->GetWidth(), full->GetHeight()));
+        float k = std::min(1.f, 960.f / (float)std::max(full->GetWidth(), full->GetHeight()));   // 960: zoomed in while it moves, 480 was a blur
         int nw = std::max(1, (int)(full->GetWidth() * k)), nh = std::max(1, (int)(full->GetHeight() * k));
         low[slot] = new Gdiplus::Bitmap(nw, nh, PixelFormat32bppPARGB);
         Graphics gg(low[slot]); gg.SetInterpolationMode(InterpolationModeHighQualityBicubic); gg.SetPixelOffsetMode(PixelOffsetModeHalf); gg.DrawImage(full, RectF(0, 0, (float)nw, (float)nh), 0, 0, (float)full->GetWidth(), (float)full->GetHeight(), UnitPixel);
@@ -6741,15 +6745,15 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         float psx = 0, psy = 0;   // pixel shift: a slow Lissajous path, whole pixels, never more than ~0.6% of the width, so no stroke stays on the same pixels
         if (g_ckShift && !preview) PixelShiftAt((float)w, psx, psy);
         float dx = w * (gridX[gp] - 0.5f) + wx + psx, dy = hh * (gridY[gp] - 0.5f) + wy + psy;
-        bool lowPics = preview || g_pvDragging;   // while a picture is being dragged in the preview, the small copies keep it smooth
+        bool moving = !preview && PvGesturing(), lowPics = preview || moving;   // while a picture moves in the preview, the small copies keep it smooth
         Gdiplus::Bitmap* picF = lowPics ? ClockPicLow(0) : ClockPic(0), *picS = lowPics ? ClockPicLow(1) : ClockPic(1);
         if (picF && g_picFull) {   // the picture over the whole screen, cropped to fit, dimmed
             float pw = (float)picF->GetWidth(), ph = (float)picF->GetHeight(), k = 0;   // (a little over when shifting, so shifting never shows an edge)
-            (void)k; g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            (void)k; g.SetInterpolationMode(moving ? InterpolationModeBilinear : InterpolationModeHighQualityBilinear);
             RectF d = PicDest(0, pw, ph, RectF(0, 0, (float)w, (float)hh), g_ckShift && !preview ? 1.04f : 1.f);
             if (d.Width >= w) d.X = std::max(w - d.Width, std::min(0.f, d.X + psx)); else d.X += psx;
             if (d.Height >= hh) d.Y = std::max(hh - d.Height, std::min(0.f, d.Y + psy)); else d.Y += psy;
-            g_scPw[0] = pw; g_scPh[0] = ph;
+            if (!preview) { g_scPw[0] = pw; g_scPh[0] = ph; }   // (only the full-size preview: Settings' small copy must not move where a click lands)
             DrawDimmed(g, picF, d, 0.05f + g_picDim / 100.f * 0.55f);
             if (!preview && g_pvEdit == 1) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawRectangle(&op, d.X, d.Y, d.Width, d.Height); }
         }
@@ -6806,12 +6810,12 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 float fx = w * g_pipFX / 100.f + psx, fy = hh * g_pipFY / 100.f + psy;
                 pr = RectF(std::max(0.f, std::min(fx - ps / 2, w - ps)), std::max(0.f, std::min(fy - ps / 2, hh - ps)), ps, ps);
             }
-            g_scPipRc = pr;
+            if (!preview) g_scPipRc = pr;
             GraphicsPath cp; AddRound(cp, pr, ps * g_pipRound / 100.f);
             if (pipReal) {
-                GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+                GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(moving ? InterpolationModeBilinear : InterpolationModeHighQualityBicubic);
                 float pw = (float)picS->GetWidth(), ph = (float)picS->GetHeight();
-                g_scPw[1] = pw; g_scPh[1] = ph;
+                if (!preview) { g_scPw[1] = pw; g_scPh[1] = ph; }
                 DrawDimmed(g, picS, PicDest(1, pw, ph, pr, 1.f), std::min(1.f, lev + 0.1f));
                 g.Restore(gs0);
                 if (!preview && g_pvEdit == 2) { Pen op(Color(90, 255, 255, 255), std::max(1.f, 1.5f * g_scale)); op.SetDashStyle(DashStyleDash); g.DrawPath(&op, &cp); }
@@ -6859,44 +6863,116 @@ static void PaintClock(HWND h, HDC dc) {   // on the black screen
 
 static bool g_pvPanel_alive();
 static void PvRaise();
+static void PvChanged();
+static void PvEditSet(int e);   // which picture is being adjusted on the preview (0 none, 1 the background, 2 the PiP); the panel follows
 static DWORD g_ckFadeT0 = 0;
+// ---- adjusting a picture on the preview, the way a photo app does: the wheel zooms in eased steps around the mouse, a touchpad pinch
+// zooms with the fingers (Windows sends it as Ctrl + very small wheel steps), two fingers move it, and dragging moves it too
+static float g_pzT = 100; static int g_pzSlot = 0; static PointF g_pzAt; static bool g_pzAnim = false;   // the eased wheel zoom: where it's going, for which picture, around which point
+static DWORD g_pvGestT = 0;   // the last gesture: small copies keep it smooth while it moves, the sharp picture and the save come once it stops
+static bool PvGesturing() { return g_pzAnim || g_pvDragging || GetTickCount() - g_pvGestT < 180; }
+static RectF PicFrame(HWND h, int sl) { RECT cr; GetClientRect(h, &cr); return sl == 0 ? RectF(0, 0, (float)cr.right, (float)cr.bottom) : g_scPipRc; }
+static float PicExtra(int sl) { return sl == 0 && g_ckShift ? 1.04f : 1.f; }
+static void PicClampPan(int sl, RectF fr) {   // the background can't be pulled past its edges once it covers the screen (it's drawn that way, so moving further did nothing)
+    g_picX[sl] = std::max(-1000.f, std::min(1000.f, g_picX[sl])); g_picY[sl] = std::max(-1000.f, std::min(1000.f, g_picY[sl]));
+    if (sl != 0 || fr.Width < 1 || fr.Height < 1) return;
+    RectF d = PicDest(0, g_scPw[0], g_scPh[0], fr, PicExtra(0));
+    auto lim = [&](float& v, float frw, float size) { if (size < frw) return; float half = (size - frw) / 2 / frw * 1000.f; v = std::max(-half, std::min(half, v)); };
+    lim(g_picX[0], fr.Width, d.Width); lim(g_picY[0], fr.Height, d.Height);
+}
+static void PicZoomAt(int sl, float z, PointF at, RectF fr) {   // a new zoom, keeping the point under the mouse (or between the fingers) where it is
+    z = std::max(25.f, std::min(400.f, z));
+    if (fr.Width < 1 || fr.Height < 1 || g_scPw[sl] <= 0 || g_scPh[sl] <= 0) { g_picZ[sl] = z; return; }
+    RectF d0 = PicDest(sl, g_scPw[sl], g_scPh[sl], fr, PicExtra(sl));
+    float u = (at.X - d0.X) / std::max(1.f, d0.Width), v = (at.Y - d0.Y) / std::max(1.f, d0.Height);
+    g_picZ[sl] = z;
+    RectF d1 = PicDest(sl, g_scPw[sl], g_scPh[sl], fr, PicExtra(sl));
+    g_picX[sl] += (at.X - u * d1.Width - d1.X) / fr.Width * 1000.f; g_picY[sl] += (at.Y - v * d1.Height - d1.Y) / fr.Height * 1000.f;
+    PicClampPan(sl, fr);
+}
+static int PvPicAt(int x, int y) {   // which picture is under a point of the preview (the PiP is on top)
+    if (g_picSmall && !g_picFile2.empty() && x >= g_scPipRc.X && x < g_scPipRc.X + g_scPipRc.Width && y >= g_scPipRc.Y && y < g_scPipRc.Y + g_scPipRc.Height) return 2;
+    if (g_picFull && !g_picFile.empty()) return 1;
+    return 0;
+}
+static void PvGestureTick(HWND h) { g_pvGestT = GetTickCount(); SetTimer(h, 4, 220, nullptr); InvalidateRect(h, nullptr, FALSE); }   // timer 4: it stopped, so redraw sharp and save
+static void PvWheel(HWND h, int delta, bool horiz, bool ctrl, POINT pt) {   // pt: in the preview's own coordinates
+    int at = PvPicAt(pt.x, pt.y), e = at ? at : g_pvEdit;
+    if (!e || (e == 2 && (!g_picSmall || g_picFile2.empty())) || (e == 1 && (!g_picFull || g_picFile.empty()))) return;
+    if (e != g_pvEdit) PvEditSet(e);
+    int sl = e - 1; RectF fr = PicFrame(h, sl);
+    if (at != e) pt = POINT{(LONG)(fr.X + fr.Width / 2), (LONG)(fr.Y + fr.Height / 2)};
+    bool fine = delta % WHEEL_DELTA != 0;   // a precision touchpad (or a free-spinning wheel) sends small steps; a mouse wheel sends whole notches
+    if (horiz || (fine && !ctrl)) {   // two fingers: move it, the way the fingers go
+        float px = horiz ? -delta / 120.f * S(60) : 0, py = horiz ? 0 : delta / 120.f * S(60);
+        g_pzAnim = false; KillTimer(h, 3);
+        g_picX[sl] += px / std::max(1.f, fr.Width) * 1000.f; g_picY[sl] += py / std::max(1.f, fr.Height) * 1000.f; PicClampPan(sl, fr);
+    } else if (fine) {   // a pinch: straight away, so it stays under the fingers
+        g_pzAnim = false; KillTimer(h, 3);
+        PicZoomAt(sl, g_picZ[sl] * powf(1.25f, delta / 120.f), PointF((float)pt.x, (float)pt.y), fr);
+    } else {   // a wheel notch: 12% further each notch, eased there around the mouse (notches in a row add up)
+        float from = g_pzAnim && g_pzSlot == sl ? g_pzT : g_picZ[sl];
+        g_pzT = std::max(25.f, std::min(400.f, from * powf(1.12f, delta / 120.f))); g_pzSlot = sl; g_pzAt = PointF((float)pt.x, (float)pt.y);
+        if (!g_pzAnim) { g_pzAnim = true; SetTimer(h, 3, 10, nullptr); }
+    }
+    PvGestureTick(h);
+}
 static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PaintClock(h, dc); EndPaint(h, &ps); return 0; }
     case WM_TIMER:
         if (wp == 2) { float t = std::min(1.f, (GetTickCount() - g_ckFadeT0) / 260.f); SetLayeredWindowAttributes(h, 0, (BYTE)(255 * t), LWA_ALPHA); if (t >= 1) KillTimer(h, 2); return 0; }
+        if (wp == 3) {   // the eased wheel zoom: most of the way each frame, in proportion (so 1x to 2x feels like 2x to 4x)
+            float z = g_picZ[g_pzSlot], r = logf(g_pzT / std::max(1.f, z));
+            if (fabsf(r) < 0.002f || !g_pvEdit) { if (g_pvEdit) PicZoomAt(g_pzSlot, g_pzT, g_pzAt, PicFrame(h, g_pzSlot)); g_pzAnim = false; KillTimer(h, 3); }
+            else PicZoomAt(g_pzSlot, z * expf(r * 0.28f), g_pzAt, PicFrame(h, g_pzSlot));
+            PvGestureTick(h); return 0;
+        }
+        if (wp == 4) { if (PvGesturing()) return 0; KillTimer(h, 4); SaveSettings(); InvalidateRect(h, nullptr, FALSE); PvChanged(); return 0; }   // it stopped: sharp again, saved, and the panel's sliders catch up
         if (!g_pvPanel_alive()) DestroyWindow(h); else InvalidateRect(h, nullptr, FALSE); return 0;   // the minute changes, or the preview panel was closed
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
-    case WM_SETCURSOR: SetCursor(LoadCursor(nullptr, g_pvEdit ? IDC_SIZEALL : IDC_ARROW)); return TRUE;
-    case WM_LBUTTONDOWN: PvRaise();   // the panel stays on top and keeps the keys
-        if (g_pvEdit) { g_pvDragging = true; g_pvDragLast = {(short)LOWORD(lp), (short)HIWORD(lp)}; SetCapture(h); } return 0;   // a click does nothing; only Close or Esc ends the preview
+    case WM_SETCURSOR: {   // over the picture being adjusted: it moves; over another picture: a click picks it
+        POINT pt; GetCursorPos(&pt); ScreenToClient(h, &pt); int at = PvPicAt(pt.x, pt.y);
+        SetCursor(LoadCursor(nullptr, g_pvDragging || (at && at == g_pvEdit) ? IDC_SIZEALL : at ? IDC_HAND : IDC_ARROW)); return TRUE;
+    }
+    case WM_LBUTTONDOWN: {   // a click on a picture adjusts it; a click where there is none stops (only Close or Esc ends the preview)
+        PvRaise();   // the panel stays on top and keeps the keys
+        int at = PvPicAt((short)LOWORD(lp), (short)HIWORD(lp));
+        if (at != g_pvEdit) PvEditSet(at);
+        if (g_pvEdit) { g_pzAnim = false; KillTimer(h, 3); g_pvDragging = true; g_pvDragLast = {(short)LOWORD(lp), (short)HIWORD(lp)}; SetCapture(h); }
+        return 0;
+    }
     case WM_MOUSEMOVE:
         if (g_pvDragging && g_pvEdit) {
             int mx = (short)LOWORD(lp), my = (short)HIWORD(lp); float dx = (float)(mx - g_pvDragLast.x), dy = (float)(my - g_pvDragLast.y); g_pvDragLast = {mx, my};
             RECT cr; GetClientRect(h, &cr); float cw = (float)cr.right, ch = (float)cr.bottom;
-            if (g_pvEdit == 2 && !g_pvPipCrop && g_pipPos == 3) { g_pipFX = std::max(0, std::min(100, g_pipFX + (int)lroundf(dx / cw * 100.f))); g_pipFY = std::max(0, std::min(100, g_pipFY + (int)lroundf(dy / ch * 100.f))); if (std::fabs(dx) < cw * 0.002f && std::fabs(dy) < ch * 0.002f) {} }
-            else {
+            if (g_pvEdit == 2 && !g_pvPipCrop && g_pipPos == 3) {   // a free PiP: dragging moves the frame itself, pixel by pixel
+                g_pipFX = std::max(0.f, std::min(100.f, g_pipFX + dx / cw * 100.f)); g_pipFY = std::max(0.f, std::min(100.f, g_pipFY + dy / ch * 100.f));
+            } else {
                 int sl = g_pvEdit == 1 ? 0 : 1; RectF fr = sl == 0 ? RectF(0, 0, cw, ch) : g_scPipRc;
-                float rx = std::max(1.f, fr.Width), ry = std::max(1.f, fr.Height);
-                g_picX[sl] = std::max(-1000, std::min(1000, g_picX[sl] + (int)lroundf(dx / rx * 1000.f))); g_picY[sl] = std::max(-1000, std::min(1000, g_picY[sl] + (int)lroundf(dy / ry * 1000.f)));
+                g_picX[sl] += dx / std::max(1.f, fr.Width) * 1000.f; g_picY[sl] += dy / std::max(1.f, fr.Height) * 1000.f; PicClampPan(sl, fr);
             }
-            InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
+            g_pvGestT = GetTickCount(); InvalidateRect(h, nullptr, FALSE); return 0;
         }
         break;
-    case WM_LBUTTONUP: if (g_pvDragging) { g_pvDragging = false; ReleaseCapture(); SaveSettings(); InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); } return 0;
-    case WM_MOUSEWHEEL: return 0;   // the wheel does nothing on the picture: zoom is the Zoom sliders
-    case WM_DESTROY: KillTimer(h, 1); if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
+    case WM_LBUTTONUP: if (g_pvDragging) { g_pvDragging = false; ReleaseCapture(); PvGestureTick(h); } return 0;
+    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: {
+        POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)}; ScreenToClient(h, &pt);   // (wheel positions come in screen coordinates)
+        PvWheel(h, GET_WHEEL_DELTA_WPARAM(wp), msg == WM_MOUSEHWHEEL, (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL) != 0, pt); return 0;
+    }
+    case WM_DESTROY: KillTimer(h, 1); KillTimer(h, 3); KillTimer(h, 4); g_pzAnim = false; if (g_clockPrev == h) g_clockPrev = nullptr; return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
 // ---------------------------------------------------------------- the preview panel: one translucent panel over a full-screen preview of the clock screen or the Party screen,
 // with a Clock | Party switch. Every option of the shown screen is in it, so changes show up at once and nothing hides the picture (it can be hidden with the arrow).
 static HWND g_pvPanel = nullptr; static int g_pvView = 0;   // 0 clock, 1 party
-static bool g_pvHidden = false, g_pvManual = false, g_pvDrag = false, g_pvSlide = false; static int g_pvStep = 0;   // g_pvStep: the id of the size or brightness slider being dragged
-static float g_pvScroll = 0, g_pvScrollT = 0, g_pvHeadH = 0, g_pvContentH = 0, g_pvViewH = 0, g_pvSbOff = 0; static bool g_pvSecOpen[3] = {true, false, false}; static float g_pvSecA[3] = {1.f, 0.f, 0.f}; static int g_pvEditLast = 1; static int g_pvSb = 0;   // the panel scrolls: eased towards a target; sections (clock, background, PiP) fold
+static bool g_pvHidden = false, g_pvManual = false, g_pvDrag = false; static int g_pvStep = 0;   // g_pvStep: the id of the size or brightness slider being dragged
+static float g_pvScroll = 0, g_pvScrollT = 0, g_pvHeadH = 0, g_pvContentH = 0, g_pvViewH = 0, g_pvSbOff = 0; static bool g_pvSecOpen[3] = {true, false, false}; static float g_pvSecA[3] = {1.f, 0.f, 0.f}; static int g_pvSb = 0;   // the panel scrolls: eased towards a target; sections (clock, background, PiP) fold
 static int g_pvOpen = -1, g_pvHot = -1, g_pvW = 0, g_pvH = 0; static POINT g_pvPos = {0, 0}, g_pvDragOff = {0, 0};
-struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; float clipB = 0; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown, 2 switch, 3 slider, 4 note, 5 option of the open list
+struct PvRow { int kind; int id; int idx; std::wstring label, val; RectF r; bool on; float clipB = 0; };   // kinds: 10 Clock tab, 11 Party tab, 12 hide arrow, 13 Close, 1 dropdown row, 7 dropdown button, 2 switch, 4 note, 9 tab of a choice, 14 label, 16 colour,
+                                                                                                    // 20 header switch, 22 button (icon when val is set), 24 folding header, 26 card, 30 slider, 31 italic, 32 picture
 static std::vector<PvRow> g_pvRows;
 static const wchar_t* PV_POS[10] = {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"};
 static void PvDestroyScenes();
@@ -6937,7 +7013,7 @@ static int PvCur(int id) {
     switch (id) {
     case 40: return g_ckStack; case 52: return g_ckWt; case 53: return CkFontIdx();
     case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour == 2 ? 1 : 0;
-    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 56: return g_partyNp; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 54: case 55: return (int)lroundf(logf(std::max(25, g_picZ[id - 54]) / 25.f) / logf(16.f) * 100.f); case 51: return g_pvPipCrop;
+    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 56: return g_partyNp; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 54: case 55: return (int)lroundf(logf(std::max(25.f, g_picZ[id - 54]) / 25.f) / logf(16.f) * 100.f); case 51: return g_pvPipCrop; case 57: return g_picDim;
     }
     return 0;
 }
@@ -7085,10 +7161,10 @@ static void PeDrag(HWND h, int x, int y) {
     if (g_peDrag == 1) {
         Gdiplus::Bitmap* pic = ClockPicLow(sl); if (!pic) return;
         RectF d = PicDest(sl, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-        (void)d; g_picX[sl] = std::max(-1000, std::min(1000, g_picX[sl] + (int)lroundf((x - g_peLast.x) / std::max(1.f, fr.Width) * 1000.f)));
-        g_picY[sl] = std::max(-1000, std::min(1000, g_picY[sl] + (int)lroundf((y - g_peLast.y) / std::max(1.f, fr.Height) * 1000.f)));
+        (void)d; g_picX[sl] = std::max(-1000.f, std::min(1000.f, g_picX[sl] + ((x - g_peLast.x) / std::max(1.f, fr.Width) * 1000.f)));
+        g_picY[sl] = std::max(-1000.f, std::min(1000.f, g_picY[sl] + ((y - g_peLast.y) / std::max(1.f, fr.Height) * 1000.f)));
         g_peLast.x = x; g_peLast.y = y;
-    } else if (g_peDrag == 2) { RectF s2 = PeSlider(zs); g_picZ[sl] = 100 + 5 * (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 60); }
+    } else if (g_peDrag == 2) { RectF s2 = PeSlider(zs); g_picZ[sl] = 100.f + 5 * (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 60); }
     else if (g_peDrag == 3) { RectF s2 = PeSlider(rs); g_pipRound = (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 50); }
     PeChanged(h);
 }
@@ -7114,7 +7190,7 @@ static LRESULT CALLBACK PeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_pvPanel) PvRender();
         return 0;
     case WM_LBUTTONUP: if (g_peDrag) { g_peDrag = 0; ReleaseCapture(); SaveSettings(); InvalidateRect(h, nullptr, FALSE); } return 0;
-    case WM_MOUSEWHEEL: { int dl = GET_WHEEL_DELTA_WPARAM(wp) / 120; g_picZ[g_peSlot] = std::max(100, std::min(400, g_picZ[g_peSlot] + dl * 10)); PeChanged(h); return 0; }
+    case WM_MOUSEWHEEL: { int dl = GET_WHEEL_DELTA_WPARAM(wp) / 120; g_picZ[g_peSlot] = std::max(100.f, std::min(400.f, g_picZ[g_peSlot] + dl * 10)); PeChanged(h); return 0; }
     case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && !g_peDrag) DestroyWindow(h); return 0;
     case WM_KEYDOWN: if (wp == VK_ESCAPE || wp == VK_RETURN) { DestroyWindow(h); return 0; } break;
     case WM_DESTROY: if (g_pe == h) g_pe = nullptr; KillTimer(h, 1); g_pePend = false; SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); if (g_pvPanel) PvRender(); return 0;
@@ -7139,16 +7215,15 @@ static void OpenPicEditor(int slot) {   // zoom and move a picture inside its fr
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
     if (id == 40) g_ckStack = k; else if (id == 52) g_ckWt = std::max(0, std::min(5, k)); else if (id == 53) { auto& fl = CkFonts(); if (k >= 0 && k < (int)fl.size()) g_ckFont = fl[k]; } else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
-    else if (id == 47) g_npPos = k; else if (id == 56) g_partyNp = std::max(0, std::min(8, k)); else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 54 || id == 55) g_picZ[id - 54] = std::max(25, std::min(400, (int)lroundf(25.f * powf(16.f, k / 100.f)))); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k;
+    else if (id == 47) g_npPos = k; else if (id == 56) g_partyNp = std::max(0, std::min(8, k)); else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 54 || id == 55) g_picZ[id - 54] = std::max(25.f, std::min(400.f, 25.f * powf(16.f, k / 100.f))); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k; else if (id == 57) g_picDim = std::max(0, std::min(100, k));
     if (save) SaveSettings();
 }
 static const float PV_W = 320.f;
 static int StepSnap(int v) { for (int p : {0, 50, 100}) if (std::abs(v - p) <= 3) return p; return v; }   // a slider is free, but the three old presets pull a little so they're easy to hit
-static RectF PvStepRect(const RectF& r) { return RectF(r.X + S(104), r.Y + S(3), r.Width - S(104) - S(30), S(28)); }
-static RectF PvSliderRect(const RectF& r) { float sx = r.X + S(100); return RectF(sx, r.Y + r.Height / 2 - S(16), r.Width - S(100) - S(46), S(32)); }
+static RectF PvStepRect(const RectF& r) { return RectF(r.X + S(96), r.Y + (r.Height - S(28)) / 2, r.Width - S(96) - S(50), S(28)); }
 static float PvBuild() {   // lays the rows out (content coordinates, then shifted by the scroll) and returns the panel height
     g_pvRows.clear();
-    float W = S(PV_W), pad = S(14), y = S(12), rh = S(30), oh = S(28), iw = W - 2 * pad;
+    float W = S(PV_W), pad = S(14), y = S(12), rh = S(30), iw = W - 2 * pad;
     auto add = [&](int kind, int id, const std::wstring& label, const std::wstring& val, RectF r, bool on = false, int idx = 0) { g_pvRows.push_back({kind, id, idx, label, val, r, on}); };
     float tw = S(76);
     add(10, 0, L"Clock", L"", RectF(pad + S(3), y + S(3), tw, S(26)), g_pvView == 0); add(11, 0, L"Party", L"", RectF(pad + S(3) + tw + S(2), y + S(3), tw, S(26)), g_pvView == 1);
@@ -7157,8 +7232,6 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
     y += S(32) + S(8);
     float headH = y;
     if (g_pvHidden) { g_pvHeadH = g_pvViewH = g_pvContentH = y + S(4); g_pvScroll = g_pvScrollT = 0; return y + S(4); }
-    auto hdr = [&](const wchar_t* t) { y += S(4); add(17, 0, t, L"", RectF(pad, y, iw, S(18))); y += S(20); };   // a small heading: what the rows below are about
-    auto divider = [&]() { y += S(6); add(25, 0, L"", L"", RectF(pad, y, iw, S(1))); y += S(7); };
     auto section = [&](int id, const wchar_t* t) { add(24, id, t, L"", RectF(pad, y, iw, S(30)), g_pvSecOpen[id]); y += S(30); };
     auto dd = [&](int id, const wchar_t* label) {
         std::vector<std::wstring> o = PvOpts(id); int cur = PvCur(id);
@@ -7168,7 +7241,7 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
             for (int n = 0; n < CK_N; n++) add(16, id, L"", L"", RectF(x0 + n * S(30), y + (rh - S(22)) / 2, S(22), S(22)), CK_ORDER[n] == cur, CK_ORDER[n]);
             y += rh; return;
         }
-        if (id == 41 || id == 42 || id == 50 || id == 54 || id == 55) { add(30, id, label, L"", RectF(pad, y, iw, S(42)), false, cur); y += S(42); return; }   // size, brightness: a slider with a stop for each choice
+        if (id == 41 || id == 42 || id == 50 || id == 54 || id == 55 || id == 57) { add(30, id, label, L"", RectF(pad, y, iw, S(34)), false, cur); y += S(34); return; }   // a slider, its value at the end
         if ((o.size() <= 3 || id == 49) && id != 19) {   // two or three choices sit side by side: beside the label when they fit, under it when not
             float need = S(2) * (o.size() - 1), lw = MeasureW(label, g_fName) + S(14);
             std::vector<float> ws; for (auto& t : o) { float w = std::max(S(48), MeasureW(t.c_str(), g_f11) + S(22)); ws.push_back(w); need += w; }
@@ -7185,45 +7258,60 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
         add(1, id, label, o[cur], RectF(pad, y, iw, rh)); y += rh;
     };
     auto sw = [&](int id, const wchar_t* label, bool on) { add(2, id, label, L"", RectF(pad, y, iw, rh), on); y += rh; };
-    auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {   // a picture feature: its folding name and a switch; its three actions sit under it when it's open
+    // Every part of the screen is one card holding all of its settings, in the order they sit on the screen (clock, what's playing,
+    // the background behind, the PiP); the same control always looks and works the same. A picture card shows the picture itself.
+    auto cardBeg = [&]() { size_t ci = g_pvRows.size(); add(26, 0, L"", L"", RectF(pad - S(6), y, iw + S(12), 0)); y += S(3); return ci; };
+    auto cardEnd = [&](size_t ci) { y += S(5); g_pvRows[ci].r.Height = y - g_pvRows[ci].r.Y; y += S(8); };
+    auto gap = [&]() { y += S(6); };   // a little space between kinds of settings inside a card: no lines
+    auto feat = [&](int sec, const wchar_t* title, const std::wstring& file, int pickId, int swId, bool on) {   // a picture card's header: it folds; its switch, or Choose before there's a picture
         add(24, sec, title, L"", RectF(pad, y, S(150), rh), g_pvSecOpen[sec]);
         if (file.empty()) { const wchar_t* cl = L"Choose…"; float bw = MeasureW(cl, g_f11) + S(22); add(22, pickId, cl, L"", RectF(pad + iw - S(4) - bw, y + (rh - S(26)) / 2, bw, S(26))); }
         else add(20, swId, L"", L"", RectF(pad + iw - S(4) - S(40), y + (rh - S(20)) / 2, S(40), S(20)), on);
         y += rh;
     };
-    auto featBody = [&](int pickId, int clearId, const std::wstring& file) {
-        if (!file.empty()) {
-            float gap = S(6), bw = (iw - gap) / 2;
-            add(22, pickId, L"Change", L"", RectF(pad, y + S(1), bw, S(28)));
-            add(23, clearId, L"Remove", L"", RectF(pad + bw + gap, y + S(1), bw, S(28)));
-            y += S(36);
+    auto picRow = [&](int e, int pickId, int clearId, int editId, const std::wstring& file) {   // the picture, small, with Adjust on the screen, Change and Remove
+        if (file.empty()) return;
+        float h2 = S(40), bs = S(30), by = y + (h2 - bs) / 2, bx = pad + iw - S(2) - bs;
+        add(32, editId, PathFindFileNameW(file.c_str()), L"", RectF(pad, y, iw, h2), g_pvEdit == e, e - 1);
+        add(22, clearId, L"", L"exit", RectF(bx, by, bs, bs)); bx -= bs + S(4);
+        add(22, pickId, L"", L"image", RectF(bx, by, bs, bs)); bx -= bs + S(4);
+        add(22, editId, L"", L"pencil", RectF(bx, by, bs, bs), g_pvEdit == e);
+        y += h2;
+        if (g_pvEdit == e) {   // what to do now, while it's being adjusted
+            const wchar_t* t = e == 2 && g_pipPos == 3 && !g_pvPipCrop ? L"Drag to move it \u00B7 scroll or pinch to zoom" : L"Drag on the screen \u00B7 scroll or pinch to zoom";
+            add(4, 0, t, L"", RectF(pad + S(6), y, iw - S(12), S(20))); y += S(22);
         }
     };
-    size_t gi0 = 0; float gy0 = 0;   // a folding section's rows: they are laid out whole, and while it opens or closes only the part that has opened shows
+    auto style = [&]() {   // weight and italic, together: how the letters look
+        add(14, 0, L"Style", L"", RectF(pad, y, iw, rh));
+        RectF it(pad + iw - S(2) - S(30), y + S(4), S(30), rh - S(8)); add(31, 44, L"", L"", it, g_ckItal);
+        std::wstring v = PvOpts(52)[PvCur(52)]; float vw = MeasureW(v.c_str(), g_f11) + S(40);
+        add(7, 52, L"", v, RectF(it.X - S(6) - vw, y + S(4), vw, rh - S(8)));
+        y += rh;
+    };
+    size_t gi0 = 0; float gy0 = 0;   // a folding card's rows: they are laid out whole, and while it opens or closes only the part that has opened shows
     auto gbeg = [&]() { gi0 = g_pvRows.size(); gy0 = y; };
     auto gend = [&](int sec) { float a = g_pvSecA[sec], hf = y - gy0; if (hf > 0 && a < 0.999f) { float e = a * a * (3 - 2 * a); y = gy0 + hf * e; for (size_t i = gi0; i < g_pvRows.size(); i++) g_pvRows[i].clipB = y; } };
     auto shown = [&](int sec) { return g_pvSecOpen[sec] || g_pvSecA[sec] > 0.002f; };
     if (g_pvView == 0) {
-        section(0, L"Clock");
-        if (shown(0)) { gbeg();
-            dd(40, L"Layout"); dd(52, L"Weight"); dd(53, L"Font"); sw(44, L"Italic", g_ckItal);
-            divider(); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour"); dd(44, L"Hours");
-            divider(); sw(40, L"Date", g_ckDate); sw(41, L"What's playing", g_ckNow);
-            divider(); dd(46, L"Position"); if (g_ckNow) dd(47, L"What's playing");
-            gend(0);
-        }
-        divider();
-        feat(1, L"Background", g_picFile, 59, 61, 42, g_picFull, 66);
-        if (shown(1)) { gbeg(); featBody(59, 61, g_picFile); if (!g_picFile.empty()) { add(3, 100, L"Brightness", std::to_wstring(g_picDim), RectF(pad, y, iw, rh)); y += rh; dd(54, L"Zoom"); } gend(1); }
-        divider();
-        feat(2, L"PiP", g_picFile2, 63, 65, 43, g_picSmall, 67);
-        if (shown(2)) { gbeg(); featBody(63, 65, g_picFile2); dd(49, L"Position"); if (!g_picFile2.empty()) dd(55, L"Zoom"); gend(2); }
-        {   // no Edit button: a picture's section being open is what lets you drag it on the preview (the PiP only when its position is Free) and scroll to zoom
-            bool e1 = g_pvSecOpen[1] && !g_picFile.empty(), e2 = g_pvSecOpen[2] && !g_picFile2.empty() && g_pipPos == 3;
-            g_pvEdit = e1 && e2 ? g_pvEditLast : e1 ? 1 : e2 ? 2 : 0;
-        }
+        { size_t c = cardBeg(); section(0, L"Clock");
+          if (shown(0)) { gbeg();
+              dd(40, L"Layout"); dd(44, L"Hours");
+              gap(); dd(53, L"Font"); style();
+              gap(); dd(41, L"Size"); dd(42, L"Brightness"); dd(43, L"Colour");
+              gap(); dd(46, L"Position"); sw(40, L"Date", g_ckDate);
+              gend(0); }
+          cardEnd(c); }
+        { size_t c = cardBeg(); sw(41, L"What's playing", g_ckNow); if (g_ckNow) dd(47, L"Position"); cardEnd(c); }
+        { size_t c = cardBeg(); feat(1, L"Background", g_picFile, 59, 42, g_picFull);
+          if (shown(1)) { gbeg(); picRow(1, 59, 61, 66, g_picFile); if (!g_picFile.empty()) { dd(57, L"Brightness"); dd(54, L"Zoom"); } gend(1); }
+          cardEnd(c); }
+        { size_t c = cardBeg(); feat(2, L"PiP", g_picFile2, 63, 43, g_picSmall);
+          if (shown(2)) { gbeg(); picRow(2, 63, 65, 67, g_picFile2); dd(49, L"Position"); if (g_pipPos == 3 && !g_picFile2.empty()) dd(51, L"Dragging"); if (!g_picFile2.empty()) dd(55, L"Zoom"); dd(50, L"Corners"); gend(2); }
+          cardEnd(c); }
     } else {
-        hdr(L"Party screen"); dd(19, L"Look"); divider(); sw(28, L"What's playing", g_partyInfo); if (g_partyInfo) dd(56, L"Position");
+        { size_t c = cardBeg(); dd(19, L"Look"); cardEnd(c); }
+        { size_t c = cardBeg(); sw(28, L"What's playing", g_partyInfo); if (g_partyInfo) dd(56, L"Position"); cardEnd(c); }
     }
     const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
     if (!(g_pvView == 0 && tgt == L"*")) {   // the screen it's set to may not be the one being previewed
@@ -7272,11 +7360,31 @@ static void PvRender() {
     Color sel = T.dark ? T.subtle3 : Color(255, 255, 255, 255);
     auto track = [&](RectF r) { FillRound(g, T.subtle, r, S(8)); };
     auto btn = [&](RectF r, bool hot, const std::wstring& t, bool strong = false) { FillRound(g, hot ? T.subtle3 : T.subtle2, r, S(6)); Text(g, t.c_str(), strong ? &fB : g_f11, T.t1, r, StringAlignmentCenter); };
-    Color lineC = T.dark ? Color(34, 255, 255, 255) : Color(40, 0, 0, 0);
     for (int i = 0; i < (int)g_pvRows.size(); i++) {
         const PvRow& r = g_pvRows[i]; bool hot = i == g_pvHot;
         if (r.kind >= 10 && r.kind <= 13) g.ResetClip(); else g.SetClip(RectF(0, g_pvHeadH, (float)W, r.clipB > 0 ? std::max(0.f, std::min((float)H, r.clipB) - g_pvHeadH) : (float)H - g_pvHeadH));   // the rows slide under the tabs
-        if (r.kind == 25) { Pen lp(lineC, 1.f); g.DrawLine(&lp, r.r.X + S(4), r.r.Y, r.r.X + r.r.Width - S(4), r.r.Y); }
+        if (r.kind == 26) FillRound(g, T.dark ? Color(16, 255, 255, 255) : Color(120, 255, 255, 255), r.r, S(9));   // a card: one part of the screen
+        else if (r.kind == 7) {   // a dropdown button on its own (the row's label is drawn by its own row)
+            RectF b = r.r; FillRound(g, g_pvOpen == r.id || hot ? T.subtle3 : T.subtle2, b, S(6));
+            Text(g, r.val.c_str(), g_f11, T.t1, RectF(b.X + S(11), b.Y, b.Width - S(30), b.Height));
+            Icon(g, "chevron", S(14), T.t1, b.X + b.Width - S(14), b.Y + b.Height / 2, g_pvOpen == r.id ? 180.f : 0.f);
+        } else if (r.kind == 31) {   // italic: a toggle button with a leaning I
+            FillRound(g, r.on ? WithAlpha(T.accent, hot ? 90 : 70) : (hot ? T.subtle3 : T.subtle2), r.r, S(6));
+            FontFamily serif(L"Georgia"); Font fi(serif.IsAvailable() ? &serif : g_famSemi, S(15), FontStyleItalic, UnitPixel);
+            Text(g, L"I", &fi, r.on ? T.t1 : T.t2, r.r, StringAlignmentCenter);
+        } else if (r.kind == 32) {   // a picture: a small copy of it and its file name (its buttons are rows of their own)
+            if (r.on) FillRound(g, WithAlpha(T.accent, 34), r.r, S(7));
+            RectF th(r.r.X + S(4), r.r.Y + (r.r.Height - S(30)) / 2, S(46), S(30));
+            if (Gdiplus::Bitmap* pic = ClockPicLow(r.idx)) {
+                float pw = (float)pic->GetWidth(), ph = (float)pic->GetHeight(), k = std::max(th.Width / pw, th.Height / ph), sw2 = th.Width / k, sh2 = th.Height / k;
+                GraphicsPath tp; AddRound(tp, th, r.idx == 1 ? std::min(S(15), th.Height * g_pipRound / 50.f) : S(5));
+                GraphicsState gs = g.Save(); g.SetClip(&tp, CombineModeIntersect); g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+                g.DrawImage(pic, th, (pw - sw2) / 2, (ph - sh2) / 2, sw2, sh2, UnitPixel); g.Restore(gs);
+            }
+            float tx = th.X + th.Width + S(10), tw2 = r.r.X + r.r.Width - S(3 * 34 + 4) - tx;   // up to the three buttons
+            StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); sf.SetLineAlignment(StringAlignmentCenter);
+            SolidBrush nb(T.t2); g.DrawString(r.label.c_str(), -1, g_f11, RectF(tx, r.r.Y, std::max(0.f, tw2), r.r.Height), &sf, &nb);
+        }
         else if (r.kind == 24) {   // a section that folds
             if (hot) FillRound(g, T.subtle, r.r, S(7));
             Icon(g, "chevron", S(13), T.t2, r.r.X + S(14), r.r.Y + r.r.Height / 2, r.on ? 0.f : 270.f);
@@ -7290,10 +7398,6 @@ static void PvRender() {
         } else if (r.kind == 12) {   // the hide arrow: points up to hide, down to bring the options back
             FillRound(g, hot ? T.subtle3 : T.subtle2, r.r, S(6));
             Icon(g, "chevron", S(14), T.t1, r.r.X + r.r.Width / 2, r.r.Y + r.r.Height / 2, r.on ? 0.f : 180.f);
-        } else if (r.kind == 17) {   // a section heading
-            Text(g, r.label.c_str(), &fH, T.t1, RectF(r.r.X + S(6), r.r.Y, r.r.Width - S(12), r.r.Height));
-        } else if (r.kind == 18) {   // a picture feature's name
-            Text(g, r.label.c_str(), &fH, T.t1, r.r);
         } else if (r.kind == 14) {   // a row's label (its choices are drawn beside or under it)
             Text(g, r.label.c_str(), g_fName, T.t1, RectF(r.r.X + S(6), r.r.Y, r.r.Width - S(12), r.r.Height));
         } else if (r.kind == 9) {   // one tab of a 2-3 way choice, on a shared track
@@ -7303,10 +7407,14 @@ static void PvRender() {
             Text(g, r.label.c_str(), r.on ? &fB : g_f11, r.on ? T.t1 : T.t2, r.r, StringAlignmentCenter);
         } else if (r.kind == 30) {   // size or brightness: a slider that snaps to its stops, a dot and a name under each
             if (hot || g_pvStep == r.id) FillRound(g, T.subtle, r.r, S(7));
-            Text(g, r.label.c_str(), g_fName, T.t1, RectF(r.r.X + S(6), r.r.Y + S(3), S(96), S(28)));
+            Text(g, r.label.c_str(), g_fName, T.t1, RectF(r.r.X + S(6), r.r.Y, S(90), r.r.Height));
             RectF sl = PvStepRect(r.r);
             DrawSlider(g, sl, r.idx / 100.f, false, g_pvStep == r.id ? 2 : (hot ? 1 : 0), true);
-            for (int q = 0; q <= 100; q += 50) { SolidBrush db(T.t3); g.FillEllipse(&db, sl.X + sl.Width * q / 100.f - S(2), sl.Y + sl.Height + S(3), S(4), S(4)); }
+            wchar_t vb[24];   // its value, the same way for every slider
+            if (r.id == 54 || r.id == 55) swprintf(vb, 24, L"%.1f\u00D7", g_picZ[r.id - 54] / 100.f);
+            else if (r.id == 50) { if (g_pipRound >= 50) wcscpy(vb, L"Circle"); else swprintf(vb, 24, L"%d", g_pipRound * 2); }
+            else swprintf(vb, 24, L"%d", r.idx);
+            Text(g, vb, g_f11, T.t2, RectF(r.r.X + r.r.Width - S(46), r.r.Y, S(42), r.r.Height), StringAlignmentFar);
         } else if (r.kind == 16) {   // one colour
             if (i == 0 || g_pvRows[i - 1].kind != 16) {   // its name, so it's clear which one is the Windows accent
                 int shown = g_ckColour; for (int j = i; j < (int)g_pvRows.size() && g_pvRows[j].kind == 16; j++) if (j == g_pvHot) shown = g_pvRows[j].idx;
@@ -7335,14 +7443,7 @@ static void PvRender() {
             } else DrawSwitch(g, r.r.X, r.r.Y + r.r.Height / 2, r.on);
         } else if (r.kind == 22) {
             if (r.val.empty()) { if (r.on) { FillRound(g, sel, r.r, S(6)); Text(g, r.label.c_str(), &fB, T.t1, r.r, StringAlignmentCenter); } else btn(r.r, hot, r.label); }
-            else { FillRound(g, hot ? T.subtle3 : T.subtle2, r.r, S(6)); std::string nm(r.val.begin(), r.val.end()); Icon(g, nm.c_str(), S(15), T.t1, r.r.X + r.r.Width / 2, r.r.Y + r.r.Height / 2); }
-        } else if (r.kind == 23) {   // remove
-            btn(r.r, hot, r.label);
-        } else if (r.kind == 3) {
-            if (hot || g_pvSlide) FillRound(g, T.subtle, r.r, S(7));
-            Text(g, r.label.c_str(), g_fName, T.t1, RectF(r.r.X + S(6), r.r.Y, S(94), r.r.Height));
-            DrawSlider(g, PvSliderRect(r.r), std::max(0, std::min(100, g_picDim)) / 100.f, false, g_pvSlide ? 2 : (hot ? 1 : 0), true);
-            Text(g, r.val.c_str(), &fB, T.t1, RectF(r.r.X + r.r.Width - S(42), r.r.Y, S(38), r.r.Height), StringAlignmentFar);
+            else { FillRound(g, r.on ? WithAlpha(T.accent, hot ? 200 : 170) : (hot ? T.subtle3 : T.subtle2), r.r, S(6)); std::string nm(r.val.begin(), r.val.end()); Icon(g, nm.c_str(), S(15), r.on ? Color(255, 255, 255, 255) : T.t1, r.r.X + r.r.Width / 2, r.r.Y + r.r.Height / 2); }   // an icon button; on (accent) while its picture is being adjusted
         } else if (r.kind == 4) {
             Text(g, r.label.c_str(), g_f11, T.t2, r.r);
         }
@@ -7357,6 +7458,13 @@ static void PvRender() {
     PvDropSync();
 }
 static void PvChanged() { if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); PvRender(); }
+static void PvEditSet(int e) {   // start or stop adjusting a picture on the preview: its card opens, its pencil lights, the picture gets its outline
+    if (e == g_pvEdit) return;
+    g_pvEdit = e;
+    if (e && !g_pvSecOpen[e]) { g_pvSecOpen[e] = true; if (g_pvPanel) SetTimer(g_pvPanel, 9, 15, nullptr); }
+    if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
+    PvChanged();
+}
 static HWND g_pvDrop = nullptr; static int g_pvDropHot = -1, g_pvDropId = -1;
 static LRESULT CALLBACK PvDropProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   // the list of a dropdown: a small window of its own, so it can reach past the panel
     switch (msg) {
@@ -7380,7 +7488,7 @@ static LRESULT CALLBACK PvDropProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   /
 }
 static void PvDropSync() {   // shows, moves or hides the open dropdown's list to match the panel
     const PvRow* row = nullptr;
-    if (g_pvOpen >= 0 && g_pvPanel) for (auto& r : g_pvRows) if (r.kind == 1 && r.id == g_pvOpen && r.r.Y >= g_pvHeadH - S(4) && r.r.Y + r.r.Height <= g_pvViewH + S(4)) { row = &r; break; }
+    if (g_pvOpen >= 0 && g_pvPanel) for (auto& r : g_pvRows) if ((r.kind == 1 || r.kind == 7) && r.id == g_pvOpen && r.r.Y >= g_pvHeadH - S(4) && r.r.Y + r.r.Height <= g_pvViewH + S(4)) { row = &r; break; }
     if (!row) { if (g_pvDrop) ShowWindow(g_pvDrop, SW_HIDE); g_pvDropHot = -1; return; }
     if (!g_pvDrop) {
         static bool reg = false;
@@ -7415,11 +7523,8 @@ static void PvDropSync() {   // shows, moves or hides the open dropdown's list t
     SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 static int PvHit(int x, int y) {
-    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 17 || r.kind == 18 || r.kind == 25) continue; if (r.clipB > 0 && y >= r.clipB) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
+    for (int i = (int)g_pvRows.size() - 1; i >= 0; i--) { const PvRow& r = g_pvRows[i]; if (r.kind == 4 || r.kind == 14 || r.kind == 26 || r.kind == 32) continue; if (r.clipB > 0 && y >= r.clipB) continue; if ((r.kind < 10 || r.kind > 13) && (y < g_pvHeadH || y >= g_pvViewH)) continue; RectF q = r.r; if (r.kind == 16) { q.X -= S(4); q.Width += S(8); q.Y -= S(8); q.Height += S(16); } if (x >= q.X && x < q.X + q.Width && y >= q.Y && y < q.Y + q.Height) return i; }
     return -1;
-}
-static void PvSlideTo(int x) {
-    for (const PvRow& r : g_pvRows) if (r.kind == 3) { RectF sl = PvSliderRect(r.r); int v = (int)lroundf(std::max(0.f, std::min(1.f, (x - sl.X - S(7)) / (sl.Width - S(14)))) * 100); if (v != g_picDim) { g_picDim = v; SaveSettings(); PvChanged(); } }
 }
 static void PvStepTo(int x) {
     for (const PvRow& r : g_pvRows) if (r.kind == 30 && r.id == g_pvStep) {
@@ -7445,16 +7550,16 @@ static void PvStartScene() {   // the preview itself, on the screen Settings is 
     if (g_pvPanel) { SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); PopRaise(); }   // the panel stays above whichever one just opened
 }
 static void PvPick(HWND owner, int id) {   // choose or remove one of the two black-screen pictures
-    if (id == 66 || id == 67) { int want = id == 67 ? 2 : 1; g_pvEdit = g_pvEdit == want ? 0 : want; return; }   // the pencil: edit on the preview itself (again to stop)
+    if (id == 66 || id == 67) { int want = id == 67 ? 2 : 1; PvEditSet(g_pvEdit == want ? 0 : want); return; }   // the pencil: adjust it on the preview itself (again to stop)
     if (id == 68) { g_pvEdit = 0; return; }
     if (id == 69) { int sl = g_pvEdit == 1 ? 0 : 1; g_picZ[sl] = 100; g_picX[sl] = g_picY[sl] = 0; if (sl == 1) { g_pipRound = 20; if (g_pipPos == 3) { g_pipPos = 0; } } return; }
-    if (id == 61) { g_picFile.clear(); g_picFull = false; return; }
-    if (id == 65) { g_picFile2.clear(); g_picSmall = false; return; }
+    if (id == 61) { g_picFile.clear(); g_picFull = false; if (g_pvEdit == 1) PvEditSet(0); return; }
+    if (id == 65) { g_picFile2.clear(); g_picSmall = false; if (g_pvEdit == 2) PvEditSet(0); return; }
     std::wstring& dst = id == 59 ? g_picFile : g_picFile2; bool& on = id == 59 ? g_picFull : g_picSmall;
     wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)};
     of.hwndOwner = owner; of.lpstrFilter = L"Pictures\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
     of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = id == 59 ? L"Background picture for the black screen" : L"PiP picture for the black screen";
-    if (GetOpenFileNameW(&of)) { dst = f; on = true; g_pvSecOpen[id == 59 ? 1 : 2] = true; g_pvEditLast = id == 59 ? 1 : 2; if (g_pvPanel) SetTimer(g_pvPanel, 9, 15, nullptr); }
+    if (GetOpenFileNameW(&of)) { dst = f; on = true; g_pvSecOpen[id == 59 ? 1 : 2] = true; if (g_pvPanel) SetTimer(g_pvPanel, 9, 15, nullptr); }
 }
 static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -7467,7 +7572,6 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RectF th, tr; if (PvSbThumb(&th, &tr)) { float f = (y - g_pvSbOff - tr.Y) / std::max(1.f, tr.Height - th.Height); g_pvScroll = g_pvScrollT = std::max(0.f, std::min(1.f, f)) * (g_pvContentH - g_pvViewH); PvRender(); }
             return 0;
         }
-        if (g_pvSlide) { PvSlideTo(x); return 0; }
         if (g_pvStep) { PvStepTo(x); return 0; }
         if (g_pvDrag) { POINT p; GetCursorPos(&p); g_pvPos.x = p.x - g_pvDragOff.x; g_pvPos.y = p.y - g_pvDragOff.y; g_pvManual = true; PvRender(); return 0; }
         int hot = PvHit(x, y); { RectF th; if (hot < 0 && PvSbThumb(&th, nullptr) && x >= th.X - S(4) && y >= th.Y && y < th.Y + th.Height) hot = -2; } if (hot != g_pvHot) { g_pvHot = hot; PvRender(); }
@@ -7490,17 +7594,20 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             static DWORD up = 0; DWORD now = GetTickCount();
             if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_pvDrop && IsWindowVisible(g_pvDrop)) SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); PopRaise(); }
             static bool was = false; bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-            if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; }   // (Settings in front handles its own Esc)
+            if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else if (g_pvEdit) PvEditSet(0); else PvClose(); return 0; }   // (Settings in front handles its own Esc)
             was = down;
         }
         return 0;
-    case WM_MOUSEWHEEL: {
+    case WM_MOUSEHWHEEL: case WM_MOUSEWHEEL: {
+        { POINT pt = {(short)LOWORD(lp), (short)HIWORD(lp)}; RECT wr; GetWindowRect(h, &wr);
+          if (!PtInRect(&wr, pt)) { if (g_clockPrev) SendMessageW(g_clockPrev, msg, wp, lp); return 0; } }   // not over the panel: it's for the picture
+        if (msg == WM_MOUSEHWHEEL) return 0;
         if (g_pvOpen >= 0) { g_pvOpen = -1; PvDropSync(); }
         if (g_pvContentH <= g_pvViewH + 0.5f) return 0;
         g_pvScrollT = std::max(0.f, std::min(g_pvContentH - g_pvViewH, g_pvScrollT - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(70)));
         SetTimer(h, 8, 15, nullptr); return 0;
     }
-    case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvSb && !g_pvDrag && !g_pvSlide && !g_pvStep) { g_pvHot = -1; PvRender(); } return 0;
+    case WM_MOUSELEAVE: if (g_pvHot != -1 && !g_pvSb && !g_pvDrag && !g_pvStep) { g_pvHot = -1; PvRender(); } return 0;
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp), i = PvHit(x, y);
         { RectF th, tr; if (x >= S(PV_W) - S(18) && y >= g_pvHeadH && PvSbThumb(&th, &tr)) {   // the scrollbar: drag the slider, or click the rail to jump there
@@ -7509,7 +7616,8 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (i < 0) { if (y < S(48)) { POINT p; GetCursorPos(&p); g_pvDragOff = {p.x - g_pvPos.x, p.y - g_pvPos.y}; g_pvDrag = true; SetCapture(h); } return 0; }   // the strip at the top moves it
         PvRow r = g_pvRows[i];
         if (r.kind == 13) { PvClose(); return 0; }
-        if (r.kind == 24) { g_pvSecOpen[r.id] = !g_pvSecOpen[r.id]; if (g_pvSecOpen[r.id] && r.id > 0) g_pvEditLast = r.id; SetTimer(h, 9, 15, nullptr); PvRender(); return 0; }
+        if (r.kind == 24) { g_pvSecOpen[r.id] = !g_pvSecOpen[r.id]; if (!g_pvSecOpen[r.id] && g_pvEdit == r.id && r.id > 0) PvEditSet(0); SetTimer(h, 9, 15, nullptr); PvRender(); return 0; }   // folding a picture's card stops adjusting it
+        if (r.kind == 31) { g_ckItal = !g_ckItal; SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 12) { g_pvHidden = !g_pvHidden; g_pvOpen = -1; PvRender(); return 0; }
         if (r.kind == 10 || r.kind == 11) {
             int v = r.kind == 11;
@@ -7524,7 +7632,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (r.kind == 9 || r.kind == 16) { PvApply(r.id, r.idx); PvChanged(); return 0; }
         if (r.kind == 1 || r.kind == 7) { g_pvOpen = g_pvOpen == r.id ? -1 : r.id; PvRender(); return 0; }
         if (g_pvOpen >= 0) g_pvOpen = -1;   // any other click folds the list (the click still counts)
-        if (r.kind == 22 || r.kind == 23) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
+        if (r.kind == 22) { PvPick(h, r.id); SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0; }
         if (r.kind == 5) { PvApply(r.id, r.idx); g_pvOpen = -1; PvChanged(); return 0; }
         if (r.kind == 2 || r.kind == 20) {
             if (r.id == 40) g_ckDate = !g_ckDate; else if (r.id == 44) g_ckItal = !g_ckItal; else if (r.id == 41) { g_ckNow = !g_ckNow; if (g_ckNow) MediaStart(); } else if (r.id == 28) g_partyInfo = !g_partyInfo;
@@ -7532,11 +7640,10 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); PvChanged(); return 0;
         }
         if (r.kind == 30) { if (x >= PvStepRect(r.r).X - S(14)) { g_pvStep = r.id; SetCapture(h); PvStepTo(x); } return 0; }
-        if (r.kind == 3) { g_pvSlide = true; SetCapture(h); PvSlideTo(x); }
         return 0;
     }
-    case WM_LBUTTONUP: if (g_pvDrag || g_pvSlide || g_pvStep || g_pvSb) { g_pvSb = 0; if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = g_pvSlide = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
-    case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; } break;
+    case WM_LBUTTONUP: if (g_pvDrag || g_pvStep || g_pvSb) { g_pvSb = 0; if (g_pvStep) { SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); } g_pvDrag = false; g_pvStep = 0; ReleaseCapture(); PvRender(); } return 0;
+    case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else if (g_pvEdit) PvEditSet(0); else PvClose(); return 0; } break;
     case WM_DESTROY: if (g_pvPanel == h) g_pvPanel = nullptr; if (g_pvDrop) { DestroyWindow(g_pvDrop); g_pvDrop = nullptr; } return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -7706,11 +7813,11 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FSTYLE };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
-static float g_segPos[4] = {-1, -1, -1, -1};   // animated pill position: theme, style, accent, arrangement view
+static float g_segPos[5] = {-1, -1, -1, -1, -1};   // animated pill position: theme, style, accent, arrangement view, flyout style
 static float SegPos(int which, int target) {   // eases towards the selected option; keeps repainting until it gets there
     float& p = g_segPos[which];
     if (p < 0) p = (float)target;
@@ -8600,7 +8707,11 @@ static void PaintSettings(HDC hdc) {
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
-            snote(L"Solid or Glass and light or dark follow Settings \u203A Appearance.");
+            {
+                std::vector<const wchar_t*> L2 = {L"Solid", L"Glass"};
+                RectF r; auto draw = cardStart(L"Style", L"The Island layout is always Solid", segW(L2), -1, r); draw(r, card);
+                segc(r, 4, SK_FSTYLE, L2, g_fStyle); cardEnd(r);
+            }
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"The blurred cover fills the flyout" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Poster", L"Slim"}, g_fLayout - 1, -1);
             if (g_fLayout != 4) ddCard(15, L"Cover glow", L"The cover's colours behind the flyout", {L"Off", L"Rising glow", L"Blurred cover", L"Pulse with the music"}, g_fGlow, -1);
@@ -8791,8 +8902,8 @@ static void SettingsPicAt(float x) {
 static void SettingsPvDrag(float x, float y) {
     Gdiplus::Bitmap* pic = ClockPicLow(0); if (!pic || g_sPvRect.Width <= 0) return;
     RectF fr(0, 0, g_sPvRect.Width, g_sPvRect.Height), d = PicDest(0, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-    (void)d; g_picX[0] = std::max(-1000, std::min(1000, g_picX[0] + (int)lroundf((x - g_sPvLX) / std::max(1.f, fr.Width) * 1000.f)));
-    g_picY[0] = std::max(-1000, std::min(1000, g_picY[0] + (int)lroundf((y - g_sPvLY) / std::max(1.f, fr.Height) * 1000.f)));
+    (void)d; g_picX[0] = std::max(-1000.f, std::min(1000.f, g_picX[0] + ((x - g_sPvLX) / std::max(1.f, fr.Width) * 1000.f)));
+    g_picY[0] = std::max(-1000.f, std::min(1000.f, g_picY[0] + ((y - g_sPvLY) / std::max(1.f, fr.Height) * 1000.f)));
     g_sPvLX = x; g_sPvLY = y; if (g_set) InvalidateRect(g_set, nullptr, FALSE);
 }
 static void SettingsStepAt(float x) {   // size and brightness: the slider snaps to its stops
@@ -9005,7 +9116,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             }
             if (it.id == 42) PvOpen(0);
             if (it.id == 70) ReportProblem();
-            if (it.id == 66 || it.id == 67) { if (!g_pvPanel) PvOpen(0); g_pvEdit = it.id == 67 ? 2 : 1; PvRender(); }
+            if (it.id == 66 || it.id == 67) { if (!g_pvPanel) PvOpen(0); PvEditSet(it.id == 67 ? 2 : 1); }
             if (it.id == 87) { InterlockedExchange(&g_bProbeReq, 1); SetEvent(g_bEvent); g_dispStatus = L"Testing the monitors, this takes a few seconds…"; }
             if (it.id == 86) { std::wstring f = DdcFile(L"knob-log.txt"); ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
             if (it.id == 89 || (it.id >= 90 && it.id < 120)) {
@@ -9025,6 +9136,8 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case SK_STYLE: if (g_style == it.id) break; g_style = it.id; SaveSettings(); ApplyStyle(); BuildSettingsTheme(); ApplySettingsStyle();
             g_fadeFly.on = false; g_fadeFly.last.clear(); if (g_visible) { InvalidateRect(g_hwnd, nullptr, FALSE); UpdateWindow(g_hwnd); } break;
+        case SK_FSTYLE: if (g_fStyle == it.id) break; g_fStyle = it.id; SaveSettings();
+            if (g_pop && g_popShown) { g_styleKind = g_popKind; PopApplyStyle(); { float rad; RectF box = PopBox(rad); PopSetRgn(box, rad); } PopRedraw(); } break;
         case SK_SWATCH: break;
         case SK_ACCMODE: if (g_accentId == it.id) break; StartFade(); g_accentId = it.id; SaveSettings(); LoadTheme(); BuildSettingsTheme(); UpdateTrayIcon(); SettingsChanged(); break;
         case SK_COLOR: g_sDragColor = it.id + 1; SetCapture(h); SettingsColorAt(x); return 0;
@@ -9099,7 +9212,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         {   // over the preview with a background set, the wheel zooms the background instead of scrolling the page
             POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ScreenToClient(h, &pt);
             if (g_sPvRect.Width > 0 && g_sPvRect.Contains((float)pt.x, (float)pt.y)) {
-                g_picZ[0] = std::max(100, std::min(400, g_picZ[0] + GET_WHEEL_DELTA_WPARAM(wp) / 120 * 10));
+                g_picZ[0] = std::max(100.f, std::min(400.f, g_picZ[0] + GET_WHEEL_DELTA_WPARAM(wp) / 120 * 10));
                 SaveSettings(); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); return 0;
             }
         }
