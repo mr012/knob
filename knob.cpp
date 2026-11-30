@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.19"
+#define APP_VERSION L"1.44.20"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5685,10 +5685,10 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             } else if (lay == FL_POSTER) {   // F: white words and controls on the blurred cover
                 float x1 = W - pad, right = closeX(g, x1, pad);
                 volPill(g, right, pad);
-                textCol(g, m->title, m->artist, RectF(pad, S(43), W - 2 * pad, S(44)), g_fCentre, &fBig, cMain, cSub);
-                float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(112), S(44), S(6), true);
-                appChip(g, x1, S(112) - S(11), true);   // the app, right-aligned on the controls' row
-                timesBar(g, pad, x1, S(150));
+                textCol(g, m->title, m->artist, RectF(pad, S(18), W - 2 * pad, S(44)), g_fCentre, &fBig, cMain, cSub);
+                float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(88), S(44), S(6), true);
+                appChip(g, x1, S(88) - S(11), true);   // the app, right-aligned on the controls' row
+                timesBar(g, pad, x1, S(122));
                 playerList(g);
             } else if (lay == FL_SLIM) {   // C: one slim row; the bar along the bottom edge
                 cover(g, RectF(S(9), S(9), S(40), S(40)), S(POP_COVER_RAD));
@@ -6033,7 +6033,7 @@ static void PopShow(int kind) {
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(380), hh = 0;
-    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 170, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
+    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(52);
     else {
         int k = std::max(0, std::min(3, g_popLockKey));
