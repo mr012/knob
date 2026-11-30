@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.49"
+#define APP_VERSION L"1.44.50"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2562,8 +2562,23 @@ static bool OutHasApps(int i) {   // some app is sent to this speaker on its own
     for (auto& a : g_apps) { if (a.system) continue; auto r = AppRoutes(a); if (std::find(r.begin(), r.end(), g_out[i].id) != r.end()) return true; }
     return false;
 }
+static void KickAnim();
+static bool g_animating = false;   // something on the panel is still moving: keep drawing frames
+static std::map<std::wstring, float> g_outOpen; static DWORD g_outOpenT = 0;   // each speaker's row: 0 one line (nothing plays there), 1 open with volume and mute; eased between
+static float OutOpen(int i) { auto it = g_outOpen.find(g_out[i].id); return it == g_outOpen.end() ? (OutPlays(i) ? 1.f : 0.f) : it->second; }
+static void OutOpenStep() {   // by the time that passed, so it's the same speed however often it's drawn
+    DWORD now = GetTickCount(); float dt = g_outOpenT ? std::min(0.1f, (now - g_outOpenT) / 1000.f) : 1.f; g_outOpenT = now; bool moving = false;
+    for (int i = 0; i < (int)g_out.size(); i++) {
+        float tgt = OutPlays(i) ? 1.f : 0.f; auto it = g_outOpen.find(g_out[i].id);
+        if (it == g_outOpen.end()) { g_outOpen[g_out[i].id] = tgt; continue; }   // a speaker seen for the first time: as it is, no animation
+        float& a = it->second; a += (tgt - a) * (1 - expf(-dt / 0.07f));
+        if (fabsf(tgt - a) < 0.004f) a = tgt; else moving = true;
+    }
+    if (moving) { g_animating = true; KickAnim(); }
+}
 static void Layout() {
     g_els.clear();
+    if (g_tab == T_SOUND) OutOpenStep();
     float x = PaneX(), w = PaneW();
     float y = PaneTop() + S(6) - g_scroll[SI()];
     bool prevRow = false;
@@ -2575,7 +2590,7 @@ static void Layout() {
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
             if (OutHasApps(i)) { g_els.back().r.Height += S(APPLINE); y += S(APPLINE); }   // a line of app icons under the name
-            if (!OutPlays(i)) { float cut = S(ROWH) - S(OUTIDLEH); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name, no volume or mute
+            { float a = OutOpen(i), e = a * a * (3 - 2 * a), cut = (S(ROWH) - S(OUTIDLEH)) * (1 - e); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
@@ -2851,7 +2866,7 @@ static Hit HitTest(float x, float y) {
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
-        if (e.k == E_OUT && !OutPlays(e.idx)) { h.h = H_ROW; return h; }   // only its name: a click plays there
+        if (e.k == E_OUT && OutOpen(e.idx) < 0.5f) { h.h = H_ROW; return h; }   // only its name: a click plays there
         if (IsRowKind(e.k)) {
             float cy2 = RowCy2(e);
             RectF sl = CtlSlider(e, cy2); sl.X -= S(10); sl.Width += S(20);
@@ -3479,7 +3494,6 @@ static void DrawDevIcon(Graphics& g, int icon, float cx, float cy, Color c, floa
 static wchar_t KindGlyph(int k) { return k == DK_HEADPHONES ? G_HEADPHONE : k == DK_MIC ? G_MIC : k == DK_DISPLAY ? G_TV : G_SPEAKERS; }
 
 enum { TIMER_POP = 12 };
-static bool g_animating = false;
 static void KickAnim() { if (g_hwnd) SetTimer(g_hwnd, TIMER_POP, 15, nullptr); }
 static void DrawEl(Graphics& g, int index) {
     El& e = g_els[index];
@@ -3634,13 +3648,15 @@ static void DrawEl(Graphics& g, int index) {
                 FillRound(g, T.accent, RectF(bx + b * S(4.5f), cy1 + S(5) - hgt, S(2.5f), hgt), S(1));
             }
         }
-        if (e.k == E_OUT && !OutPlays(e.idx)) return;   // nothing plays here: no volume or mute
+        if (e.k == E_OUT && OutOpen(e.idx) < 0.02f) return;   // nothing plays here: no volume or mute
+        GraphicsState cs0 = g.Save(); g.SetClip(RectF(e.r.X, e.r.Y + S(32), e.r.Width, std::max(0.f, e.r.Height - S(32))), CombineModeIntersect);   // while a row opens or closes, its controls show only inside it
         RectF mr = CtlMute(e, cy2);
         DrawIconBtn(g, mr, muteG, muted ? T.t3 : T.t1, hovEl && g_hover.h == H_MUTE);
         int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
         float v = ElValue(e);
         DrawSlider(g, CtlSlider(e, cy2), v, muted, st);
         DrawValue(g, CtlVal(e, cy2), (int)lround(v * 100));
+        g.Restore(cs0);
         return;
     }
 
@@ -8262,7 +8278,7 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FLYCHIP };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
@@ -9143,9 +9159,21 @@ static void PaintSettings(HDC hdc) {
         }
         case SP_FLYOUTS: {
             snote(L"Small windows that never take focus and stay hidden during full-screen games and video.");
-            switchCard(20, L"Media", L"On a media key: what's playing, the controls and where you are in the song", g_popMedia, 11);
-            switchCard(21, L"Up next", L"When the next song starts on its own", g_popNext, 12);
-            switchCard(22, L"Lock keys", L"When Caps Lock, Num Lock, Scroll Lock or Insert is pressed", g_popLock, 13);
+            {   // which flyouts show: one line, a chip each (on: filled)
+                static const wchar_t* fn[3] = {L"Media", L"Up next", L"Lock keys"}; bool on3[3] = {g_popMedia, g_popNext, g_popLock};
+                std::vector<float> ws; float total = 0; for (auto* k : fn) { ws.push_back(S(24) + tw(k, &fDesc)); total += ws.back(); }
+                total += S(6) * 2;
+                RectF r; auto draw = cardStart(L"Show", L"", total, -1, r); draw(r, card);
+                float bx = r.X + r.Width - S(18) - total, cy = r.Y + r.Height / 2 - S(14);
+                for (int i = 0; i < 3; i++) {
+                    RectF c(bx, cy, ws[i], S(28)); add(SK_FLYCHIP, i, c);
+                    bool hv = isHover(SK_FLYCHIP, i);
+                    FillRound(g, on3[i] ? WithAlpha(T.accent, hv ? 70 : 48) : (hv ? T.subtle3 : T.subtle2), c, S(14));
+                    Text(g, fn[i], on3[i] ? &fDesc600 : &fDesc, on3[i] ? T.t1 : T.t2, c, StringAlignmentCenter);
+                    bx += ws[i] + S(6);
+                }
+                cardEnd(r);
+            }
             {   // try them
                 float b1 = sbtnW(L"Media"), b2 = sbtnW(L"Song ends"), b3 = sbtnW(L"Lock keys");
                 RectF r; auto draw = cardStart(L"Try them", L"Pressing the keys works too", b1 + b2 + b3 + S(20), -1, r); draw(r, card);
@@ -9169,7 +9197,7 @@ static void PaintSettings(HDC hdc) {
                 static const wchar_t* kn[4] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert"};
                 std::vector<float> ws; float total = 0; for (auto* k : kn) { ws.push_back(S(24) + tw(k, &fDesc)); total += ws.back(); }
                 total += S(6) * 3;
-                RectF r; auto draw = cardStart(L"Keys", L"Which keys show a flyout", total, -1, r); draw(r, card);
+                RectF r; auto draw = cardStart(L"Keys", L"", total, -1, r); draw(r, card);   // one line
                 float bx = r.X + r.Width - S(18) - total, cy = r.Y + r.Height / 2 - S(14);
                 for (int i = 0; i < 4; i++) {
                     RectF c(bx, cy, ws[i], S(28)); add(SK_CHIP, i, c);
@@ -9617,6 +9645,12 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case SK_ARRVIEW: g_arrPix = it.id == 1; break;
         case SK_CHIP: g_lkKeys ^= 1 << it.id; SaveSettings(); break;
+        case SK_FLYCHIP: {   // the same as the switches these chips replaced
+            if (it.id == 0) { g_popMedia = !g_popMedia; g_newSeen |= 1 << 11; }
+            else if (it.id == 1) { g_popNext = !g_popNext; g_newSeen |= 1 << 12; }
+            else { g_popLock = !g_popLock; g_newSeen |= 1 << 13; }
+            FlyoutKeysSync(); SaveSettings(); break;
+        }
         case SK_MS: StartMsEdit(it.id); return 0;
         case SK_RTSRC: g_rtSel = it.id; g_rtSelDst = -1; g_rtDrag = it.id; g_rtMouse = PointF(x, y); SetCapture(h); InvalidateRect(h, nullptr, FALSE); return 0;
         case SK_RTDST:   // a speaker: select it (its sounds light up), or drag from it to a sound
