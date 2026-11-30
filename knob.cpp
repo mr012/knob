@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.40"
+#define APP_VERSION L"1.44.41"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -110,6 +110,7 @@ static bool g_noSave = false, g_restartAfterExit = false;
 static int g_themeMode = 0;          // 0 follow Windows, 1 light, 2 dark
 static int g_openOn = 0;             // where the panel opens: 0 main display (like Windows' own flyouts), 1 the screen with the mouse
 static std::wstring g_callDev;       // output for calls (empty = same as main)
+static std::wstring g_prefOut, g_prefOutName;   // the preferred speaker: played on whenever it's connected, unless you pick another yourself (name: to show it while it's away)
 static bool g_autoSwitch = true;     // switch to headphones when they connect
 static std::wstring g_autoPrev, g_autoTarget;   // output to go back to when they disconnect
 static std::set<std::wstring> g_autoPrevMirror;  // speakers that played together before the headphones took over
@@ -402,6 +403,7 @@ static void LoadSettings() {
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
       if (swscanf(b, L"%lf,%lf,%lld", &la, &lo, &w) == 3) { g_geoLat = la; g_geoLon = lo; g_geoWhen = w; } }
     { wchar_t cb[512] = {}; GetPrivateProfileStringW(L"main", L"calldev", L"", cb, 512, g_iniPath.c_str()); g_callDev = cb; }
+    { wchar_t cb[512] = {}; GetPrivateProfileStringW(L"main", L"prefout", L"", cb, 512, g_iniPath.c_str()); g_prefOut = cb; GetPrivateProfileStringW(L"main", L"prefoutname", L"", cb, 512, g_iniPath.c_str()); g_prefOutName = cb; }
     {   // sections stored as key=value lists
         auto readSection = [&](const wchar_t* sec, auto fn) {
             std::vector<wchar_t> b(32768);
@@ -489,6 +491,7 @@ static void SaveSettingsImpl() {
     { std::wstring n; for (auto& kv : g_night) { n += kv.first + L"=" + (kv.second.on ? L"1," : L"0,") + std::to_wstring(kv.second.str); n.push_back(0); } n.push_back(0);
       WritePrivateProfileSectionW(L"nightlight", n.c_str(), g_iniPath.c_str()); }
     WritePrivateProfileStringW(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
+    WritePrivateProfileStringW(L"main", L"prefout", g_prefOut.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"prefoutname", g_prefOutName.c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"keepawake", g_keepAwake ? L"1" : L"0", g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"tab", std::to_wstring(g_tab).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"style", std::to_wstring(g_style).c_str(), g_iniPath.c_str());
@@ -2936,7 +2939,13 @@ static void SetElValue(const El& e, float v) {
 
 static void ToggleMute(const El& e) {
     switch (e.k) {
-    case E_OUT: case E_IN: { Endpoint& p = (e.k == E_OUT ? g_out : g_in)[e.idx]; if (p.vol) { p.mute = !p.mute; p.vol->SetMute(p.mute, nullptr); } break; }
+    case E_OUT: case E_IN: { Endpoint& p = (e.k == E_OUT ? g_out : g_in)[e.idx]; if (p.vol) { p.mute = !p.mute; p.vol->SetMute(p.mute, nullptr); }
+        if (e.k == E_OUT) {   // what got muted, and where everything was playing at that moment (to find out why muting one speaker silenced another)
+            std::wstring st; for (auto& o : g_out) { if (!st.empty()) st += L", "; st += o.name + (o.isDefault ? L" [default]" : L"") + (g_mirror.count(o.id) ? L" [copy]" : L"") + (o.mute ? L" [muted]" : L""); }
+            std::wstring ap; for (auto& a : g_apps) if (!a.outId.empty()) { for (auto& o : g_out) if (o.id == a.outId) ap += L" " + a.name + L"->" + o.name; }
+            KLog(L"AUDIO", L"%s %s. Outputs: %s.%s%s", p.mute ? L"muted" : L"unmuted", p.name.c_str(), st.c_str(), ap.empty() ? L"" : L" Apps sent:", ap.c_str());
+        }
+        break; }
     case E_MASTER: {
         int d = DefaultOut(); if (d < 0) break;
         BOOL m = !g_out[d].mute;
@@ -4562,8 +4571,28 @@ static void BlackoutStart() {
     SetTimer(g_blackWnds[0], 1, 15, nullptr);
 }
 static void ClickOutput(int i);
-static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play there; gone: go back
+static std::map<std::wstring, DWORD> g_outArrived;   // when each output last appeared (a default that moved to a device that just connected is Windows' doing, not yours)
+static DWORD g_outPickedT = 0;   // when you last picked a speaker yourself in Knob
+static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play there; gone: go back. The preferred speaker comes first
     std::set<std::wstring> now; for (auto& o : g_out) now.insert(o.id);
+    DWORD tnow = GetTickCount();
+    for (auto& o : g_out) if (g_prevOutKnown && !g_prevOutIds.count(o.id)) g_outArrived[o.id] = tnow;
+    int pi = -1; for (int k = 0; k < (int)g_out.size(); k++) if (!g_prefOut.empty() && g_out[k].id == g_prefOut) pi = k;
+    if (pi >= 0) {   // it's here: it plays, unless you chose another speaker yourself since it connected
+        int di = DefaultOut();
+        bool arrived = !g_prevOutKnown || !g_prevOutIds.count(g_prefOut);   // it just connected (or Knob just started)
+        bool tookOver = di >= 0 && di != pi && g_outArrived.count(g_out[di].id) && tnow - g_outArrived[g_out[di].id] < 8000;   // a device that just connected took the sound (Windows, or a headset)
+        bool yours = tnow - g_outPickedT < 8000;   // you just picked it in Knob: that stays
+        bool inGroup = g_mirror.count(g_prefOut) > 0;   // it already plays, together with others
+        if (!g_out[pi].isDefault && !inGroup && !yours && (arrived || tookOver)) {
+            KLog(L"AUDIO", L"preferred speaker %s: %s", g_out[pi].name.c_str(), arrived ? L"connected, playing there" : L"another device took over as it connected, back to it");
+            g_autoTarget.clear(); g_autoPrev.clear(); g_autoPrevMirror.clear();
+            ClickOutput(pi);
+        }
+        g_prevOutIds.clear(); for (auto& o : g_out) g_prevOutIds.insert(o.id);
+        g_prevOutKnown = true;
+        return;   // while it's here, the headphones rule waits
+    }
     if (g_prevOutKnown && g_autoSwitch) {
         const Endpoint* pick = nullptr;   // prefer the music output over a Bluetooth "calls" one
         for (auto& o : g_out) if (!g_prevOutIds.count(o.id) && (o.icon == DI_HEADPHONES || o.icon == DI_EARBUDS))
@@ -5392,33 +5421,51 @@ static Gdiplus::Bitmap* MediaIcon(const std::wstring& aumid) {
     g_mediaIcons[aumid] = out;
     return out;
 }
+static void HueRot(float r, float g, float b, float deg, float& orr, float& og, float& ob);
 static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1) {   // the cover glow behind the media flyout; a scales it (the island's pill shows less)
     bool lt = !T.dark; Color c = PopAcc();
     switch (g_fGlow) {
     case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .5f : .62f) * a); break;   // rising glow
     case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
-    case 3: {   // pulse with the music: 22 blurred bars rising from the bottom edge (zero = the edge)
+    case 3: {   // pulse: a wave of light along the bottom edge that moves with the music. Drawn sharp at the flyout's own size (never a scaled-up blur):
+        // a soft fill, a glowing crest line coloured from the cover drifting through its neighbours, and an afterglow behind that holds the last peaks
         DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .1f * a);
         if (barsA <= 0.01f) break;
-        // The bars' picture has an empty margin on the left, right and top, wider than the blur reaches, so it fades to nothing by itself
-        // and can never end in a hard line inside the flyout. It spans the whole width; the bars only get lower toward the ends, so the
-        // rounded corners don't crop tall bars.
-        const int n = 22, iw = 88, ih = 40, pad = 6, bw = iw + 2 * pad, bh = ih + pad; std::vector<UINT32> px(bw * bh, 0);
-        for (int k = 0; k < n; k++) {
-            float u = (k + .5f) / n, e = std::min(1.f, std::min(u, 1 - u) / .14f); e = e * e * (3 - 2 * e);   // 0 at the ends, 1 from 14% in
-            float v = std::min(1.f, powf(LvBar(k, n), .6f) * 1.1f) * .85f * (.35f + .65f * e);                 // quiet bands lifted: it moves with the music, not only the bass
-            int top = bh - (int)(v * ih), x0 = pad + k * iw / n, x1 = pad + (k + 1) * iw / n - 1;
-            for (int y = std::max(0, top); y < bh; y++) {
-                float fy = (bh - y) / (float)std::max(1, bh - top), m = 1 - 0.6f * fy;   // full at the bottom, 40% at the top of the bar
-                UINT32 cc = ((UINT32)(255 * m) << 24) | ((UINT32)(c.GetR() * m) << 16) | ((UINT32)(c.GetG() * m) << 8) | (UINT32)(c.GetB() * m);
-                for (int x = x0; x < x1; x++) px[y * bw + x] = cc;
-            }
+        const int n = 22; static float sm[n + 1] = {}, echo[n + 1] = {}; static DWORD last = 0;
+        DWORD now = GetTickCount(); float dt = last ? std::min(0.1f, (now - last) / 1000.f) : 1 / 30.f; last = now;
+        const float up = 1 - expf(-dt / 0.04f), down = 1 - expf(-dt / 0.2f), eUp = 1 - expf(-dt / 0.25f), eDown = 1 - expf(-dt / 0.8f);
+        for (int k = 0; k <= n; k++) {
+            float v = 0.5f * (LvBar(std::min(n - 1, k), n) + LvBar(std::max(0, k - 1), n));   // at the edges between bands
+            v = std::min(1.f, powf(v, 0.6f) * 1.15f);   // quiet parts lifted
+            float u = k / (float)n, e = std::min(1.f, std::min(u, 1 - u) / .16f); e = e * e * (3 - 2 * e); v *= .3f + .7f * e;   // lower toward the rounded corners
+            sm[k] += (v - sm[k]) * (v > sm[k] ? up : down);            // the wave: up with a beat at once, settles quickly
+            echo[k] += (sm[k] - echo[k]) * (sm[k] > echo[k] ? eUp : eDown);   // the afterglow: follows slowly, falls slower still
         }
-        BoxBlur(px, bw, bh, 2, 2);
-        Gdiplus::Bitmap* b = BitmapFrom(px, bw, bh);
-        float sx = W / iw, sy = H / ih;   // the inner 88 x 40 fills the flyout; the margins fall outside it
-        DrawFaded(g, b, RectF(-pad * sx, H - bh * sy, bw * sx, bh * sy), (lt ? .5f : .6f) * barsA);
-        delete b;
+        auto points = [&](const float* hgt, float scale, PointF* P) { for (int k = 0; k <= n; k++) P[k] = PointF(-W * 0.03f + k * (W * 1.06f / n), H - hgt[k] * H * scale); };
+        auto fill = [&](PointF* P, float top, Color col, float alpha) {   // the area under the curve, strongest at the bottom edge
+            GraphicsPath gp; gp.AddLine(PointF(P[0].X, H + 2), P[0]); gp.AddCurve(P, n + 1, 0.5f); gp.AddLine(P[n], PointF(P[n].X, H + 2)); gp.CloseFigure();
+            LinearGradientBrush lb(PointF(0, H + 1), PointF(0, std::min(H - 2, top)), Color((BYTE)(255 * alpha), col.GetR(), col.GetG(), col.GetB()), Color(0, col.GetR(), col.GetG(), col.GetB()));
+            g.FillPath(&lb, &gp);
+        };
+        auto lowest = [&](PointF* P) { float t = H; for (int k = 0; k <= n; k++) t = std::min(t, P[k].Y); return t; };
+        float ar = c.GetR() / 255.f, ag = c.GetG() / 255.f, ab = c.GetB() / 255.f, r1, g1, b1, r2, g2, b2;
+        HueRot(ar, ag, ab, -38.f, r1, g1, b1); HueRot(ar, ag, ab, 38.f, r2, g2, b2);
+        Color c1((BYTE)(r1 * 255), (BYTE)(g1 * 255), (BYTE)(b1 * 255)), c2((BYTE)(r2 * 255), (BYTE)(g2 * 255), (BYTE)(b2 * 255));
+        const float k0 = (lt ? .7f : 1.f) * barsA;
+        PointF E[n + 1], P[n + 1]; points(echo, 0.92f, E); points(sm, 0.8f, P);
+        fill(E, lowest(E), c2, .22f * k0);   // the afterglow, behind
+        fill(P, lowest(P), c, .5f * k0);     // the wave
+        {   // its crest: a wide faint line for the glow, a thin bright one on top
+            GraphicsPath cp; cp.AddCurve(P, n + 1, 0.5f);
+            Color cs[3] = {c1, c, c2}; REAL pos[3] = {0.f, .5f, 1.f};
+            LinearGradientBrush wide(PointF(0, 0), PointF(W, 0), c1, c2), thin(PointF(0, 0), PointF(W, 0), c1, c2);
+            Color cw[3], ct[3]; for (int q = 0; q < 3; q++) { cw[q] = Color((BYTE)(60 * k0), cs[q].GetR(), cs[q].GetG(), cs[q].GetB()); ct[q] = Color((BYTE)(std::min(1.f, .85f * k0) * 255), cs[q].GetR(), cs[q].GetG(), cs[q].GetB()); }
+            wide.SetInterpolationColors(cw, pos, 3); thin.SetInterpolationColors(ct, pos, 3);
+            Pen pw(&wide, S(6)), pt(&thin, std::max(1.f, S(1.6f))); pw.SetLineJoin(LineJoinRound); pt.SetLineJoin(LineJoinRound);
+            SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+            g.DrawPath(&pw, &cp); g.DrawPath(&pt, &cp);
+            g.SetSmoothingMode(sm0);
+        }
         break;
     }
     }
@@ -8710,6 +8757,12 @@ static void PaintSettings(HDC hdc) {
                 for (auto& o : g_out) { opts.push_back(o.name); if (!g_callDev.empty() && o.id == g_callDev) cur = (int)opts.size() - 1; }
                 ddCard(1, L"Device for calls", L"For apps that follow Windows' call device, like Teams and Skype; everything else keeps the main output", opts, cur, 1);
             }
+            {
+                std::vector<std::wstring> opts = {L"None"}; int cur = 0; bool found = false;
+                for (auto& o : g_out) { opts.push_back(o.name); if (!g_prefOut.empty() && o.id == g_prefOut) { cur = (int)opts.size() - 1; found = true; } }
+                if (!g_prefOut.empty() && !found) { opts.push_back(g_prefOutName.empty() ? L"(not connected)" : g_prefOutName + L" (not connected)"); cur = (int)opts.size() - 1; }
+                ddCard(6, L"Preferred speaker", L"Plays there whenever it's connected, unless you pick another one", opts, cur, -1);
+            }
             switchCard(11, L"Switch to headphones when they connect", L"And back to the previous output when they disconnect", g_autoSwitch, 2);
             switchCard(12, L"Mono audio", L"Both ears hear everything — handy with one earbud", MonoOn(), 3);
             ddCard(2, L"During calls", L"How much Windows turns other sounds down", {L"Mute everything else", L"Reduce by 80%", L"Reduce by 50%", L"Do nothing"}, Ducking(), 4);
@@ -9240,6 +9293,11 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case SK_DDOPT: {
             int dd = it.id / 100, k = it.id % 100;
             if (dd == 1) { std::wstring id; if (k > 0 && k - 1 < (int)g_out.size()) id = g_out[k - 1].id; SetCallDevice(id); SaveSettings(); }
+            if (dd == 6 && (k == 0 || k - 1 < (int)g_out.size())) {   // (the "not connected" entry keeps it as it is)
+                if (k == 0) { g_prefOut.clear(); g_prefOutName.clear(); }
+                else { g_prefOut = g_out[k - 1].id; g_prefOutName = g_out[k - 1].name; if (!g_out[k - 1].isDefault && !g_mirror.count(g_prefOut)) ClickOutput(k - 1); }   // chosen: it plays now
+                SaveSettings();
+            }
             if (dd == 2) AudioRegSet(L"UserDuckingPreference", (DWORD)k);
             if (dd == 3) { g_openOn = k ? 1 : 0; SaveSettings(); }
             if (dd == 4 && k < (int)g_hkAddMap.size()) {   // new shortcut: a row, then wait for its keys
@@ -9972,7 +10030,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case H_ROW: {
             El& e = g_els[ht.el];
-            if (e.k == E_OUT) ClickOutput(e.idx);
+            if (e.k == E_OUT) { g_outPickedT = GetTickCount(); ClickOutput(e.idx); }
             else if (e.k == E_IN && !g_in[e.idx].isDefault) { SetDefaultDevice(g_in[e.idx].id); LoadEndpoints(eCapture, g_in); }
             break;
         }
