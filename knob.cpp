@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.12"
+#define APP_VERSION L"1.44.13"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6028,7 +6028,7 @@ static void PopShow(int kind) {
     else if (g_fScreen == 2) hm = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
     else hm = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     UINT dx = 96, dy = 96; GetDpiForMonitor(hm, MDT_EFFECTIVE_DPI, &dx, &dy);
-    if (!g_visible && !g_set) ApplyDpi(kind == POP_MEDIA ? (int)(dx * 118 / 100) : (int)dx);   // the panel and Settings keep their own size while open; the media flyout is a bit larger
+    if (!g_visible && !g_set) ApplyDpi((int)dx);   // the panel and Settings keep their own size while open; every flyout, with or without them, is drawn at that same size
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(380), hh = 0;
