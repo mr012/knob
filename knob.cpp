@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.38"
+#define APP_VERSION L"1.44.39"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -127,7 +127,6 @@ static int g_step = 5;          // volume step for shortcuts (%)
 struct Profile { std::wstring name; std::map<std::wstring, std::pair<int, int>> v; };
 static std::vector<Profile> g_prof;   // user-named display profiles (max 8)
 static const int MAX_PROFILES = 8;
-static bool g_restoreBright = true;                                // put each monitor back to its last brightness when it reconnects
 enum { ST_OK, ST_CHECKING, ST_NO_ANSWER, ST_GARBLED, ST_DRIVER_REFUSED, ST_NO_HANDLE, ST_SENDONLY };   // why a monitor's brightness can or can't be controlled
 static std::set<std::wstring> g_ddcWorked;   // monitor names whose brightness could be read at least once
 static std::set<std::wstring> g_sendOnly;    // "name|adapter|target" the user confirmed takes brightness commands although it can't be read
@@ -378,7 +377,6 @@ static void LoadSettings() {
     g_accentHue = (int)GetPrivateProfileIntW(L"main", L"accenthue", 25, g_iniPath.c_str()) % 360;
     g_accentSat = std::max(0, std::min(100, (int)GetPrivateProfileIntW(L"main", L"accentsat", 85, g_iniPath.c_str())));
     g_accentId = GetPrivateProfileIntW(L"main", L"accentmode", 0, g_iniPath.c_str()) ? 1 : 0;
-    g_restoreBright = GetPrivateProfileIntW(L"main", L"restorebright", 1, g_iniPath.c_str()) != 0;
     g_trayPinned = (int)GetPrivateProfileIntW(L"main", L"traypinned", -1, g_iniPath.c_str());
     g_themeMode = std::max(0, std::min(2, (int)GetPrivateProfileIntW(L"main", L"theme", 0, g_iniPath.c_str())));
     g_openOn = std::max(0, std::min(1, (int)GetPrivateProfileIntW(L"main", L"openon", 0, g_iniPath.c_str())));
@@ -420,6 +418,10 @@ static void LoadSettings() {
         readSection(L"ddcsendonly", [](const std::wstring& k, const std::wstring&) { g_sendOnly.insert(k); });
         readSection(L"lastdisplay", [](const std::wstring& k, const std::wstring& v) {
             int b = -1, c = -1; if (swscanf(v.c_str(), L"%d,%d", &b, &c) >= 1) g_lastMon[k] = {b, c}; });
+        if (!GetPrivateProfileIntW(L"main", L"lastmon0fixed", 0, g_iniPath.c_str())) {   // once: a 0 saved by Turn off displays (before 1.44.38) would put a monitor back dark now that restoring is always on
+            for (auto& lm : g_lastMon) if (lm.second.first == 0) lm.second.first = -1;
+            WritePrivateProfileStringW(L"main", L"lastmon0fixed", L"1", g_iniPath.c_str());
+        }
     }
     g_step = (int)GetPrivateProfileIntW(L"main", L"step", 5, g_iniPath.c_str());
     if (g_step != 2 && g_step != 5 && g_step != 10) g_step = 5;
@@ -493,7 +495,6 @@ static void SaveSettingsImpl() {
     WritePrivateProfileStringW(L"main", L"accentmode", std::to_wstring(g_accentId).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"accenthue", std::to_wstring(g_accentHue).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"accentsat", std::to_wstring(g_accentSat).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"restorebright", g_restoreBright ? L"1" : L"0", g_iniPath.c_str());
     {
         std::wstring d, l;
         for (auto& kv : g_delay) if (kv.second != 0) { d += kv.first + L"=" + std::to_wstring(kv.second); d.push_back(0); }
@@ -4479,6 +4480,7 @@ static std::vector<std::pair<std::wstring, int>> g_blackPrev;   // each dimmed m
 static std::vector<std::wstring> g_blackPowered;   // monitors told to switch their screen off (by name: the list can change while they're off)
 static POINT g_blackPt; static DWORD g_blackTick;
 static std::vector<std::wstring> g_wakeAgain; static int g_wakeAgainN = 0;   // monitors Knob switched off, told "on" again a few times after waking (also when they reappear)
+static std::map<std::wstring, int> g_brightOwed;   // brightness owed to a monitor the black screen dimmed but that was asleep when you came back: sent when it reappears
 // the black fades in over BLACK_FADE ms, then the screens' own brightness goes to 0; waking fades it back out
 static const DWORD BLACK_FADE = 320;
 static int g_blackDir = 0;              // 1 fading to black, -1 fading back, 0 holding
@@ -4492,7 +4494,10 @@ static void BlackDestroy() {
 static void BlackoutEnd(bool now = false) {   // now = at exit: no fade, never leave the screens dark
     if (g_blackWnds.empty()) return;
     if (g_blackCursorHidden) { ShowCursor(TRUE); g_blackCursorHidden = false; }
-    for (auto& bp : g_blackPrev) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == bp.first) { g_mons[i].pct = bp.second; MonSet(i, 0, bp.second); }   // brightness back first, under the black (a monitor still asleep gets it when it reappears: it was never forgotten)
+    for (auto& bp : g_blackPrev) {   // brightness back first, under the black; a monitor not back yet is owed it
+        bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == bp.first) { g_mons[i].pct = bp.second; MonSet(i, 0, bp.second); here = true; }
+        if (!here) { g_brightOwed[bp.first] = bp.second; DdcLog(L"%s  not here when the black screen ended: brightness %d is sent when it reappears", bp.first.c_str(), bp.second); }
+    }
     g_blackPrev.clear();
     for (auto& n : g_blackPowered) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) SetMonitorPower(i, true);   // back on first, under the black
     if (!g_blackPowered.empty()) { g_wakeAgain = g_blackPowered; g_wakeAgainN = 3; SetTimer(g_hwnd, TIMER_WAKEAGAIN, 1500, nullptr); }   // and twice more: a monitor waking from deep standby can miss the first one
@@ -8713,7 +8718,6 @@ static void PaintSettings(HDC hdc) {
         case SP_DISPLAY: {
             btnCard(L"Monitor test", L"Asks each monitor what it supports and tries a harmless write; opens a text file you can send me", SK_BUTTON, 87, L"Run test");
             btnCard(L"Log", L"What Knob does with flyouts, media and your monitors, with timings and Windows' answers; use it, then open the log and send it to me", SK_BUTTON, 86, L"Open log");
-            switchCard(3, L"Restore display brightness", L"Puts a monitor back to its last brightness when it reconnects or the PC wakes", g_restoreBright);
             if (std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal && m.rates.size() > 1; }))
                 switchCard(26, L"Lower refresh rate on battery", L"The laptop screen drops to 60 Hz on battery, and back when plugged in", g_rateBat, 9);
             if (ArrReady()) {   // two screens: drawn at their real size, drag the other one where it is on your desk
@@ -9280,7 +9284,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id >= 100 && it.id - 100 < (int)g_mons.size()) { int mi = it.id - 100; g_dispStatus = SetHdr(mi, !g_mons[mi].hdr) ? L"" : L"Windows didn't change HDR for this screen"; BrightRequest(true, false); }
             else if (it.id == 1) { g_keepAwake = !g_keepAwake; ApplyKeepAwake(); }
             else if (it.id == 2) SetStartup(!StartupEnabled());
-            else if (it.id == 3) g_restoreBright = !g_restoreBright;
             else if (it.id == 20) { g_popMedia = !g_popMedia; g_newSeen |= 1 << 11; FlyoutKeysSync(); }
             else if (it.id == 21) { g_popNext = !g_popNext; g_newSeen |= 1 << 12; FlyoutKeysSync(); }
             else if (it.id == 22) { g_popLock = !g_popLock; g_newSeen |= 1 << 13; FlyoutKeysSync(); }
@@ -9676,12 +9679,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 else for (auto& u : g_mons) if (failing(u) && u.canTry) u.state = ST_CHECKING;
             }
             if (g_ddcDirty) { g_ddcDirty = false; SaveSettings(); }
+            if (m->fromEnum && !g_brightOwed.empty() && g_blackWnds.empty())   // a monitor that slept through the end of the black screen gets its brightness now
+                for (int i = 0; i < (int)g_mons.size(); i++) { auto it = g_brightOwed.find(g_mons[i].name); if (it == g_brightOwed.end() || !g_mons[i].ok) continue; g_mons[i].pct = it->second; MonSet(i, 0, it->second); g_brightOwed.erase(it); }
             if (m->fromEnum && g_wakeAgainN <= 0 && !g_wakeAgain.empty()) {   // a monitor Knob switched off, back only now (it slept through the wake): switch it on
                 std::vector<std::wstring> still;
                 for (auto& n : g_wakeAgain) { bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) { SetMonitorPower(i, true); here = true; } if (!here) still.push_back(n); }
                 g_wakeAgain = still;
             }
-            if (m->fromEnum && g_restoreBright && hadList) {   // a monitor that just (re)appeared gets its last brightness/contrast back
+            if (m->fromEnum && hadList) {   // a monitor that just (re)appeared gets its last brightness/contrast back (always: there's no reason not to)
                 for (int i = 0; i < (int)g_mons.size(); i++) {
                     if (!g_mons[i].ok || (!g_restoreAllNext && before.count(g_mons[i].name))) continue;
                     if (!g_blackWnds.empty() && std::any_of(g_blackPrev.begin(), g_blackPrev.end(), [&](const std::pair<std::wstring, int>& b) { return b.first == g_mons[i].name; })) continue;   // still behind the black: it stays dark until you're back
