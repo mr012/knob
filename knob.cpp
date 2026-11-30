@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.5"
+#define APP_VERSION L"1.44.6"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5928,7 +5928,7 @@ static void PopULW() {
 }
 static void PopRedraw() {   // the flyout's picture changed
     if (!g_pop || !g_popShown) return;
-    if (g_popGlass) { PopRedraw(); return; }
+    if (g_popGlass) { InvalidateRect(g_pop, nullptr, FALSE); return; }   // Glass paints in WM_PAINT (this called itself forever and froze Knob)
     HDC dc = GetDC(g_pop); PopRender(dc); ReleaseDC(g_pop, dc);
     PopULW();
 }
