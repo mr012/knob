@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.46"
+#define APP_VERSION L"1.44.47"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6037,6 +6037,15 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     blob(hx - S(40), S(120), S(24), Color((BYTE)(110 * ga), acc.GetR(), acc.GetG(), acc.GetB()));
                     Color hot((BYTE)(170 * ga), (BYTE)((acc.GetR() + 255 * 2) / 3), (BYTE)((acc.GetG() + 255 * 2) / 3), (BYTE)((acc.GetB() + 255 * 2) / 3));
                     blob(hx - S(4), S(40), S(18), hot);
+                    if (g_fGlow >= 3) {   // over a wave the edge light was the wave's own colour and vanished into it: a clear line on top, near white for what's played
+                        SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+                        float ly = by + bh - S(1.8f), lx0 = bx - S(2), lx1 = bx + bw + S(2);
+                        Pen sep(Color((BYTE)(70 * edgeA), 0, 0, 0), S(1.2f)); g.DrawLine(&sep, PointF(lx0, ly - S(2.4f)), PointF(lx1, ly - S(2.4f)));   // a thin dark edge above it: apart from the wave
+                        Pen trk(Color((BYTE)(80 * edgeA), 255, 255, 255), S(3)); g.DrawLine(&trk, PointF(hx, ly), PointF(lx1, ly));
+                        Color pc((BYTE)(235 * edgeA), (BYTE)((acc.GetR() + 255 * 3) / 4), (BYTE)((acc.GetG() + 255 * 3) / 4), (BYTE)((acc.GetB() + 255 * 3) / 4));
+                        Pen pl(pc, S(3)); g.DrawLine(&pl, PointF(lx0, ly), PointF(hx, ly));
+                        g.SetSmoothingMode(sm0);
+                    }
                     if (openA > 0.5f) g_popHits.push_back({7, RectF(bx - S(4), by + bh - S(10), bw + S(8), S(10))});   // opened: click or drag along the edge to move in the song
                 }
             }
