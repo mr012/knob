@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.30"
+#define APP_VERSION L"1.44.31"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5974,9 +5974,29 @@ static BOOL CALLBACK OsdHideEnum(HWND w, LPARAM) {   // Windows' own volume / br
     ShowWindow(w, SW_HIDE);
     return TRUE;
 }
+static BOOL CALLBACK PopOtherEnum(HWND w, LPARAM l) {   // another tool's own indicator (G-Helper's mute, keyboard light and colour popups): always-on-top, visible, its window
+    if (w == g_pop || !IsWindowVisible(w) || !(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) return TRUE;
+    DWORD pid = 0; GetWindowThreadProcessId(w, &pid); if (!pid) return TRUE;
+    static std::map<DWORD, bool> known;
+    auto it = known.find(pid); bool is;
+    if (it != known.end()) is = it->second;
+    else {
+        is = false; HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (ph) { wchar_t path[MAX_PATH] = {}; DWORD n = MAX_PATH; if (QueryFullProcessImageNameW(ph, 0, path, &n)) { std::wstring p = path; for (auto& c : p) c = towlower(c); is = p.size() >= 11 && p.compare(p.size() - 11, 11, L"ghelper.exe") == 0; } CloseHandle(ph); }
+        known[pid] = is;
+    }
+    if (is) *(HWND*)l = w;   // top to bottom: the last one found is the lowest
+    return TRUE;
+}
+static HWND PopAbove() {   // where the flyout goes in the stack: on top of everything, except just under G-Helper's indicators while they are up
+    static DWORD at = 0; static HWND cached = HWND_TOPMOST;
+    DWORD now = GetTickCount();
+    if (now - at > 150) { at = now; HWND low = nullptr; EnumWindows(PopOtherEnum, (LPARAM)&low); cached = low ? low : HWND_TOPMOST; }
+    return cached;
+}
 static void PopRaise() {
     if (!g_pop || !g_popShown) return;
-    SetWindowPos(g_pop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    SetWindowPos(g_pop, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 static int PopFixedLift() {   // bottom flyouts rest a fixed distance up, clear of where Windows' own volume bar appears
     return (int)std::max<long>(0, g_popAt.y + g_popH - (g_popWa.bottom - (int)S(84)));
@@ -6001,9 +6021,9 @@ static void PopRedraw() {   // the flyout's picture changed
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
     g_popCur = POINT{g_popAt.x + dx, g_popAt.y + dy - g_popLift}; g_popFade = k;
-    if (g_popGlass) SetWindowPos(g_pop, HWND_TOPMOST, g_popCur.x, g_popCur.y, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
+    if (g_popGlass) SetWindowPos(g_pop, PopAbove(), g_popCur.x, g_popCur.y, g_popW, g_popH, SWP_NOACTIVATE);   // always the full size: a flyout swapped for another kind mid-slide (Up next, then the volume one) kept the old, shorter window and cut the new one off
     else {
-        SetWindowPos(g_pop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(g_pop, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
     }
 }
@@ -6175,7 +6195,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
-        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
+        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
         if (g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
