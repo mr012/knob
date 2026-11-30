@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.44"
+#define APP_VERSION L"1.44.45"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -165,7 +165,7 @@ static bool g_offClock = false;         // the time and date in dim grey on the 
 static bool g_offFull = false;          // also tell monitors to power their screen down (DDC/CI), so an LCD's backlight goes dark too
 static std::wstring g_clockScr;         // which screen shows it: "" the main screen, "*" every screen, else a screen's name
 static std::wstring g_partyScr;         // Party screen: "" the main screen, else a screen's name
-static int g_partyLook = 0;             // 0 glow waves, 1 aurora, 2 light line, 3 spectrum
+static int g_partyLook = 0;             // 0 glow waves, 1 aurora, 2 light line, 3 ambient (the cover's colours over the whole screen)
 static int g_partyClose = 0;            // 0 any key or mouse move ends it, 1 only Esc
 static int g_npSize = 0, g_partyNpSize = 1;   // what's playing: Small, Medium, Large (the black screen's, the Party screen's)
 static int g_partyNp = 7;   // where the Party screen's what's playing sits (the clock's grid: 0 centre, 1 top, 2 bottom, 3 left, 4 right, 5-8 corners)
@@ -6355,8 +6355,7 @@ static void FlyoutKeysSync();   // listen to the keyboard only while a flyout th
 // A screen of soft light that moves with the music, in the cover's colours. The light is drawn small (320 px wide)
 // and blurred on the CPU, then Direct2D stretches it to the screen on the graphics card, so it stays light.
 // Only exists while it's on screen: any key or mouse move fades it out and frees everything.
-static const wchar_t* PARTY_LOOKS[4] = {L"Glow waves", L"Aurora", L"Light line", L"Spectrum"};
-struct SpecBar { float x, h, pk, r, g, b; }; static std::vector<SpecBar> g_specBars; static float g_specBw = 0;   // the spectrum's bars of this frame (glow first, sharp after)
+static const wchar_t* PARTY_LOOKS[4] = {L"Glow waves", L"Aurora", L"Light line", L"Ambient"};
 static HWND g_party = nullptr;
 static ID2D1Factory* g_d2f = nullptr;
 static ID2D1HwndRenderTarget* g_prt = nullptr;
@@ -6573,26 +6572,48 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         }
         dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
         sigma = W * 0.004f;   // soft rays, but still rays (it was 64 blocks under a 0.7% blur)
-    } else if (g_partyLook == 3) {   // spectrum: sharp rounded bars mirrored up and down from the middle, the cover's colours across the width,
-        // a peak dot over each that falls slowly; their glow is drawn here (blurred), the bars themselves sharp after
-        const int n = 72; static float sm[n] = {}, pk[n] = {};
-        const float up = 1 - expf(-dt / 0.03f), down = 1 - expf(-dt / 0.16f);
-        g_specBars.clear();
-        float span = W * 0.92f, x0 = W * 0.04f, slot = span / n, bw = slot * 0.62f, half = H * 0.42f, cy = H / 2;
-        for (int k = 0; k < n; k++) {
-            float f = (k + .5f) / n * LV_N - .5f; int i0 = std::max(0, std::min(LV_N - 1, (int)floorf(f))), i1 = std::min(LV_N - 1, i0 + 1); float fr = std::max(0.f, f - floorf(f));
-            float v = LvBar(i0, LV_N) * (1 - fr) + LvBar(i1, LV_N) * fr;
-            v = std::min(1.f, powf(v, 0.6f) * 1.15f);
-            sm[k] += (v - sm[k]) * (v > sm[k] ? up : down);
-            pk[k] = std::max(sm[k], pk[k] - dt * 0.35f);   // the peak dot: pushed up at once, falls slowly
-            float hh = std::max(bw / 2, sm[k] * half), r, g, b; PalAt((k + .5f) / n, t, r, g, b);
-            float x = x0 + k * slot + (slot - bw) / 2;
-            g_specBars.push_back({x, hh, pk[k] * half, r, g, b});
-            ID2D1SolidColorBrush* sb = nullptr; dc->CreateSolidColorBrush(D2D1::ColorF(r, g, b, 0.85f), &sb);   // the glow under it
-            if (sb) { dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, cy - hh, x + bw, cy + hh), bw / 2, bw / 2), sb); sb->Release(); }
+    } else if (g_partyLook == 3) {   // ambient: the cover's colours spread over the whole screen, roughly where they sit in the cover (like a TV's
+        // ambient light), so heavily blended and blurred that only its light is left; it breathes with the beat, each part brightens with its own band
+        const int GX = 8, GY = 5; static float grid[GY][GX][3]; static Gdiplus::Bitmap* from = nullptr; static bool have = false; static float sm[GX] = {}, beat = 0;
+        if (g_cover != from || !have) {   // the cover in an 8 x 5 grid, each cell its average colour, made able to glow (a dark cover still gives light)
+            from = g_cover; have = true;
+            for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) { float r, g, b; PalAt((gx + .5f) / GX, (float)gy, r, g, b); grid[gy][gx][0] = r; grid[gy][gx][1] = g; grid[gy][gx][2] = b; }
+            if (g_cover && g_fCover) {
+                BitmapData bd; Rect rc(0, 0, (INT)g_cover->GetWidth(), (INT)g_cover->GetHeight());
+                if (g_cover->LockBits(&rc, ImageLockModeRead, PixelFormat32bppARGB, &bd) == Ok) {
+                    for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) {
+                        int x0 = gx * rc.Width / GX, x1 = (gx + 1) * rc.Width / GX, y0 = gy * rc.Height / GY, y1 = (gy + 1) * rc.Height / GY; double a[4] = {};
+                        for (int y = y0; y < y1; y++) { const BYTE* row = (const BYTE*)bd.Scan0 + y * bd.Stride; for (int x = x0; x < x1; x++) { a[0] += row[x * 4 + 2]; a[1] += row[x * 4 + 1]; a[2] += row[x * 4]; a[3] += 1; } }
+                        float r = (float)(a[0] / a[3] / 255), g = (float)(a[1] / a[3] / 255), b = (float)(a[2] / a[3] / 255), h, sat, l;
+                        RgbToHsl(r, g, b, h, sat, l);
+                        Color c = Hsl(h, std::min(1.f, sat * 1.25f + 0.08f), std::max(0.3f, std::min(0.6f, l)));
+                        grid[gy][gx][0] = c.GetR() / 255.f; grid[gy][gx][1] = c.GetG() / 255.f; grid[gy][gx][2] = c.GetB() / 255.f;
+                    }
+                    g_cover->UnlockBits(&bd);
+                }
+            }
         }
-        g_specBw = bw;
-        sigma = W * 0.012f;
+        float bass = (LvBar(0, LV_N) + LvBar(1, LV_N) + LvBar(2, LV_N)) / 3;
+        beat += (bass - beat) * (bass > beat ? 1 - expf(-dt / 0.03f) : 1 - expf(-dt / 0.35f));   // the beat: up at once, fades slowly
+        for (int gx = 0; gx < GX; gx++) { float v = std::min(1.f, powf(LvBar((int)((gx + .5f) / GX * LV_N), LV_N), 0.6f) * 1.15f); sm[gx] += (v - sm[gx]) * (v > sm[gx] ? 1 - expf(-dt / 0.05f) : 1 - expf(-dt / 0.3f)); }
+        UINT32 px[GY * GX];
+        for (int gy = 0; gy < GY; gy++) for (int gx = 0; gx < GX; gx++) {
+            float dx = sinf(t * 0.13f + gy * 0.9f) * 0.6f, dy = sinf(t * 0.11f + gx * 0.7f) * 0.5f;   // a slow drift: each cell borrows a little from its neighbour
+            int nx = std::max(0, std::min(GX - 1, gx + (dx > 0 ? 1 : -1))), ny = std::max(0, std::min(GY - 1, gy + (dy > 0 ? 1 : -1))); float fx = fabsf(dx) * 0.5f, fy = fabsf(dy) * 0.5f;
+            float k = (0.32f + 0.38f * beat + 0.4f * sm[gx]) * (0.75f + 0.25f * gy / (GY - 1.f));   // the beat, its own band, a little more light low down
+            UINT32 o = 0xFF000000;
+            for (int q = 0; q < 3; q++) {
+                float c = grid[gy][gx][q] * (1 - fx - fy) + grid[gy][nx][q] * fx + grid[ny][gx][q] * fy;
+                o |= (UINT32)(std::max(0.f, std::min(1.f, c * k)) * 255) << (q == 0 ? 16 : q == 1 ? 8 : 0);
+            }
+            px[gy * GX + gx] = o;
+        }
+        static ID2D1Bitmap1* gb = nullptr; static ID2D1DeviceContext* gbOf = nullptr;
+        if (gbOf != dc) { if (gb) gb->Release(); gb = nullptr; gbOf = dc; }   // (a new graphics device: a new bitmap)
+        if (!gb) { D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.f, 96.f); dc->CreateBitmap(D2D1::SizeU(GX, GY), px, GX * 4, &bp, &gb); }
+        else gb->CopyFromMemory(nullptr, px, GX * 4);
+        if (gb) { D2D1_RECT_F all = D2D1::RectF(-W * 0.08f, -H * 0.1f, W * 1.08f, H * 1.1f); dc->DrawBitmap(gb, &all, 1.f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, nullptr, nullptr); }
+        sigma = W * 0.05f;   // only the light is left
     } else {   // light line: one smooth line across the middle; each part of the song swings it up or down
         const int n = 40;
         std::vector<D2D1_POINT_2F> pts; pts.push_back(D2D1::Point2F(0, H / 2.f));
@@ -6627,20 +6648,6 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         g_pblur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma);
         g_pblur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
         dc->DrawImage(g_pblur);
-    }
-    if (g_partyLook == 3 && !g_specBars.empty()) {   // the spectrum's bars, sharp over their glow: brightest at the middle, softer to their ends; the peak dots
-        float cy = H / 2, bw = g_specBw;
-        for (auto& sb : g_specBars) {
-            D2D1_GRADIENT_STOP st[3] = {{0.f, D2D1::ColorF(sb.r, sb.g, sb.b, 0.55f)}, {0.5f, D2D1::ColorF(std::min(1.f, sb.r * 1.15f + .08f), std::min(1.f, sb.g * 1.15f + .08f), std::min(1.f, sb.b * 1.15f + .08f), 1.f)}, {1.f, D2D1::ColorF(sb.r, sb.g, sb.b, 0.55f)}};
-            ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 3, &gs); if (!gs) continue;
-            ID2D1LinearGradientBrush* lb = nullptr; dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, cy - sb.h), D2D1::Point2F(0, cy + sb.h)), gs, &lb);
-            if (lb) { dc->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sb.x, cy - sb.h, sb.x + bw, cy + sb.h), bw / 2, bw / 2), lb); lb->Release(); }
-            gs->Release();
-            if (sb.pk > sb.h + bw * 0.8f) {   // the peak dots, above and below
-                ID2D1SolidColorBrush* db = nullptr; dc->CreateSolidColorBrush(D2D1::ColorF(sb.r, sb.g, sb.b, 0.7f), &db);
-                if (db) { for (float s2 : {-1.f, 1.f}) dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(sb.x + bw / 2, cy + s2 * (sb.pk + bw * 0.4f)), bw / 2, bw / 2), db); db->Release(); }
-            }
-        }
     }
     if (line) {   // the line itself, sharp, over its glow
         if (gradBr) { gradBr->SetOpacity(1.f); dc->DrawGeometry(line, gradBr, S(3)); }
