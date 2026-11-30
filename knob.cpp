@@ -60,9 +60,10 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.9"
+#define APP_VERSION L"1.44.10"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
+static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22 };
@@ -4389,7 +4390,7 @@ static void PositionFlyout() {
     int x = wa.right - w - m, y = wa.bottom - h - m;
     if (wa.top > mr.top) y = wa.top + m;
     if (wa.left > mr.left) x = wa.left + m;
-    SetWindowPos(g_hwnd, g_set ? HWND_NOTOPMOST : HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);   // on top only as a quick flyout; next to Settings it is a normal window
+    SetWindowPos(g_hwnd, g_set ? HWND_NOTOPMOST : HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE); PopRaise();   // on top only as a quick flyout; next to Settings it is a normal window
 }
 
 static void StartAnim() { if (g_visible && g_tab == T_APPS) SetTimer(g_hwnd, TIMER_ANIM, 70, nullptr); else KillTimer(g_hwnd, TIMER_ANIM); }
@@ -5874,7 +5875,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
         g.ResetClip();
     }
     PopShapeMask((BYTE*)bits, w, h, box, rad);
-    if (g_popGlass) {   // Glass: the blur behind takes the same shape (a window region; its edge can't be antialiased)
+    {   // the whole window is cropped to the flyout's shape (Glass: the blur takes it; Solid: nothing outside it can show or take a click)
         RECT k = {(LONG)lroundf(box.X), (LONG)lroundf(box.Y), (LONG)lroundf(box.X + box.Width), (LONG)lroundf(box.Y + box.Height)}; int rr = (int)lroundf(rad * 2);
         if (memcmp(&k, &g_popRgnK, sizeof k) != 0 || rr != g_popRgnR) { g_popRgnK = k; g_popRgnR = rr; SetWindowRgn(g_pop, CreateRoundRectRgn(k.left, k.top, k.right + 1, k.bottom + 1, rr, rr), FALSE); }
     }
@@ -5907,6 +5908,22 @@ static int PopOsdLift() {   // how far the flyout has to rise to clear Windows' 
     int top = 0; EnumWindows(OsdEnum, (LPARAM)&top);
     if (!top) return 0;
     return (int)std::max<long>(0, g_popAt.y + g_popH - (top - (int)S(14)));
+}
+static BOOL CALLBACK OsdHideEnum(HWND w, LPARAM) {   // Windows' own volume / brightness bar sits in a layer no ordinary window can get above, so while Knob's flyout is up that bar is hidden
+    if (!IsWindowVisible(w)) return TRUE;
+    wchar_t cls[64] = {}; GetClassNameW(w, cls, 64);
+    if (wcscmp(cls, L"XamlExplorerHostIslandWindow") != 0) return TRUE;
+    DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return TRUE;
+    RECT r; if (!GetWindowRect(w, &r)) return TRUE;
+    int ww = r.right - r.left, hh = r.bottom - r.top;
+    if (ww < 150 || ww > 800 || hh < 30 || hh > 300) return TRUE;
+    if (r.bottom < g_popWa.top + (g_popWa.bottom - g_popWa.top) / 2 || r.top > g_popWa.bottom + (int)S(80)) return TRUE;
+    ShowWindow(w, SW_HIDE);
+    return TRUE;
+}
+static void PopRaise() {
+    if (!g_pop || !g_popShown) return;
+    SetWindowPos(g_pop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 static int PopFixedLift() {   // bottom flyouts rest a fixed distance up, clear of where Windows' own volume bar appears
     return (int)std::max<long>(0, g_popAt.y + g_popH - (g_popWa.bottom - (int)S(84)));
@@ -6104,7 +6121,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
-        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
+        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
         if (g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
@@ -7402,7 +7419,7 @@ static void PvStartScene() {   // the preview itself, on the screen Settings is 
         SetLayeredWindowAttributes(g_clockPrev, 0, 0, LWA_ALPHA); g_ckFadeT0 = GetTickCount(); SetTimer(g_clockPrev, 2, 15, nullptr);   // fades in over whatever was showing
         ShowWindow(g_clockPrev, SW_SHOWNOACTIVATE);
     } else PartyStart();
-    if (g_pvPanel) SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // the panel stays above whichever one just opened
+    if (g_pvPanel) { SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); PopRaise(); }   // the panel stays above whichever one just opened
 }
 static void PvPick(HWND owner, int id) {   // choose or remove one of the two black-screen pictures
     if (id == 66 || id == 67) { int want = id == 67 ? 2 : 1; g_pvEdit = g_pvEdit == want ? 0 : want; return; }   // the pencil: edit on the preview itself (again to stop)
@@ -7442,7 +7459,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         else if (wp == 7) {   // Esc works wherever the focus is (a click on the picture or another window took it away), and the panel never ends up under the preview
             static DWORD up = 0; DWORD now = GetTickCount();
-            if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_pvDrop && IsWindowVisible(g_pvDrop)) SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+            if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_pvDrop && IsWindowVisible(g_pvDrop)) SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); PopRaise(); }
             static bool was = false; bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
             if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else PvClose(); return 0; }   // (Settings in front handles its own Esc)
             was = down;
@@ -7509,7 +7526,7 @@ static void PvOpen(int view) {
     g_pvOpenT = GetTickCount(); SetTimer(g_pvPanel, 7, 40, nullptr);
 }
 static bool g_pvPanel_alive() { return g_pvPanel != nullptr; }
-static void PvRaise() { if (g_pvPanel) { SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); SetFocus(g_pvPanel); } }
+static void PvRaise() { if (g_pvPanel) { SetWindowPos(g_pvPanel, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); SetFocus(g_pvPanel); PopRaise(); } }
 static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in miniature, for Settings; redrawn only when something about it changed
     static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
     SYSTEMTIME st; GetLocalTime(&st); MSess* m = MediaCur();
@@ -9253,7 +9270,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return DefWindowProcW(h, msg, wp, lp);
     }
     case WM_APP_FOCUSPANEL:
-        if (g_visible && !g_set) { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); ForceForeground(h); }
+        if (g_visible && !g_set) { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); ForceForeground(h); PopRaise(); }
         return 0;
     case WM_ENDSESSION: if (wp) { SaveSettings(); RunFlagEnd(); } return 0;   // Windows is shutting down or signing out: that is a clean end, not a crash
     case WM_APP_QUIT: DestroyWindow(h); return 0;
