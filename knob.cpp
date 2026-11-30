@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.7"
+#define APP_VERSION L"1.44.8"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -5395,7 +5395,7 @@ static RectF PopBox(float& rad) {   // the flyout's shape inside its window: the
     float W = (float)g_popW, H = (float)g_popH;
     rad = S(POP_RAD);
     if (!PopIsland()) return RectF(0, 0, W, H);
-    float k = g_isK, w = S(300) + (W - S(300)) * k, h = S(56) + (H - S(56)) * k;
+    float k = g_isK, w = W, h = S(48) + (H - S(48)) * k;   // the pill is as long as the Up next flyout, and low
     rad = S(28) + (S(POP_RAD) - S(28)) * k;
     float x = (g_fPos == 1 || g_fPos == 4) ? 0 : (g_fPos == 2 || g_fPos == 5) ? W - w : (W - w) / 2;   // grows away from the edge it sits at
     float y = g_fPos >= 3 ? 0 : H - h;
@@ -5700,7 +5700,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 bool fromBottom = g_fPos < 3;
                 auto lerp = [&](float a, float b) { return a + (b - a) * k; };
                 {   // the cover: a small circle in the pill, the big square opened
-                    float cs = lerp(S(40), S(112)), in = lerp(S(8), S(12));
+                    float cs = lerp(S(34), S(112)), in = lerp(S(7), S(12));
                     RectF cr(bx + in, fromBottom ? by + bh - in - cs : by + in, cs, cs);
                     cover(g, cr, lerp(cs / 2, S(POP_COVER_RAD)));
                     if (!playing && restA > 0.01f) {   // paused: the cover darkens and shows a pause sign
@@ -5711,13 +5711,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 // The title and the app's icon are the same things in the pill and opened: they slide and resize into place, like the cover.
                 // Only what the pill doesn't have (artist, times, controls) fades in.
                 RectF open(bx + S(138), fromBottom ? by + bh - S(12) - S(112) : by + S(12), S(230), S(112));
-                float restCy = fromBottom ? by + bh - S(28) : by + S(28), xW = g_fStayMs == 0 ? S(28) : 0;
+                float restCy = fromBottom ? by + bh - S(24) : by + S(24), xW = g_fStayMs == 0 ? S(28) : 0;
                 auto volW = [&]() { if (!g_popVolT0 || GetTickCount() - g_popVolT0 > 2200 || g_popOsdSeen || DefaultOut() < 0) return 0.f;
                                     int di = DefaultOut(); std::wstring t = g_out[di].mute ? L"Mute" : std::to_wstring((int)lround(g_out[di].level * 100));
                                     return S(8) + S(14) + S(5) + std::max(TextW(g, t.c_str(), &fChip), S(16)) + S(9) + S(6); };
                 float vw = volW();
                 // the app: its round slot at the pill's end becomes its name tag at the top right
-                RectF slot(bx + bw - S(10) - S(36), restCy - S(18), S(36), S(36));
+                RectF slot(bx + bw - S(8) - S(32), restCy - S(16), S(32), S(32));
                 float chipW = g_fPlayer ? chipSize(g) : 0;
                 RectF tag(open.X + open.Width - xW - chipW, open.Y, chipW, S(22));
                 {
@@ -5726,7 +5726,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     bool many = g_ms.s.size() > 1, hotTag = openA > 0.5f && (g_popList || (many && g_popHot == 6));
                     if (appA > 0.01f) {
                         Color bg = hotTag ? T.subtle3 : T.subtle2; FillRound(g, WithAlpha(bg, (int)(bg.GetA() * appA)), ar, g_fPlayer ? lerp(S(18), S(11)) : S(18));
-                        RectF ir = g_fPlayer ? RectF(lerp(slot.X + S(10), tag.X + S(5)), lerp(slot.Y + S(10), tag.Y + S(4)), lerp(S(16), S(14)), lerp(S(16), S(14))) : RectF(slot.X + S(10), slot.Y + S(10), S(16), S(16));
+                        RectF ir = g_fPlayer ? RectF(lerp(slot.X + S(8), tag.X + S(5)), lerp(slot.Y + S(8), tag.Y + S(4)), lerp(S(16), S(14)), lerp(S(16), S(14))) : RectF(slot.X + S(10), slot.Y + S(10), S(16), S(16));
                         if (appA >= 0.99f) appIcon(g, ir);
                         else { faded(ir, appA, 0, [&](Graphics& gg) { appIcon(gg, ir); }); }
                     }
@@ -5749,13 +5749,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                         tg.DrawString(m->title.c_str(), -1, &fMq, RectF(0, 0, full + S(10), S(20)), &sf, &tb);
                     }
                     float full = (float)g_popMqBmp->GetWidth();
-                    float rx0 = bx + S(60), rx1 = slot.X - S(12) - vw * restA;                                    // in the pill
+                    float rx0 = bx + S(54), rx1 = slot.X - S(12) - vw * restA;                                    // in the pill
                     float ox1 = (g_fPlayer ? tag.X - S(8) : open.X + open.Width - xW) - vw, ox0 = open.X;      // opened
                     if (g_fCentre) ox0 += std::max(0.f, (ox1 - ox0 - full) / 2);
                     float x0 = lerp(rx0, ox0), x1 = std::max(x0 + S(10), lerp(rx1, ox1)), cy = lerp(restCy, open.Y + S(8.5f)), tw = x1 - x0;
                     float off = 0, restW = rx1 - rx0;
-                    if (full > restW) {   // too long for the pill: it rests, glides to its end, rests, and starts again (9 s)
-                        float ph = fmodf(g_popClock, 9.f) / 9.f, u = ph < .15f ? 0.f : ph > .85f ? 1.f : (ph - .15f) / .7f;
+                    if (full > restW) {   // too long for the pill: it rests, glides to its end, rests, and starts again (20 s, slowly)
+                        float ph = fmodf(g_popClock, 20.f) / 20.f, u = ph < .15f ? 0.f : ph > .85f ? 1.f : (ph - .15f) / .7f;
                         u = u * u * (3 - 2 * u); off = (full - restW * 0.82f) * u * (1 - k);
                     }
                     int vwp = std::max(1, (int)ceilf(tw)), vh = (int)g_popMqBmp->GetHeight();
@@ -5962,8 +5962,9 @@ static void PopArm() {   // how long it stays: the setting, longer while the mou
     g_popHideAt = ms ? GetTickCount() + ms : 0;
 }
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+static int g_styleKind = -1;   // the kind of flyout the style is being set for
 static void PopApplyStyle() {
-    bool wantGlass = g_style == 1 && TransparencyOn() && T.glass;
+    bool wantGlass = g_style == 1 && TransparencyOn() && T.glass && !(g_styleKind == POP_MEDIA && g_fLayout == FL_ISLAND);   // the island changes shape as it opens: it is drawn solid, so no blurred box shows behind the pill
     static int lastKey = -1; static HWND lastWnd = nullptr; int key = (wantGlass ? 1 : 0) | (T.dark ? 2 : 0);
     if (lastWnd == g_pop && lastKey == key) return;   // nothing about the look changed since the last time
     lastWnd = g_pop; lastKey = key;
@@ -6003,7 +6004,7 @@ static void PopShow(int kind) {
     }
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
-    PopApplyStyle();
+    g_styleKind = kind; PopApplyStyle();
     HMONITOR hm;
     if (g_fScreen == 1) { POINT pt; GetCursorPos(&pt); hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); }
     else if (g_fScreen == 2) hm = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
@@ -9627,7 +9628,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
             LoadTheme(); ApplyStyle(); UpdateTrayIcon(); AllowDarkMenus();
             if (g_cover) { CoverColours(); BuildGlows(); }
-            if (g_pop && g_popShown) { PopApplyStyle(); PopRedraw(); }
+            if (g_pop && g_popShown) { g_styleKind = g_popKind; PopApplyStyle(); PopRedraw(); }
             if (g_set) { BuildSettingsTheme(); ApplySettingsStyle(); }
         }
         return 0;
