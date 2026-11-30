@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.15"
+#define APP_VERSION L"1.44.16"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6331,15 +6331,17 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
     float sigma = 0; ID2D1PathGeometry* line = nullptr; ID2D1LinearGradientBrush* gradBr = nullptr;
     dc->SetTarget(g_pmid); dc->BeginDraw(); dc->Clear(D2D1::ColorF(0, 0, 0, 0));
     auto linGrad = [&](ID2D1GradientStopCollection* gs, float x0, float y0, float x1, float y1) { ID2D1LinearGradientBrush* br = nullptr; dc->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1)), gs, &br); return br; };
-    if (g_partyLook == 0) {   // glow waves: bars rising from the bottom, brighter at their base
-        D2D1_GRADIENT_STOP st[2] = {{0.f, D2D1::ColorF(ar, ag, ab, 0.75f)}, {1.f, D2D1::ColorF(ar, ag, ab, 0.26f)}};
-        ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 2, &gs);
-        if (gs) {
-            const int n = 32; float x0 = -W * 0.04f, span = W * 1.08f, gap = W * 0.0047f, bw = span / n - gap;
-            for (int k = 0; k < n; k++) {
-                float hgt = LvBar(k, n) * H, bx = x0 + k * (bw + gap); if (hgt < 2.f) continue;
-                if (ID2D1LinearGradientBrush* br = linGrad(gs, bx, H, bx, H - hgt)) { dc->FillRectangle(D2D1::RectF(bx, H - hgt, bx + bw, H), br); br->Release(); }
-            }
+    if (g_partyLook == 0) {   // glow waves: bars rising from the bottom, brighter at their base; coloured like the light line (the cover's colour drifting through its neighbours across the width)
+        const int n = 32; float x0 = -W * 0.04f, span = W * 1.08f, gap = W * 0.0047f, bw = span / n - gap;
+        float sh = 38.f + 14.f * sinf(t * 0.35f), r1, g1, b1, r2, g2, b2; HueRot(ar, ag, ab, -sh, r1, g1, b1); HueRot(ar, ag, ab, sh, r2, g2, b2);
+        for (int k = 0; k < n; k++) {
+            float hgt = LvBar(k, n) * H, bx = x0 + k * (bw + gap); if (hgt < 2.f) continue;
+            float f = (k + .5f) / n, u = f < .5f ? f * 2 : (f - .5f) * 2;
+            float cr2 = f < .5f ? r1 + (ar - r1) * u : ar + (r2 - ar) * u, cg2 = f < .5f ? g1 + (ag - g1) * u : ag + (g2 - ag) * u, cb2 = f < .5f ? b1 + (ab - b1) * u : ab + (b2 - ab) * u;
+            D2D1_GRADIENT_STOP st[2] = {{0.f, D2D1::ColorF(cr2, cg2, cb2, 0.75f)}, {1.f, D2D1::ColorF(cr2, cg2, cb2, 0.26f)}};
+            ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 2, &gs);
+            if (!gs) continue;
+            if (ID2D1LinearGradientBrush* br = linGrad(gs, bx, H, bx, H - hgt)) { dc->FillRectangle(D2D1::RectF(bx, H - hgt, bx + bw, H), br); br->Release(); }
             gs->Release();
         }
         sigma = W * 0.014f;
@@ -6459,12 +6461,15 @@ static void PartyFrame() {
     if (g_partyLook == 0) {   // glow waves rise from the bottom
         int n = 32;
         float x0 = -W * 0.04f, span = W * 1.08f, gap = 1.5f * sc, bw = span / n - gap;
+        float q1r, q1g, q1b, q2r, q2g, q2b; { float sh = 38.f + 14.f * sinf(g_pTime * 0.35f); HueRot(ar, ag, ab, -sh, q1r, q1g, q1b); HueRot(ar, ag, ab, sh, q2r, q2g, q2b); }
         for (int k = 0; k < n; k++) {
             float hgt = LvBar(k, n) * H, bx = x0 + k * (bw + gap);
+            float f = (k + .5f) / n, u = f < .5f ? f * 2 : (f - .5f) * 2;   // coloured like the light line
+            float br2 = f < .5f ? q1r + (ar - q1r) * u : ar + (q2r - ar) * u, bg2 = f < .5f ? q1g + (ag - q1g) * u : ag + (q2g - ag) * u, bb2 = f < .5f ? q1b + (ab - q1b) * u : ab + (q2b - ab) * u;
             for (int y = 0; y < H; y++) {
                 float fromB = (H - 1 - y) / std::max(1.f, hgt); if (fromB > 1) continue;
                 float m = 1 - 0.65f * fromB;
-                for (int x = (int)bx; x < (int)(bx + bw); x++) add(x, y, ar, ag, ab, m);
+                for (int x = (int)bx; x < (int)(bx + bw); x++) add(x, y, br2, bg2, bb2, m);
             }
         }
         blur((int)lroundf(4 * sc), 3);
