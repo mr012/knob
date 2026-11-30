@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.2"
+#define APP_VERSION L"1.44.3"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 // ---------------------------------------------------------------- globals
@@ -8653,7 +8653,7 @@ static void PaintSettings(HDC hdc) {
             }
             linkCard(3, L"Open the settings folder", L"settings.ini lives in %APPDATA%\\Knob");
             switchCard(45, L"Keep a crash log", L"Saved only on this PC: version, where it crashed, Windows build", g_crashLog);
-            btnCard(L"Report a problem", L"Opens a GitHub issue with those details; nothing is sent until you submit", SK_BUTTON, 70, L"Report\u2026");
+            btnCard(L"Report a problem", L"Opens a GitHub issue with those details and the folder with the crash log; nothing is sent until you submit", SK_BUTTON, 70, L"Report\u2026");
             btnCard(L"Reset all settings", L"Back to defaults: style, accent, shortcuts, profiles and delays", SK_BUTTON, 2, L"Reset settings");
             break;
         }
@@ -9765,6 +9765,9 @@ static void ReportProblem() {   // opens a GitHub issue with the version, Window
     std::wstring url = L"https://github.com/" UPDATE_REPO L"/issues/new?title=" + std::wstring(UrlEnc("Problem with Knob ").begin(), UrlEnc("Problem with Knob ").end()) + L"&body=";
     std::string enc = UrlEnc(body); url += std::wstring(enc.begin(), enc.end());
     ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    std::wstring cf = CrashDir() + L"crash.txt";   // and the folder with the log, so the file can be attached to the issue
+    if (GetFileAttributesW(cf.c_str()) != INVALID_FILE_ATTRIBUTES) ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + cf + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    else ShellExecuteW(nullptr, L"open", CrashDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     SetUnhandledExceptionFilter(CrashLog); std::set_terminate(CrashTerminate); signal(SIGABRT, CrashAbort);
