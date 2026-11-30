@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.33"
+#define APP_VERSION L"1.44.34"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7079,6 +7079,17 @@ static int PvPicAt(int x, int y) {   // which picture is under a point of the pr
     if (g_picFull && !g_picFile.empty()) return 1;
     return 0;
 }
+static LARGE_INTEGER g_pzQ = {};   // when the eased zoom last stepped
+static void PvGestureTick(HWND h);
+static void PvZoomStep(HWND h) {   // the eased wheel zoom, by the time that passed (not per tick): smooth at any refresh rate, and the same speed on every screen
+    if (!g_pzAnim) return;
+    LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq);
+    float dt = g_pzQ.QuadPart ? std::min(0.05f, (float)(q.QuadPart - g_pzQ.QuadPart) / (float)fq.QuadPart) : 1 / 120.f; g_pzQ = q;
+    float z = g_picZ[g_pzSlot], r = logf(g_pzT / std::max(1.f, z));
+    if (fabsf(r) < 0.002f || !g_pvEdit) { if (g_pvEdit) PicZoomAt(g_pzSlot, g_pzT, g_pzAt, PicFrame(h, g_pzSlot)); g_pzAnim = false; g_pzQ.QuadPart = 0; KillTimer(h, 3); }
+    else PicZoomAt(g_pzSlot, z * expf(r * (1 - expf(-dt / 0.06f))), g_pzAt, PicFrame(h, g_pzSlot));   // most of the way in ~0.15 s, in proportion (1x to 2x feels like 2x to 4x)
+    PvGestureTick(h);
+}
 static void PvGestureTick(HWND h) { g_pvGestT = GetTickCount(); SetTimer(h, 4, 220, nullptr); InvalidateRect(h, nullptr, FALSE); }   // timer 4: it stopped, so redraw sharp and save
 static void PvWheel(HWND h, int delta, bool horiz, bool ctrl, POINT pt) {   // pt: in the preview's own coordinates
     int at = PvPicAt(pt.x, pt.y), e = at ? at : g_pvEdit;
@@ -7097,7 +7108,7 @@ static void PvWheel(HWND h, int delta, bool horiz, bool ctrl, POINT pt) {   // p
     } else {   // a wheel notch: 12% further each notch, eased there around the mouse (notches in a row add up)
         float from = g_pzAnim && g_pzSlot == sl ? g_pzT : g_picZ[sl];
         g_pzT = std::max(25.f, std::min(400.f, from * powf(1.12f, delta / 120.f))); g_pzSlot = sl; g_pzAt = PointF((float)pt.x, (float)pt.y);
-        if (!g_pzAnim) { g_pzAnim = true; SetTimer(h, 3, 10, nullptr); }
+        if (!g_pzAnim) { g_pzAnim = true; g_pzQ.QuadPart = 0; SetTimer(h, 3, 16, nullptr); InvalidateRect(h, nullptr, FALSE); }   // each frame steps it (below); the timer only keeps it going if frames stop
     }
     PvGestureTick(h);
 }
@@ -7111,16 +7122,12 @@ static LRESULT CALLBACK ClockPrevProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         EndPaint(h, &ps);
         QueryPerformanceCounter(&q1); QueryPerformanceFrequency(&fq);
         if (PvGesturing()) { float ms = (float)(q1.QuadPart - q0.QuadPart) * 1000.f / (float)fq.QuadPart; g_pvFrames++; g_pvFrameSum += ms; g_pvFrameMax = std::max(g_pvFrameMax, ms); }
+        PvZoomStep(h);   // the next step of a wheel zoom, right after this frame went out at the screen's refresh
         return 0;
     }
     case WM_TIMER:
         if (wp == 2) { float t = std::min(1.f, (GetTickCount() - g_ckFadeT0) / 260.f); SetLayeredWindowAttributes(h, 0, (BYTE)(255 * t), LWA_ALPHA); if (t >= 1) KillTimer(h, 2); return 0; }
-        if (wp == 3) {   // the eased wheel zoom: most of the way each frame, in proportion (so 1x to 2x feels like 2x to 4x)
-            float z = g_picZ[g_pzSlot], r = logf(g_pzT / std::max(1.f, z));
-            if (fabsf(r) < 0.002f || !g_pvEdit) { if (g_pvEdit) PicZoomAt(g_pzSlot, g_pzT, g_pzAt, PicFrame(h, g_pzSlot)); g_pzAnim = false; KillTimer(h, 3); }
-            else PicZoomAt(g_pzSlot, z * expf(r * 0.28f), g_pzAt, PicFrame(h, g_pzSlot));
-            PvGestureTick(h); return 0;
-        }
+        if (wp == 3) { PvZoomStep(h); return 0; }
         if (wp == 4) { if (PvGesturing()) return 0; KillTimer(h, 4);
             if (g_pvFrames) { KLog(L"PV", L"picture moved: %d frames, %.1f ms each on average, slowest %.1f ms (%s)", g_pvFrames, g_pvFrameSum / g_pvFrames, g_pvFrameMax, g_cg.dc && !g_cg.failed ? L"graphics card" : L"CPU"); g_pvFrames = 0; g_pvFrameSum = g_pvFrameMax = 0; }
             SaveSettings(); InvalidateRect(h, nullptr, FALSE); PvChanged(); return 0; }   // it stopped: sharp again, saved, and the panel's sliders catch up
