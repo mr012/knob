@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.14"
+#define APP_VERSION L"1.44.15"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6815,6 +6815,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 static const float nx[9] = {1.f, 1.f, 1.f, 0.f, 2.f, 0.f, 2.f, 0.f, 2.f}, ny[9] = {1.f, 0.f, 2.f, 1.f, 1.f, 0.f, 0.f, 2.f, 2.f};   // 0 start, 1 middle, 2 end
                 float x = nx[np] == 0 ? w * 0.03f : nx[np] == 1 ? (w - bwid) / 2 : w * 0.97f - bwid, y = ny[np] == 0 ? hh * 0.04f : ny[np] == 1 ? (hh - cs) / 2 : hh * 0.96f - cs;
                 x += psx; y += psy;
+                if (np == 0 && gp == 0) { x = cxm - bwid / 2; y = std::min(hh * 0.96f - cs, (g_ckDate ? inkB + small * 0.85f + small * 1.6f : inkB) + hh * 0.05f); }   // centre, with the clock in the centre too: what's playing sits centred below the clock and its date
                 if (roam) { x = w * 0.03f + ((seed % 97) / 96.f) * (w * 0.94f - bwid); y = hh * 0.04f + (((seed / 97) % 97) / 96.f) * (hh * 0.92f - cs); }
                 if (cv) { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); DrawDimmed(g, cv, RectF(x, y, cs, cs), std::min(1.f, lev + 0.1f)); g.Restore(gs0); }
                 
