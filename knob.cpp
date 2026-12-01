@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.72"
+#define APP_VERSION L"1.44.73"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5788,7 +5788,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 float lum = 0.2126f * r + 0.7152f * g2 + 0.0722f * b, lift = lum < 0.5f ? (0.5f - lum) / (1 - lum) : 0.f;
                 r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
                 ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
-            } else if (poster) ctl = Color(255, 255, 255, 255);   // Cover photo, colours not from the cover: white, not an accent colour on the photo
+            } else if (!(g_fCover && g_coverHas)) ctl = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // colours not from the cover: white on every layout and background (near black on a light flyout), never an accent colour
             const float ctlLum = (0.2126f * ctl.GetR() + 0.7152f * ctl.GetG() + 0.0722f * ctl.GetB()) / 255.f;
             const Color ctlIcon = ctlLum > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);   // the play icon: dark on a very light colour
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
@@ -9161,7 +9161,7 @@ static void PaintSettings(HDC hdc) {
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
-            switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
+            switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off makes them white", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
             ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 || g_fGlow == 4 ? 2 : 3, -1);
