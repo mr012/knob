@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.62"
+#define APP_VERSION L"1.44.63"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -4210,7 +4210,7 @@ static void Paint(HDC hdc) {
         {   // Bluetooth: straight to Windows' Bluetooth & devices page (pairing, connecting a speaker)
             RectF r = BtSetRect();
             if (g_hover.h == H_BTSET) FillRound(g, T.hover, r, S(6));
-            Glyph(g, 0xE702, g_fIcon, T.t1, r.X + r.Width / 2, r.Y + r.Height / 2);
+            Icon(g, "bt", S(20), T.t1, r.X + r.Width / 2, r.Y + r.Height / 2);   // Knob's own drawing: the icon font has no Bluetooth sign (it showed an empty box)
         }
         {   // mute every microphone
             RectF r = MicAllRect();
