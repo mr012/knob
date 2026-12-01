@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.73"
+#define APP_VERSION L"1.44.74"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1715,6 +1715,8 @@ static std::vector<int> ReadInputs(HANDLE phys) {
 static std::vector<Mon> w_mons;
 static HANDLE g_bEvent;
 static bool g_bEnumReq = false, g_bReadReq = false, g_bQuit = false;
+static std::vector<std::pair<std::wstring, int>> g_pwrReq;   // monitor power (DDC/CI 0xD6: 1 on, 4 off), by NAME: a wake re-lists the monitors, and an index-based command for the old list was thrown away
+static std::map<std::wstring, int> g_pwrSeen;   // what each monitor said its power is right after Knob set it (1 on; 0 didn't answer)
 static std::map<int, int> g_bSets;   // key = index*4 + (0 brightness | 1 contrast | 2 input | 3 power) -> value
 static bool g_bRecheckReq = false;   // re-detect only the monitors that failed
 static int g_bTryIdx = -1, g_bTryGen = -1;   // "Try anyway": send 20 then 80 to this screen
@@ -2065,6 +2067,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
         EnterCriticalSection(&g_bcs);
         bool en = g_bEnumReq, rd = g_bReadReq, quit = g_bQuit, rc = g_bRecheckReq;
         std::map<int, int> sets; sets.swap(g_bSets);
+        std::vector<std::pair<std::wstring, int>> pwr; pwr.swap(g_pwrReq);
         int setGen = g_bSetGen, tryIdx = g_bTryIdx, tryGen = g_bTryGen;
         g_bEnumReq = g_bReadReq = g_bRecheckReq = false; g_bTryIdx = -1;
         LeaveCriticalSection(&g_bcs);
@@ -2080,13 +2083,26 @@ static DWORD WINAPI BrightProc(LPVOID) {
             if (stale) { WorkerEnum(); w_gen++; WorkerPost(true); }
             else WorkerPost(false);
         }
+        for (auto& pq : pwr) {   // power, by name, on whatever the monitor list is now; then ask the monitor what it is
+            bool found = false;
+            for (auto& m : w_mons) {
+                if (m.name != pq.first || !m.phys) continue;
+                found = true;
+                SetLastError(0); BOOL sok = SetVCPFeature(m.phys, 0xD6, (DWORD)pq.second); DWORD se = sok ? 0 : GetLastError();
+                Sleep(60);
+                DWORD cur = 0, mx = 0; BOOL rok = GetVCPFeatureAndVCPFeatureReply(m.phys, 0xD6, nullptr, &cur, &mx);
+                DdcLog(L"%s  SET power %s: %s  err=0x%08X  · now reports %s", m.name.c_str(), pq.second == 1 ? L"on" : L"off", sok ? L"ok" : L"FAILED", (unsigned)se,
+                       !rok ? L"nothing (no answer)" : cur == 1 ? L"on" : L"off/standby");
+                EnterCriticalSection(&g_bcs); g_pwrSeen[pq.first] = rok ? (int)cur : 0; LeaveCriticalSection(&g_bcs);
+            }
+            if (!found) DdcLog(L"%s  SET power %s: monitor not in the list right now", pq.first.c_str(), pq.second == 1 ? L"on" : L"off");
+        }
         if (setGen == w_gen) {
             for (auto& kv : sets) {
                 int idx = kv.first / 4, type = kv.first % 4;
                 if (idx < 0 || idx >= (int)w_mons.size()) continue;
                 auto& m = w_mons[idx];
                 if (type == 2) { if (m.phys && SetVCPFeature(m.phys, 0x60, (DWORD)kv.second)) m.input = kv.second; continue; }   // switch input
-                if (type == 3) { if (m.phys) SetVCPFeature(m.phys, 0xD6, (DWORD)kv.second); continue; }   // power: 1 on, 4 screen off (DDC/CI)
                 if (!m.ok) continue;
                 int pct = std::max(0, std::min(100, kv.second));
                 if (type == 0) {
@@ -2162,7 +2178,7 @@ static void MonSet(int idx, int type, int pct, bool remember = true) {   // reme
 
 static void SetMonitorPower(int idx, bool on) {   // the monitor's own screen-off command; the PC and the other screens carry on
     if (idx < 0 || idx >= (int)g_mons.size()) return;
-    EnterCriticalSection(&g_bcs); g_bSets[idx * 4 + 3] = on ? 1 : 4; g_bSetGen = g_monGen; LeaveCriticalSection(&g_bcs);
+    EnterCriticalSection(&g_bcs); g_pwrReq.push_back({g_mons[idx].name, on ? 1 : 4}); LeaveCriticalSection(&g_bcs);
     SetEvent(g_bEvent);
 }
 static void SetMonitorInput(int idx, int code) {
@@ -4561,7 +4577,11 @@ static void BlackoutEnd(bool now = false) {   // now = at exit: no fade, never l
     }
     g_blackPrev.clear();
     for (auto& n : g_blackPowered) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) SetMonitorPower(i, true);   // back on first, under the black
-    if (!g_blackPowered.empty()) { g_wakeAgain = g_blackPowered; g_wakeAgainN = 3; SetTimer(g_hwnd, TIMER_WAKEAGAIN, 1500, nullptr); }   // and twice more: a monitor waking from deep standby can miss the first one
+    KLog(L"OFF", L"black screen ends (%d monitor(s) to switch back on)", (int)g_blackPowered.size());
+    if (!g_blackPowered.empty()) {   // and again until each monitor says it's on: one waking from deep standby can miss the first ones
+        EnterCriticalSection(&g_bcs); for (auto& n : g_blackPowered) g_pwrSeen.erase(n); LeaveCriticalSection(&g_bcs);
+        g_wakeAgain = g_blackPowered; g_wakeAgainN = 60; SetTimer(g_hwnd, TIMER_WAKEAGAIN, 2000, nullptr);
+    }
     g_blackPowered.clear();
     if (now) { BlackDestroy(); return; }
     if (g_blackDir == -1) return;
@@ -4584,6 +4604,8 @@ static LRESULT CALLBACK BlackProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_blackDir = 0;
                 g_blackPrev.clear();
                 for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].ok && !IsClockScreen(g_mons[i].rc)) { g_blackPrev.push_back({g_mons[i].name, g_mons[i].pct}); MonSet(i, 0, 0, false); }   // the clock's screen keeps its brightness
+                g_wakeAgain.clear(); g_wakeAgainN = 0; KillTimer(g_hwnd, TIMER_WAKEAGAIN);   // (a wake still being confirmed from last time must not switch them on now)
+                KLog(L"OFF", L"black screen: brightness to 0%s", g_offFull ? L", monitors switched off" : L"");
                 if (g_offFull) for (int i = 0; i < (int)g_mons.size(); i++)   // monitors: their own power-down, so the backlight goes dark too
                     if (!g_mons[i].internal && g_mons[i].cloneOf < 0 && !IsClockScreen(g_mons[i].rc)) { SetMonitorPower(i, false); g_blackPowered.push_back(g_mons[i].name); }
             } else if (g_blackDir == -1) BlackDestroy();
@@ -9920,10 +9942,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_ddcDirty) { g_ddcDirty = false; SaveSettings(); }
             if (m->fromEnum && !g_brightOwed.empty() && g_blackWnds.empty())   // a monitor that slept through the end of the black screen gets its brightness now
                 for (int i = 0; i < (int)g_mons.size(); i++) { auto it = g_brightOwed.find(g_mons[i].name); if (it == g_brightOwed.end() || !g_mons[i].ok) continue; g_mons[i].pct = it->second; MonSet(i, 0, it->second); g_brightOwed.erase(it); }
-            if (m->fromEnum && g_wakeAgainN <= 0 && !g_wakeAgain.empty()) {   // a monitor Knob switched off, back only now (it slept through the wake): switch it on
-                std::vector<std::wstring> still;
-                for (auto& n : g_wakeAgain) { bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) { SetMonitorPower(i, true); here = true; } if (!here) still.push_back(n); }
-                g_wakeAgain = still;
+            if (m->fromEnum && g_wakeAgainN <= 0 && !g_wakeAgain.empty() && g_blackWnds.empty()) {   // a monitor Knob switched off and that never said it's on: it reappeared, so ask again until it does
+                KLog(L"OFF", L"a monitor reappeared: switching on again the ones not on yet");
+                g_wakeAgainN = 15; SetTimer(g_hwnd, TIMER_WAKEAGAIN, 2000, nullptr);
+                for (auto& n : g_wakeAgain) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) SetMonitorPower(i, true);
             }
             if (m->fromEnum && hadList) {   // a monitor that just (re)appeared gets its last brightness/contrast back (always: there's no reason not to)
                 for (int i = 0; i < (int)g_mons.size(); i++) {
@@ -9995,10 +10017,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == TIMER_IDENT) {
             KillTimer(h, TIMER_IDENT);
             CloseIdentify();
-        } else if (wp == TIMER_WAKEAGAIN) {   // "on" again to monitors Knob switched off; one that isn't back yet gets it when it reappears
-            std::vector<std::wstring> missing;
-            for (auto& n : g_wakeAgain) { bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) { SetMonitorPower(i, true); here = true; } if (!here) missing.push_back(n); }
-            if (--g_wakeAgainN <= 0) { KillTimer(h, TIMER_WAKEAGAIN); g_wakeAgain = missing; }
+        } else if (wp == TIMER_WAKEAGAIN) {   // "on" again to monitors Knob switched off, until each says it's on; one still not on after this keeps getting it whenever it reappears
+            std::vector<std::wstring> left;
+            for (auto& n : g_wakeAgain) {
+                EnterCriticalSection(&g_bcs); auto it = g_pwrSeen.find(n); bool on = it != g_pwrSeen.end() && it->second == 1; LeaveCriticalSection(&g_bcs);
+                if (on) { KLog(L"OFF", L"%s is on again", n.c_str()); continue; }
+                left.push_back(n);
+                for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n) SetMonitorPower(i, true);
+                if (g_wakeAgainN == 55 || g_wakeAgainN == 30) for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == n && !g_mons[i].gdi.empty()) {   // still not on: send the picture again (a mode reset retrains the cable, which wakes many monitors behind a hub)
+                    KLog(L"OFF", L"%s still not on: sending its picture again", n.c_str());
+                    ChangeDisplaySettingsExW(g_mons[i].gdi.c_str(), nullptr, nullptr, 0, nullptr);
+                }
+            }
+            g_wakeAgain = left;
+            if (left.empty() || --g_wakeAgainN <= 0) { KillTimer(h, TIMER_WAKEAGAIN); g_wakeAgainN = 0; if (!left.empty()) KLog(L"OFF", L"%d monitor(s) never said they're on: they get 'on' whenever they reappear", (int)left.size()); }
         } else if (wp == TIMER_OFFAT) {   // Turn off displays after no keyboard or mouse activity (when Settings asks for it)
             int mins = OFF_MIN[std::max(0, std::min(6, g_offDelay))];
             if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy()) return 0;   // not set, already off, a party, or a full-screen video / game
