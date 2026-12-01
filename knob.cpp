@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.90"
+#define APP_VERSION L"1.44.91"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -9277,19 +9277,20 @@ static void PaintSettings(HDC hdc) {
                 // Everything else is changed on the screen itself, in the editor ('too many settings-1')
                 auto names = ScreenNames();
                 float ox = x0, ocw = cw, gap = S(12), colW = std::floor((ocw - gap) / 2);
-                auto pillW = [&](const wchar_t* t) { return S(10) + S(14) + S(6) + tw(t, &fDesc) + S(12); };
-                auto pill = [&](int id, RectF r, const char* icon, const wchar_t* t, bool onPicture) {   // a small button: an icon and a word
+                auto pillW = [&](const wchar_t* t) { return S(14) + S(16) + S(7) + tw(t, &fBody13) + S(16); };
+                auto pill = [&](int id, RectF r, const char* icon, const wchar_t* t, bool onPicture) {   // a button: an icon and a word
                     add(SK_BUTTON, id, r); bool hv = isHover(SK_BUTTON, id);
-                    if (onPicture) FillRound(g, Color(hv ? 190 : 150, 20, 20, 22), r, r.Height / 2);
+                    if (onPicture) FillRound(g, Color(hv ? 200 : 160, 20, 20, 22), r, r.Height / 2);
                     else FillRound(g, hv ? T.subtle3 : T.subtle2, r, r.Height / 2);
                     Color fg = onPicture ? Color(255, 255, 255, 255) : T.t1;
-                    Icon(g, icon, S(13), fg, r.X + S(10) + S(7), r.Y + r.Height / 2);
-                    Text(g, t, &fDesc, fg, RectF(r.X + S(10) + S(14) + S(6), r.Y, r.Width - S(30), r.Height));
+                    Icon(g, icon, S(15), fg, r.X + S(14) + S(8), r.Y + r.Height / 2);
+                    Text(g, t, &fBody13, fg, RectF(r.X + S(14) + S(16) + S(7), r.Y, r.Width - S(37), r.Height));
                 };
                 auto colHead = [&](const wchar_t* t, const wchar_t* d, std::vector<std::tuple<int, const char*, const wchar_t*>> btns) {
                     float bx = x0 + cw;
-                    for (int k = (int)btns.size() - 1; k >= 0; k--) { float w = pillW(std::get<2>(btns[k])); bx -= w; pill(std::get<0>(btns[k]), RectF(bx, y - S(5), w, S(26)), std::get<1>(btns[k]), std::get<2>(btns[k]), false); bx -= S(6); }
-                    Text(g, t, &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(4));
+                    const float hh = S(34);   // both columns the same: the name in the middle of the button's height, so the two sides line up
+                    for (int k = (int)btns.size() - 1; k >= 0; k--) { float w = pillW(std::get<2>(btns[k])); bx -= w; pill(std::get<0>(btns[k]), RectF(bx, y - S(2), w, S(34)), std::get<1>(btns[k]), std::get<2>(btns[k]), false); bx -= S(6); }
+                    Text(g, t, &fH4, T.t1, RectF(x0 + S(3), y - S(1) + (hh - S(16)) / 2, cw, S(18))); after(hh, S(4));
                     top(0); auto ls = WrapLines(g, d, &fDesc, cw - S(8)); DrawLinesAt(g, ls, &fDesc, T.t3, x0 + S(4), y + S(1.5f), S(18)); after(ls.size() * S(18), S(10));
                 };
                 top(S(18)); float y0 = y, mb0 = mb;
@@ -9304,7 +9305,7 @@ static void PaintSettings(HDC hdc) {
                         GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
                         Pen bp(isHover(SK_BUTTON, 42) ? T.subtle3 : T.subtle2, 1.f); g.DrawPath(&bp, &cp);
                     }
-                    float w = pillW(L"Edit"); pill(42, RectF(pr.X + pr.Width - S(8) - w, pr.Y + S(8), w, S(26)), "pencil", L"Edit", true);
+                    float w = pillW(L"Edit"); pill(42, RectF(pr.X + pr.Width - S(10) - w, pr.Y + S(10), w, S(34)), "pencil", L"Edit", true);
                     after(ph, S(8));
                 }
                 switchCard(27, L"Clock on the black screen", L"", g_offClock, 7);
@@ -9316,9 +9317,8 @@ static void PaintSettings(HDC hdc) {
                 }
                 float yL = y, mbL = mb;
                 y = y0; mb = mb0; x0 = ox + colW + gap; cw = ocw - colW - gap;   // right: the Party screen
-                colHead(L"Party screen", L"Light that moves with the music, over the whole screen.", {{122, "mPlay", L"Start"}, {30, "pencil", L"Edit"}});
+                colHead(L"Party screen", L"Light that moves with the music, over the whole screen.", {{30, "pencil", L"Edit"}});
                 ddCard(19, L"Look", L"", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2], PARTY_LOOKS[3]}, g_partyLook, -1);
-                ddCard(27, L"Colours", L"", {L"Album cover", L"Rainbow"}, g_partyCover ? 0 : 1, -1);
                 {
                     std::vector<std::wstring> o = {L"Main screen"}; int cur = 0;
                     for (auto& n : names) { o.push_back(n); if (n == g_partyScr) cur = (int)o.size() - 1; }
