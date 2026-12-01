@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.70"
+#define APP_VERSION L"1.44.71"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7815,7 +7815,7 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
     const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
     if (!(g_pvView == 0 && tgt == L"*")) {   // the screen it's set to may not be the one being previewed
         HMONITOR want = PickMonitor(tgt), here = MonitorFromRect(&g_pvMonRc, MONITOR_DEFAULTTONEAREST);
-        if (want != here) { add(4, 0, L"Set to show on another screen; shown here for the preview", L"", RectF(pad, y + S(6), iw, S(30))); y += S(38); }
+        if (want != here) { add(4, 0, L"Set to show on another screen; shown here while you edit it", L"", RectF(pad, y + S(6), iw, S(30))); y += S(38); }
     }
     float contentH = y, maxH = (float)(g_pvMonRc.bottom - g_pvMonRc.top) - S(56) - S(28), vh = std::min(contentH, maxH), maxS = std::max(0.f, contentH - vh);
     g_pvHeadH = headH; g_pvContentH = contentH; g_pvViewH = vh;
@@ -9045,72 +9045,9 @@ static void PaintSettings(HDC hdc) {
                     std::vector<std::wstring> o = {L"Every screen", L"Main screen"}; int cur = g_clockScr == L"*" ? 0 : 1;
                     for (auto& n : names) { o.push_back(n); if (n == g_clockScr) cur = (int)o.size() - 1; }
                     ddCard(17, L"Show the clock on", L"The other screens just go black", o, cur, -1);
-                    {   // the clock screen: the preview on the left, the choices on the right
-                        float ox = x0, ocw = cw, lw = std::floor(ocw * 0.42f), gap = S(10);
-                        float y0 = y, mb0 = mb;
-                        x0 = ox + lw + gap; cw = ocw - lw - gap;
-                        ddCard(40, L"Layout", L"", {L"Normal", L"Stacked"}, g_ckStack, -1);
-                        ddCard(52, L"Weight", L"", {L"Extra thin", L"Thin", L"Light", L"Regular", L"Bold", L"Extra bold"}, g_ckWt, -1);
-                        ddCard(53, L"Font", L"", CkFonts(), CkFontIdx(), -1);
-                        switchCard(44, L"Italic", L"", g_ckItal);
-                        ddCard(41, L"Size", L"", {L"", L"", L""}, g_ckSize, -1);
-                        ddCard(42, L"Brightness", L"", {L"", L"", L""}, g_ckBright, -1);
-                        ddCard(43, L"Colour", L"", {L"Grey", L"Warm", L"Cool", L"Accent"}, g_ckColour, -1);
-                        ddCard(44, L"Hours", L"", {L"12-hour", L"24-hour"}, g_ckHour == 2 ? 1 : 0, -1);
-                        ddCard(46, L"Position", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_ckDrift ? 9 : g_ckPos, -1);
-                        switchCard(40, L"Show the date", L"", g_ckDate);
-                        float yEnd = y, mbEnd = mb;
-                        x0 = ox; cw = ocw;
-                        float pwid = lw - S(28), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = pwid * sh0 / sw0;
-                        bool pvEdit = false;   // (moving and zooming happen in the full-screen preview only)
-                        float ch = ph + S(28) + S(44) + (pvEdit ? S(18) : 0);   // just the preview: Background and PiP go under it, in the space the options column leaves
-                        RectF r(ox, y0, lw, ch); FillRound(g, card, r, S(6));
-                        RectF pr(r.X + S(14), r.Y + (ch - ph - S(44)) / 2, pwid, ph);
-                        g_sPvRect = RectF();
-                        { const wchar_t* bl = g_pvPanel ? L"Close preview" : L"Full-screen preview"; float bw = sbtnW(bl); sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(10), bw, S(32)), bl); }
-                        if (Gdiplus::Bitmap* pv = ClockPreview((int)lroundf(pwid), (int)lroundf(ph))) {
-                            GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
-                            Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
-                        }
-                        y = y0 + ch + S(8); mb = S(8); (void)mb0; x0 = ox; cw = lw;
-                        {   // Background and PiP are two separate features: one row each, with the picture, its switch and (for the background) its brightness
-                        auto nm = [&](const std::wstring& f) { size_t sl = f.find_last_of(L'\\'); std::wstring n = sl == std::wstring::npos ? f : f.substr(sl + 1); return n.size() > 34 ? n.substr(0, 32) + L"…" : n; };
-                        auto picRow = [&](const wchar_t* title, const wchar_t* none, const std::wstring& file, int pickId, int clearId, int swId, bool on, int editId) {
-                            bool narrow = cw < S(420); std::wstring d = narrow ? std::wstring() : (file.empty() ? std::wstring(none) : nm(file));
-                            const wchar_t* cl = file.empty() ? L"Choose…" : L"Change…";
-                            float bw = sbtnW(cl), ib = narrow ? S(32) : S(38), gp = narrow ? S(6) : S(8), swW = S(40);
-                            float need = file.empty() ? bw : ib * 3 + gp * 2 + S(18) + swW;
-                            auto sicon = [&](int id2, RectF rr, const char* ic) { add(SK_BUTTON, id2, rr); FillRound(g, isHover(SK_BUTTON, id2) ? T.subtle3 : T.subtle2, rr, S(5)); Icon(g, ic, S(16), T.t1, rr.X + rr.Width / 2, rr.Y + rr.Height / 2); };
-                            RectF r; auto draw = cardStart(title, d.c_str(), need, -1, r); draw(r, card);
-                            float right = r.X + r.Width - S(18), cy = r.Y + r.Height / 2;
-                            if (!file.empty()) {
-                                add(SK_SWITCH, swId, RectF(right - swW - S(6), cy - S(16), swW + S(12), S(32)));
-                                DrawSwitch(g, right - swW, cy, on);
-                                right -= swW + S(18);
-                                sicon(clearId, RectF(right - ib, cy - S(16), ib, S(32)), "exit"); right -= ib + gp;
-                                sicon(editId, RectF(right - ib, cy - S(16), ib, S(32)), "pencil"); right -= ib + gp;
-                                sicon(pickId, RectF(right - ib, cy - S(16), ib, S(32)), "image");
-                            } else sbtn(SK_BUTTON, pickId, RectF(right - bw, cy - S(16), bw, S(32)), cl);
-                            cardEnd(r);
-                        };
-                        picRow(L"Background", L"A picture over the whole screen, cropped to fit and dimmed", g_picFile, 59, 61, 42, g_picFull, 66);
-                        if (!g_picFile.empty()) {   // how bright the background is, as a slider
-                            RectF r; auto draw = cardStart(L"Brightness", L"", S(150), -1, r); draw(r, card);
-                            RectF sl(r.X + r.Width - S(18) - S(140), r.Y + r.Height / 2 - S(16), S(104), S(32));
-                            add(SK_PICSL, 0, RectF(sl.X - S(10), sl.Y, sl.Width + S(20), sl.Height));
-                            DrawSlider(g, sl, g_picDim / 100.f, false, g_sDragPic ? 2 : (isHover(SK_PICSL, 0) ? 1 : 0), true);
-                            wchar_t t[8]; swprintf(t, 8, L"%d", g_picDim);
-                            Text(g, t, &fDesc600, T.t1, RectF(r.X + r.Width - S(18) - S(32), r.Y, S(32), r.Height), StringAlignmentFar);
-                            cardEnd(r);
-                        }
-                        picRow(L"PiP", L"A small picture that stays with the clock, above it or beside it", g_picFile2, 63, 65, 43, g_picSmall, 67);
-                        ddCard(49, L"Position", L"", {L"Above", L"Left", L"Right", L"Free"}, g_pipPos, -1);
-                        switchCard(41, L"What's playing", L"", g_ckNow);
-                        if (g_ckNow) ddCard(47, L"Playing at", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right", L"Move around"}, g_npPos, -1);
-                    }
-                        float yL = y, mbL = mb; x0 = ox; cw = ocw;
-                        if (yEnd >= yL) { y = yEnd; mb = mbEnd; } else { y = yL; mb = mbL; }
-                    }
+                    // the clock screen's look (clock, what's playing, background, PiP) is set only in its editor, live on the screen ('too many settings-1')
+                    g_sPvRect = RectF();
+                    btnCard(L"Clock screen", L"The clock, what's playing, a background picture and a PiP: change them on the screen itself", SK_BUTTON, 42, L"Edit");
                 }
             }
             {   // Party screen
@@ -9123,11 +9060,8 @@ static void PaintSettings(HDC hdc) {
                     ddCard(18, L"Party screen shows on", L"", o, cur, -1);
                 }
                 switchCard(31, L"Only Esc ends the Party screen", L"Off: any key or moving the mouse ends it", g_partyClose != 0);
-                ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]}, g_partyLook, -1);
-                ddCard(27, L"Colours", L"The album cover's own colours, or the rainbow", {L"Album cover", L"Rainbow"}, g_partyCover ? 0 : 1, -1);
-                switchCard(28, L"Show what's playing", L"The cover, title and artist, small", g_partyInfo);
-                if (g_partyInfo) ddCard(56, L"Playing at", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right"}, g_partyNp, -1);
-                btnCard(L"Preview", L"Try the looks with the music; change them live from a panel over the screen", SK_BUTTON, 30, g_pvPanel ? L"Close preview" : L"Preview");
+                // its look (the light, its colours, what's playing) is set only in its editor, live on the screen ('too many settings-1')
+                btnCard(L"Party screen", L"The look, its colours and what's playing: change them on the screen itself, with the music", SK_BUTTON, 30, L"Edit");
             }
             h4(L"Profiles");
             snote(L"Save the brightness and contrast of every display, then switch with one click from the Display tab.");
