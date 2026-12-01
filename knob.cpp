@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.77"
+#define APP_VERSION L"1.44.78"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5985,7 +5985,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 float x0 = pad + S(108) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
                 { float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8); }   // the app, top right
                 textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
-                { float ww = ctlW(S(40), S(6), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(76), S(40), S(6), true); }   // centred under the title
+                { float ww = ctlW(S(40), S(6), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(73), S(40), S(6), true); }   // centred under the title, evenly between the artist line and the app chip
                 volPill(g, x1, S(98));
                 timesBar(g, pad, x1, S(140));
                 playerList(g);
@@ -6013,7 +6013,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8);
                 right = volPill(g, right, pad);
                 textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
-                float ww = ctlW(S(40), S(8), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(79), S(40), S(8), true);
+                float ww = ctlW(S(40), S(8), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(83), S(40), S(8), true);
                 timesBar(g, x0, x1, S(116));
                 playerList(g);
             } else if (lay == FL_POSTER) {   // Centered: title and controls in the middle, no cover beside them (white words when the background is the cover photo)
@@ -6022,7 +6022,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 right = volPill(g, right, pad);
                 float side = std::max(pad, W - right);   // the title stays centred, clear of the chip on both sides
                 textCol(g, m->title, m->artist, RectF(side, S(18), W - 2 * side, S(44)), g_fCentre, &fBig, cMain, cSub);
-                float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(88), S(44), S(6), true);
+                float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(90), S(44), S(6), true);
                 timesBar(g, pad, x1, S(122));
                 playerList(g);
             } else if (lay == FL_SLIM) {   // C: one slim row; the bar along the bottom edge
