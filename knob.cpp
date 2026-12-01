@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.60"
+#define APP_VERSION L"1.44.61"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5400,7 +5400,7 @@ static DWORD g_popT0 = 0, g_popHideAt = 0;
 static int g_popLift = 0, g_popLiftTo = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
-static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false;
+static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false, g_popChipCycles = false;
 static int g_popHot = -1, g_popDrag = -1; static float g_popSeek = 0;   // g_popDrag 7: dragging the progress bar
 static int g_popLockKey = 0; static bool g_popLockOn = false; static DWORD g_popLockT0 = 0;
 static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation clock (high resolution) and the 1 ms timer period it asks for
@@ -5824,9 +5824,10 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 else { FillRound(gg, Hex(tint[hsh % 6]), ic, ic.Width * .22f); Font fI(g_famSemi, ic.Width * .58f, FontStyleBold, UnitPixel); Text(gg, m->app.substr(0, 1).c_str(), &fI, Color(255, 255, 255, 255), ic, StringAlignmentCenter); }
             };
             RectF chipR(0, 0, 0, 0);
-            auto appChip = [&](Graphics& gg, float x, float y, bool fromRight) {   // which player; a list to switch when there's more than one
+            auto appChip = [&](Graphics& gg, float x, float y, bool fromRight, bool cycles = false) {   // which player; a list to switch when there's more than one (cycles: no room for a list, a click moves to the next)
                 if (!g_fPlayer) return 0.f;
                 bool many = g_ms.s.size() > 1;
+                g_popChipCycles = cycles;
                 float cw = chipSize(gg), tw2 = std::min(S(60), TextW(gg, m->app.c_str(), &fChip));
                 RectF chip(fromRight ? x - cw : x, y, cw, S(22)); chipR = chip;
                 if (many) g_popHits.push_back({6, chip});
@@ -5835,7 +5836,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 RectF ic(chip.X + S(5), chip.Y + S(4), S(14), S(14));
                 appIcon(gg, ic);
                 Text(gg, m->app.c_str(), &fChip, poster ? Color(255, 255, 255, 255) : (g_popList || g_popHot == 6 ? T.t1 : T.t2), RectF(ic.X + S(18), chip.Y, tw2 + S(2), chip.Height));
-                if (many) Icon(gg, "chevron", S(11), poster ? Color(255, 255, 255, 255) : T.t2, chip.X + chip.Width - S(7) - S(5.5f), chip.Y + chip.Height / 2, g_popList ? 180.f : 0.f);
+                if (many) Icon(gg, "chevron", S(11), poster ? Color(255, 255, 255, 255) : T.t2, chip.X + chip.Width - S(7) - S(5.5f), chip.Y + chip.Height / 2, cycles ? -90.f : g_popList ? 180.f : 0.f);   // (cycles: pointing right, to the next)
                 return cw;
             };
             auto volPill = [&](Graphics& gg, float rightEdge, float y) {   // after a volume change: the speaker and its level, for a moment; returns where it starts
@@ -5898,18 +5899,18 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             if (lay == FL_STANDARD) {   // the cover and the words share the top row; the controls and the bar run the full width underneath
                 cover(g, RectF(S(14), S(18), S(58), S(58)), S(10));
                 float right = closeX(g, W - S(10), S(8));
+                { float cw = appChip(g, right, S(10), true); if (cw > 0) right -= cw + S(8); }   // the app, top right
                 right = volPill(g, right, S(10));
                 textCol(g, m->title, m->artist, RectF(S(84), S(32), right - S(84) - S(4), S(44)), g_fCentre);
                 float ww = ctlW(S(42), S(6), true); controls(g, (W - ww) / 2, S(103), S(42), S(6), true);
-                appChip(g, W - S(14), S(103) - S(11), true);
                 timesBar(g, S(14), W - S(14), S(138));
                 playerList(g);
             } else if (lay == FL_BIG) {   // B: the cover on the left, everything else on the right; the bar the full width underneath
                 cover(g, RectF(pad, pad, S(108), S(108)), S(POP_COVER_RAD));
                 float x0 = pad + S(108) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
+                { float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8); }   // the app, top right
                 textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
                 { float ww = ctlW(S(40), S(6), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(76), S(40), S(6), true); }   // centred under the title
-                appChip(g, x0, S(98), false);
                 volPill(g, x1, S(98));
                 timesBar(g, pad, x1, S(140));
                 playerList(g);
@@ -5942,17 +5943,20 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 playerList(g);
             } else if (lay == FL_POSTER) {   // Centered: title and controls in the middle, no cover beside them (white words when the background is the cover photo)
                 float x1 = W - pad, right = closeX(g, x1, pad);
-                volPill(g, right, pad);
-                textCol(g, m->title, m->artist, RectF(pad, S(18), W - 2 * pad, S(44)), g_fCentre, &fBig, cMain, cSub);
+                { float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8); }   // the app, top right
+                right = volPill(g, right, pad);
+                float side = std::max(pad, W - right);   // the title stays centred, clear of the chip on both sides
+                textCol(g, m->title, m->artist, RectF(side, S(18), W - 2 * side, S(44)), g_fCentre, &fBig, cMain, cSub);
                 float ww = ctlW(S(44), S(6), true); controls(g, (W - ww) / 2, S(88), S(44), S(6), true);
-                appChip(g, x1, S(88) - S(11), true);   // the app, right-aligned on the controls' row
                 timesBar(g, pad, x1, S(122));
                 playerList(g);
             } else if (lay == FL_SLIM) {   // C: one slim row; the bar along the bottom edge
                 cover(g, RectF(S(9), S(9), S(40), S(40)), S(POP_COVER_RAD));
                 float x1 = W - S(14), right = closeX(g, x1, S(18));
                 float ww = ctlW(S(38), S(2), false), xc = right - ww; controls(g, xc, S(29), S(38), S(2), false);
-                right = volPill(g, xc - S(8), S(22));
+                right = xc - S(8);
+                { float cw = appChip(g, right, S(18), true, true); if (cw > 0) right -= cw + S(8); }   // the app; a click moves to the next player
+                right = volPill(g, right, S(22));
                 textCol(g, m->title, m->artist, RectF(S(60), S(10), right - S(60), S(38)), false);
                 if (m->end > 0) bar(g, RectF(0, H - S(3), W, S(3)), true);
             } else if (island) {
@@ -6348,6 +6352,10 @@ static void PopLockKey(int k, bool on) {   // a lock key changed: show the old s
 static void PopClick(int id) {
     MSess* m = MediaCur();
     if (id == 8) { PopHide(); return; }
+    if (id == 6 && g_popChipCycles) {   // slim: the next player
+        if (g_ms.s.size() > 1) { int i = (g_ms.cur + 1) % (int)g_ms.s.size(); EnterCriticalSection(&g_mcs); g_mediaPick = g_ms.s[i].aumid; LeaveCriticalSection(&g_mcs); g_ms.cur = i; MediaRefresh(); }
+        PopRedraw(); return;
+    }
     if (id == 6) { g_popList = !g_popList; PopRedraw(); return; }
     if (id >= 100) {   // picked a player: it stays the one shown until you pick another or it closes
         int i = id - 100;
