@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.69"
+#define APP_VERSION L"1.44.70"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5349,7 +5349,7 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
             float w = 0.05f + s * (1 - fabsf(2 * l - 1));   // colourful pixels count more than grey, black or white
             npx += 1; if (s > 0.2f && l > 0.1f && l < 0.92f) colourful += 1;
             for (int k : {0, x < rc.Width / 2 ? 1 : 2}) { acc[k][0] += r * w; acc[k][1] += g * w; acc[k][2] += b * w; acc[k][3] += w; }
-            if (s > 0.18f && l > 0.12f && l < 0.9f) { int hi = std::min(23, (int)(h / 15.f)); float wv = s * s * (1 - fabsf(2 * l - 1)); hb[hi][0] += r * wv; hb[hi][1] += g * wv; hb[hi][2] += b * wv; hb[hi][3] += wv; }
+            if (s > 0.35f && l > 0.15f && l < 0.88f) { int hi = std::min(23, (int)(h / 15.f)); float wv = s * s * s * (1 - fabsf(2 * l - 1)); hb[hi][0] += r * wv; hb[hi][1] += g * wv; hb[hi][2] += b * wv; hb[hi][3] += wv; }
         }
     }
     g_cover->UnlockBits(&bd);
@@ -5376,16 +5376,18 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
             int best = -1; double bw = 0;
             for (int i = 0; i < 24; i++) {
                 bool close2 = false; for (int j : got) { int d = abs(i - j); if (std::min(d, 24 - d) < 3) close2 = true; }
-                if (!close2 && hb[i][3] > bw && hb[i][3] > tot * 0.04) { bw = hb[i][3]; best = i; }
+                if (!close2 && hb[i][3] > bw && hb[i][3] > tot * (n == 0 ? 0.0 : 0.1)) { bw = hb[i][3]; best = i; }   // a second colour only when it's a real part of the cover (a tenth of its colour)
             }
             if (best < 0) break; got.push_back(best);
         }
         int n = 0;
         for (int i : got) { float r = (float)(hb[i][0] / hb[i][3]), g = (float)(hb[i][1] / hb[i][3]), b = (float)(hb[i][2] / hb[i][3]), h, s2, l; RgbToHsl(r, g, b, h, s2, l);
-                            Color c = Hsl(h, std::min(1.f, std::max(s2 * 1.1f, 0.3f)), std::max(0.42f, std::min(0.6f, l))); /* the cover's own colour: its saturation kept, bright enough to glow */ g_pal[n][0] = c.GetR() / 255.f; g_pal[n][1] = c.GetG() / 255.f; g_pal[n][2] = c.GetB() / 255.f; n++; }
+                            Color c = Hsl(h, std::min(1.f, std::max(s2 * 1.25f, 0.62f)), std::max(0.48f, std::min(0.6f, l))); /* the cover's own hue, strong and bright: punchy like the cover */ g_pal[n][0] = c.GetR() / 255.f; g_pal[n][1] = c.GetG() / 255.f; g_pal[n][2] = c.GetB() / 255.f; n++; }
         if (n == 0) { g_pal[0][0] = g_coverAcc.GetR() / 255.f; g_pal[0][1] = g_coverAcc.GetG() / 255.f; g_pal[0][2] = g_coverAcc.GetB() / 255.f; n = 1; }
-        static const float sh[4] = {0, -32.f, 32.f, 64.f};
-        for (int k = n; k < 4; k++) HueRot(g_pal[0][0], g_pal[0][1], g_pal[0][2], sh[k], g_pal[k][0], g_pal[k][1], g_pal[k][2]);
+        for (int k = n; k < 4; k++) {   // fewer than four: the cover's own colours again, a little lighter or deeper (no hue it doesn't have)
+            const float* src = g_pal[k % n]; float f = (k / n) % 2 ? 0.78f : 1.f, lift = (k / n) % 2 ? 0.f : 0.18f;
+            for (int c = 0; c < 3; c++) g_pal[k][c] = std::min(1.f, src[c] * f + (1 - src[c] * f) * lift);
+        }
         g_palHas = true;
     }
 }
