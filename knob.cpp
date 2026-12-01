@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.79"
+#define APP_VERSION L"1.44.80"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6705,7 +6705,7 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         // three layers, each following the music at its own speed (the front one at once, the back ones slower and taller), each a little further
         // along the cover's colours: they move apart and together instead of being one shape drawn three times
         const int n = 32, NL = 3; static float sm[NL][n + 1] = {};
-        static const float tUp[NL] = {0.035f, 0.15f, 0.35f}, tDown[NL] = {0.2f, 0.55f, 1.0f}, scale[NL] = {0.6f, 0.75f, 0.9f}, alpha[NL] = {0.68f, 0.38f, 0.22f}, shift[NL] = {0.f, 0.15f, 0.3f};
+        static const float tUp[NL] = {0.035f, 0.15f, 0.35f}, tDown[NL] = {0.2f, 0.55f, 1.0f}, scale[NL] = {0.6f, 0.75f, 0.9f}, alpha[NL] = {0.68f, 0.46f, 0.34f}, shift[NL] = {0.f, 0.33f, 0.67f};
         for (int L = 0; L < NL; L++) {
             const float up = 1 - expf(-dt / tUp[L]), down = 1 - expf(-dt / tDown[L]);
             for (int k = 0; k <= n; k++) {
@@ -6716,7 +6716,15 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         }
         for (int L = NL - 1; L >= 0; L--) {   // back to front
             D2D1_GRADIENT_STOP st[7];   // the cover's own colours across the width, each layer a little further along them
-            for (int q = 0; q < 7; q++) { float r, g, b; PalAt(q / 6.f + shift[L], t, r, g, b); st[q] = {q / 6.f, D2D1::ColorF(r, g, b, 1.f)}; }
+            // each layer its own take on the cover's colours, so they don't read as copies: a different shade leading at each place (a third of the
+            // palette apart), the middle one running the other way across the screen, each drifting at its own pace; the back one a lighter tint,
+            // the middle one deeper and richer
+            for (int q = 0; q < 7; q++) {
+                float x = L == 1 ? 1.f - q / 6.f : q / 6.f, r, g, b; PalAt(x + shift[L], t * (L == 0 ? 1.f : L == 1 ? 1.7f : 0.6f) + L * 9.f, r, g, b);
+                if (L == 2) { r += (1 - r) * 0.3f; g += (1 - g) * 0.3f; b += (1 - b) * 0.3f; }   // lighter, a haze behind
+                else if (L == 1) { float m = (r + g + b) / 3; r = std::max(0.f, std::min(1.f, (m + (r - m) * 1.35f) * 0.88f)); g = std::max(0.f, std::min(1.f, (m + (g - m) * 1.35f) * 0.88f)); b = std::max(0.f, std::min(1.f, (m + (b - m) * 1.35f) * 0.88f)); }   // deeper, richer
+                st[q] = {q / 6.f, D2D1::ColorF(r, g, b, 1.f)};
+            }
             ID2D1GradientStopCollection* gs = nullptr; dc->CreateGradientStopCollection(st, 7, &gs);
             ID2D1LinearGradientBrush* br = gs ? linGrad(gs, 0, 0, W, 0) : nullptr;
             if (gs) gs->Release();
