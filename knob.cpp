@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.61"
+#define APP_VERSION L"1.44.62"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5520,7 +5520,8 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
     case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
     case 3: case 4: {   // Pulse with the music (once called Sharp wave): one solid smooth shape with a crisp top edge (sharp like the bars were, but not bars), the cover's colours across it,
         // its ends and its base blending into the flyout; a second, paler wave behind it
-        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .08f * a);
+        DrawFaded(g, g_glowFull, RectF(-0.2f * W, -0.2f * H, 1.4f * W, 1.4f * H), .05f * a);
+        { SolidBrush veil(Color((BYTE)((lt ? 10 : 40) * a), 0, 0, 0)); g.FillRectangle(&veil, RectF(0, 0, W, H)); }   // the flyout a touch darker behind the wave, so the wave stands out
         if (barsA <= 0.01f) break;
         const int n = 22; static float sm[n + 1] = {}, back[n + 1] = {}; static DWORD last = 0;
         DWORD now = GetTickCount(); float dt = last ? std::min(0.1f, (now - last) / 1000.f) : 1 / 30.f; last = now;
