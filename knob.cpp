@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.83"
+#define APP_VERSION L"1.44.84"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -8321,90 +8321,6 @@ static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in 
     return bmp;
 }
 
-static int g_setPvView = 0;   // the glance in Settings: 0 the clock screen, 1 the Party screen
-static Gdiplus::Bitmap* PartyPreview(int pw, int ph) {   // the Party screen in miniature, a still: its look, its colours, what's playing (a set shape, so it looks right with no music too)
-    static Gdiplus::Bitmap* bmp = nullptr; static std::wstring key;
-    MSess* m = MediaCur();
-    wchar_t kb[200]; swprintf(kb, 200, L"%d|%d|%d|%d|%d|%d|%u|%08X|%d|%ls", pw, ph, g_partyLook, (int)g_partyCover, (int)g_partyInfo, g_partyNp, (unsigned)g_coverGen, (unsigned)T.accent.GetValue(), (int)T.dark, m ? m->title.c_str() : L"");
-    if (bmp && key == kb) return bmp;
-    delete bmp; bmp = new Gdiplus::Bitmap(pw, ph, PixelFormat32bppPARGB); key = kb;
-    g_palParty = true;
-    const float W = (float)pw, H = (float)ph;
-    auto spec = [&](float x) { return std::max(0.08f, std::min(1.f, 0.42f + 0.28f * sinf(x * 7.f + 1.f) + 0.16f * sinf(x * 15.f + 2.f) - 0.25f * x)); };   // a pleasant made-up shape
-    auto grad = [&](int L, float alpha, float x0, float x1) {   // a horizontal brush through the cover's colours, with the layer's own treatment (as on the screen)
-        Color cs[7]; REAL pos[7];
-        for (int q = 0; q < 7; q++) {
-            float x = L == 1 ? 1.f - q / 6.f : q / 6.f, r, g, b; PalAt(x + L * 0.33f, L * 9.f, r, g, b);
-            if (L == 2) { r += (1 - r) * 0.3f; g += (1 - g) * 0.3f; b += (1 - b) * 0.3f; }
-            cs[q] = Color((BYTE)(255 * alpha), (BYTE)(255 * std::min(1.f, r)), (BYTE)(255 * std::min(1.f, g)), (BYTE)(255 * std::min(1.f, b))); pos[q] = q / 6.f;
-        }
-        LinearGradientBrush* lb = new LinearGradientBrush(PointF(x0, 0), PointF(x1, 0), cs[0], cs[6]); lb->SetInterpolationColors(cs, pos, 7); return lb;
-    };
-    {
-        Graphics g(bmp); g.Clear(Color(255, 0, 0, 0)); g.SetSmoothingMode(SmoothingModeAntiAlias);
-        if (g_partyLook == 0) {   // glow waves: three layers, back to front
-            static const float sc[3] = {0.6f, 0.75f, 0.9f}, al[3] = {0.68f, 0.46f, 0.34f};
-            for (int L = 2; L >= 0; L--) {
-                const int n = 24; PointF P[n + 3];
-                for (int k = 0; k <= n; k++) { float x = k / (float)n; P[k] = PointF(-2 + x * (W + 4), H - spec(x + L * 0.07f) * H * sc[L] * (1.f - 0.12f * L)); }
-                GraphicsPath gp; gp.AddCurve(P, n + 1, 0.5f); gp.AddLine(PointF(W + 2, P[n].Y), PointF(W + 2, H + 2)); gp.AddLine(PointF(W + 2, H + 2), PointF(-2, H + 2)); gp.CloseFigure();
-                LinearGradientBrush* lb = grad(L, al[L], 0, W); g.FillPath(lb, &gp); delete lb;
-            }
-        } else if (g_partyLook == 1) {   // aurora: soft curtains of the colours across the upper middle
-            for (int k = 0; k < 7; k++) {
-                float x = (k + 0.5f) / 7.f, r, g2, b; PalAt(x, 0.f, r, g2, b);
-                SolidBrush sb(Color(70, (BYTE)(255 * r), (BYTE)(255 * g2), (BYTE)(255 * b)));
-                float cx = x * W, hh = H * (0.35f + 0.25f * spec(x));
-                g.FillEllipse(&sb, RectF(cx - W * 0.09f, H * 0.42f - hh / 2, W * 0.18f, hh));
-            }
-        } else if (g_partyLook == 3) {   // trails: the wave's edge, and its past shapes above it, fainter and fainter
-            for (int L = 7; L >= 0; L--) {
-                const int n = 24; PointF P[n + 1];
-                for (int k = 0; k <= n; k++) { float x = k / (float)n; P[k] = PointF(-2 + x * (W + 4), H * 0.92f - spec(x + L * 0.03f) * H * (0.5f - 0.02f * L) - L * H * 0.045f); }
-                LinearGradientBrush* lb = grad(0, 0.9f * powf(0.72f, (float)L), 0, W); Pen pn(lb, std::max(1.5f, W * 0.004f)); g.DrawCurve(&pn, P, n + 1, 0.5f); delete lb;
-            }
-        } else {   // light line: two blurred lines behind, the line itself drawn after the softening
-            for (int L = 2; L >= 1; L--) {
-                const int n = 40; PointF P[n];
-                for (int k = 0; k < n; k++) { float x = k / (n - 1.f); P[k] = PointF(x * W, H / 2 - spec(x) * H * (0.3f - 0.04f * L) * sinf(x * (L == 1 ? 9.f : 13.f) + L * 1.4f)); }
-                LinearGradientBrush* lb = grad(0, L == 1 ? 0.55f : 0.32f, 0, W); Pen pn(lb, std::max(2.f, W * 0.006f)); g.DrawCurve(&pn, P, n, 0.5f); delete lb;
-            }
-        }
-    }
-    {   // softened, like the real thing's glow
-        BitmapData bd; Rect lr(0, 0, pw, ph);
-        if (bmp->LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-            std::vector<UINT32> px((size_t)pw * ph);
-            for (int y = 0; y < ph; y++) memcpy(&px[(size_t)y * pw], (BYTE*)bd.Scan0 + y * bd.Stride, pw * 4);
-            BoxBlur(px, pw, ph, g_partyLook == 1 ? std::max(3, pw / 40) : std::max(1, pw / 160), g_partyLook == 1 ? 3 : 2);
-            for (int y = 0; y < ph; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, &px[(size_t)y * pw], pw * 4);
-            bmp->UnlockBits(&bd);
-        }
-    }
-    {
-        Graphics g(bmp); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-        if (g_partyLook == 2) {   // the line itself, clear over its glow
-            const int n = 40; PointF P[n];
-            for (int k = 0; k < n; k++) { float x = k / (n - 1.f); P[k] = PointF(x * W, H / 2 - spec(x) * H * 0.3f * sinf(x * 11.f)); }
-            LinearGradientBrush* lb2 = grad(0, 0.45f, 0, W); Pen pg(lb2, std::max(4.f, W * 0.014f)); g.DrawCurve(&pg, P, n, 0.5f); delete lb2;
-            LinearGradientBrush* lb3 = grad(0, 1.f, 0, W); Pen pn(lb3, std::max(1.2f, W * 0.003f)); g.DrawCurve(&pn, P, n, 0.5f); delete lb3;
-        }
-        if (g_partyInfo && m) {   // what's playing, small, where it's set to be
-            float cs = std::max(10.f, H * 0.075f), tw2 = W * 0.32f, bw = cs + cs * 0.4f + tw2, bh = cs, pad = W * 0.03f;
-            int np = std::max(0, std::min(8, g_partyNp));
-            float bx = np == 3 || np == 5 || np == 7 ? pad : np == 4 || np == 6 || np == 8 ? W - pad - bw : (W - bw) / 2;
-            float by = np == 1 || np == 5 || np == 6 ? pad : np == 2 || np == 7 || np == 8 ? H - pad - bh : (H - bh) / 2;
-            if (g_cover) g.DrawImage(g_cover, RectF(bx, by, cs, cs)); else { SolidBrush cb(Color(255, 60, 60, 64)); g.FillRectangle(&cb, RectF(bx, by, cs, cs)); }
-            Gdiplus::Font f1(L"Segoe UI Semibold", std::max(5.f, cs * 0.42f), FontStyleRegular, UnitPixel), f2(L"Segoe UI", std::max(4.f, cs * 0.34f), FontStyleRegular, UnitPixel);
-            SolidBrush tb(Color(235, 255, 255, 255)), sb2(Color(150, 255, 255, 255)); StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-            g.DrawString(m->title.c_str(), -1, &f1, RectF(bx + cs * 1.4f, by - cs * 0.04f, tw2, cs * 0.55f), &sf, &tb);
-            g.DrawString(m->artist.c_str(), -1, &f2, RectF(bx + cs * 1.4f, by + cs * 0.52f, tw2, cs * 0.5f), &sf, &sb2);
-        }
-    }
-    g_palParty = false;
-    return bmp;
-}
-
 // ---------------------------------------------------------------- refresh rate on battery
 static void RateBatApply() {   // the laptop screen: 60 Hz on battery, its highest on power (only when the power source changes)
     if (!g_rateBat || !g_monsLoaded) return;
@@ -9281,7 +9197,20 @@ static void PaintSettings(HDC hdc) {
                     for (auto& n : names) { o.push_back(n); if (n == g_clockScr) cur = (int)o.size() - 1; }
                     ddCard(17, L"Shows on", L"", o, cur, -1);
                 }
-                btnCard(L"Its look", L"", SK_BUTTON, 42, L"Edit");
+                {   // the clock screen at a glance (it's mostly still, so a picture shows it as it is), and Edit under it
+                    g_sPvRect = RectF();
+                    top(0);
+                    float pwid = std::floor(cw - S(28)), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
+                    float bw = sbtnW(L"Edit");
+                    RectF r(x0, y, cw, S(14) + ph + S(12) + S(32) + S(14)); FillRound(g, card, r, S(6));
+                    RectF pr(r.X + S(14), r.Y + S(14), pwid, ph);
+                    if (Gdiplus::Bitmap* pv = ClockPreview((int)pwid, (int)ph)) {
+                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
+                        Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
+                    }
+                    sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(12), bw, S(32)), L"Edit");
+                    after(r.Height, S(4));
+                }
                 float yL = y, mbL = mb;
                 y = y0; mb = mb0; x0 = ox + colW + gap; cw = ocw - colW - gap;   // right: the Party screen
                 Text(g, L"Party screen", &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(8));
@@ -9291,33 +9220,10 @@ static void PaintSettings(HDC hdc) {
                     ddCard(18, L"Shows on", L"", o, cur, -1);
                 }
                 switchCard(31, L"Only Esc ends it", L"Off: any key or the mouse", g_partyClose != 0);
-                btnCard(L"Its look", L"", SK_BUTTON, 30, L"Edit");
+                btnCard(L"See it with your music", L"Look, colours and what's playing: change them there", SK_BUTTON, 30, L"Preview");   // (a still can't show it: it moves with the song)
                 float yR = y, mbR = mb;
                 x0 = ox; cw = ocw;
                 if (yL >= yR) { y = yL; mb = mbL; } else { y = yR; mb = mbR; }
-                {   // the glance: a still of either screen, with a switch between them; Edit is where they're changed
-                    g_sPvRect = RectF();
-                    top(0);
-                    float pwid = std::floor(std::min(cw * 0.5f, S(360))), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
-                    RectF r(x0, y, cw, ph + S(28) + S(40)); FillRound(g, card, r, S(6));
-                    {   // Clock | Party
-                        const wchar_t* lb[2] = {L"Clock", L"Party"}; float bw = S(72), sx = r.X + (r.Width - 2 * bw - S(4)) / 2, sy = r.Y + S(12);
-                        RectF seg(sx - S(3), sy - S(3), 2 * bw + S(4) + S(6), S(28) + S(6)); FillRound(g, T.subtle, seg, S(7));
-                        for (int k = 0; k < 2; k++) {
-                            RectF br2(sx + k * (bw + S(4)), sy, bw, S(28)); add(SK_BUTTON, 120 + k, br2);
-                            bool on = g_setPvView == k, hv = isHover(SK_BUTTON, 120 + k);
-                            if (on || hv) FillRound(g, on ? T.subtle3 : T.subtle2, br2, S(5));
-                            Text(g, lb[k], on ? &fDesc600 : &fDesc, on ? T.t1 : T.t2, br2, StringAlignmentCenter);
-                        }
-                    }
-                    RectF pr(r.X + (r.Width - pwid) / 2, r.Y + S(52), pwid, ph);
-                    Gdiplus::Bitmap* pv = g_setPvView == 0 ? ClockPreview((int)pwid, (int)ph) : PartyPreview((int)pwid, (int)ph);
-                    if (pv) {
-                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
-                        Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
-                    }
-                    after(r.Height, S(4));
-                }
             }
             h4(L"Profiles");
             snote(L"Save the brightness and contrast of every display, then switch with one click from the Display tab.");
@@ -9821,7 +9727,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SaveSettings();
             }
             if (it.id == 42) PvOpen(0);
-            if (it.id == 120 || it.id == 121) g_setPvView = it.id - 120;   // the glance in Settings: the clock or the Party screen
             if (it.id == 70) ReportProblem();
             if (it.id == 66 || it.id == 67) { if (!g_pvPanel) PvOpen(0); PvEditSet(it.id == 67 ? 2 : 1); }
             if (it.id == 87) { InterlockedExchange(&g_bProbeReq, 1); SetEvent(g_bEvent); g_dispStatus = L"Testing the monitors, this takes a few seconds…"; }
