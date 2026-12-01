@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.57"
+#define APP_VERSION L"1.44.58"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2656,6 +2656,7 @@ static RectF GearRect() { return RectF(g_W - S(6) - S(32), g_H - S(FTR) + S(6), 
 static RectF IdentRect() { RectF g = GearRect(); return RectF(g.X - S(10) - S(32), g.Y, S(32), S(32)); }
 static RectF RefreshRect() { RectF i = IdentRect(); return RectF(i.X - S(10) - S(32), i.Y, S(32), S(32)); }
 static RectF MicAllRect() { RectF r = RefreshRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }
+static RectF BtSetRect() { RectF r = MicAllRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Windows' Bluetooth & devices page
 static int g_delayOpen = -1;     // output whose sync-delay popup is open
 static std::map<int, float> g_appChipW;   // measured when drawn: the chip is as wide as its label, up to a limit
 static RectF AppOutChip(const El& e) { auto it = g_appChipW.find(e.idx); float w = it != g_appChipW.end() ? it->second : S(122); return RectF(e.r.X + e.r.Width - S(8) - w, e.r.Y + S(22) - S(13), w, S(26)); }
@@ -2675,9 +2676,8 @@ static RectF RoutingRect(const El& e) {
     float w = S(4) + MeasureW(L"Routing", g_fSmall) + S(4), right = e.r.X + e.r.Width;
     return RectF(right - w, e.r.Y + e.r.Height / 2 - S(9), w, S(18));
 }
-static RectF BtSetRect(const El& e) { RectF r = RoutingRect(e); return RectF(r.X - S(4) - S(24), e.r.Y + e.r.Height / 2 - S(12), S(24), S(24)); }   // Windows' Bluetooth & devices page
 static std::wstring OneLabel() { return std::to_wstring(SpeakersInUse()) + L" speakers"; }
-static RectF OneRect(const El& e) { float w = S(10) + MeasureW(OneLabel().c_str(), g_f11) + S(6) + S(11) + S(9); RectF r = BtSetRect(e); return RectF(r.X - S(8) - w, e.r.Y + e.r.Height / 2 - S(12), w, S(24)); }
+static RectF OneRect(const El& e) { float w = S(10) + MeasureW(OneLabel().c_str(), g_f11) + S(6) + S(11) + S(9); RectF r = RoutingRect(e); return RectF(r.X - S(8) - w, e.r.Y + e.r.Height / 2 - S(12), w, S(24)); }
 static RectF ResetOutRect(const El& e) { float w = S(4) + MeasureW(L"Reset outputs", g_fSmall) + S(4); return RectF(e.r.X + e.r.Width - w, e.r.Y + e.r.Height / 2 - S(9), w, S(18)); }
 static std::wstring OutLabel(const Endpoint& o) {   // the device's name; add its type when two devices share a name
     int same = 0; for (auto& x : g_out) if (x.name == o.name) same++;
@@ -2863,6 +2863,7 @@ static Hit HitTest(float x, float y) {
     if (InRect(IdentRect(), x, y)) { h.h = H_IDENT; return h; }
     if (InRect(RefreshRect(), x, y)) { h.h = H_REFRESH; return h; }
     if (InRect(MicAllRect(), x, y)) { h.h = H_MICALL; return h; }
+    if (InRect(BtSetRect(), x, y)) { h.h = H_BTSET; return h; }
     if (g_updState == UPD_AVAILABLE || g_updState == UPD_FAILED) { if (InRect(g_verRect, x, y)) { h.h = H_UPDATE; return h; } }
     if (g_updState == UPD_NONE && InRect(g_verClick, x, y)) { h.h = H_VERSION; return h; }
     if (y < PaneTop() || y >= PaneBottom()) return h;
@@ -2870,7 +2871,6 @@ static Hit HitTest(float x, float y) {
         El& e = g_els[i];
         if (e.k == E_H3 && e.text == L"APPS" && AppRouteReady() && InRect(ResetOutRect(e), x, y)) { h.h = H_RESETOUT; h.el = i; return h; }
         if (e.k == E_H3 && e.text == L"OUTPUT" && InRect(RoutingRect(e), x, y)) { h.h = H_ROUTING; h.el = i; return h; }
-        if (e.k == E_H3 && e.text == L"OUTPUT" && InRect(BtSetRect(e), x, y)) { h.h = H_BTSET; h.el = i; return h; }
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
@@ -3518,11 +3518,6 @@ static void DrawEl(Graphics& g, int index) {
             RectF rr = RoutingRect(e);
             if (g_hover.h == H_ROUTING) FillRound(g, T.subtle, rr, S(6));
             Text(g, L"Routing", g_fSmall, T.accent, rr, StringAlignmentCenter);
-            {   // Bluetooth: straight to Windows' Bluetooth & devices page (pairing, connecting a speaker)
-                RectF br2 = BtSetRect(e);
-                if (g_hover.h == H_BTSET) FillRound(g, T.subtle, br2, S(6));
-                Icon(g, "bt", S(13), T.accent, br2.X + br2.Width / 2, br2.Y + br2.Height / 2);
-            }
             if (ShowSyncBtns()) {
                 RectF op = OneRect(e); bool hov = g_hover.h == H_ONESPK;   // "3 speakers ×": click to go back to one speaker
                 FillRound(g, hov ? T.subtle3 : T.subtle2, op, op.Height / 2);
@@ -4210,6 +4205,11 @@ static void Paint(HDC hdc) {
                 if (g_hover.h == H_VERSION) FillRound(g, T.subtle2, g_verClick, S(6));
                 Text(g, vt.c_str(), g_f11, T.t3, RectF(nx, fy + S(1), vw + S(8), S(14)));
             }
+        }
+        {   // Bluetooth: straight to Windows' Bluetooth & devices page (pairing, connecting a speaker)
+            RectF r = BtSetRect();
+            if (g_hover.h == H_BTSET) FillRound(g, T.hover, r, S(6));
+            Glyph(g, 0xE702, g_fIcon, T.t1, r.X + r.Width / 2, r.Y + r.Height / 2);
         }
         {   // mute every microphone
             RectF r = MicAllRect();
