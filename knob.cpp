@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.67"
+#define APP_VERSION L"1.44.68"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5814,6 +5814,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
                   Color pc = ctl; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
                   SolidBrush pb(pc); gg.FillEllipse(&pb, pr);
+                  {   // a little roundness, like a ball lit from the top left: a soft light there, a soft shade toward the bottom right (very subtle)
+                      GraphicsPath bp; bp.AddEllipse(pr);
+                      PathGradientBrush sh(&bp); sh.SetCenterPoint(PointF(pr.X + pp * .36f, pr.Y + pp * .32f));
+                      Color cc(34, 255, 255, 255), sc(46, 0, 0, 0); INT one = 1; sh.SetCenterColor(cc); sh.SetSurroundColors(&sc, &one);
+                      REAL f[3] = {0.f, .45f, 1.f}, ps[3] = {0.f, .55f, 1.f}; sh.SetBlend(f, ps, 3);
+                      gg.FillEllipse(&sh, pr);
+                  }
                   Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, ctlIcon, pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
                   x += pp + gap; }
                 ib(4, "mNext", false, m->canNext, 18);
