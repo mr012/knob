@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.88"
+#define APP_VERSION L"1.44.89"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5319,9 +5319,9 @@ static DWORD WINAPI MediaProc(LPVOID) {
                 }
                 if (cv && wide && haveOnline) {   // an album cover was found online: it stays, the player's video frame doesn't come back over it
                     delete cv; coverKey = key; EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs);
-                } else if (cv) {   // the player's album cover always wins over an online one; its video frame shows now, while an album cover is looked for
+                } else if (cv) {   // the player's own picture always wins: an album cover, or for a video its thumbnail
                     m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); }
-                    if (wide && g_coverOnline && key != onlineAsked) { onlineAsked = key; KLog(L"COVER", L"%s gave a video frame for \"%s\", asking online for an album cover", c.app.c_str(), c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, false}, 0, nullptr)); }
+                    // a video (YouTube in a browser): its thumbnail IS its picture, used as the cover; no looking online for an album cover instead
                 } else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
                     m->newCover = true;
                     if (key != onlineAsked) KLog(L"COVER", L"%s gave no cover for \"%s\"%s", c.app.c_str(), c.title.c_str(), g_coverOnline ? L", asking online" : L"");
