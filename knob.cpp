@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.84"
+#define APP_VERSION L"1.44.85"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5206,6 +5206,7 @@ static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist, boo
         size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
         std::string img; DWORD code = 0;
         if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) return b;
+        KLog(L"COVER", L"the cover's picture didn't download (HTTP %lu)", (unsigned long)code);
     }
     if (!thumb || title.empty()) return nullptr;
     {   // the last resort: the video's own thumbnail (the first YouTube result for the title and channel)
@@ -5222,6 +5223,22 @@ static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist, boo
     }
     return nullptr;
 }
+// A player (a browser especially) often sends the new song's title with the OLD song's picture, and the right one a moment later: a cover that
+// is the same picture as the last song's isn't believed at first (it shows no cover instead); if it's still the same after a few seconds,
+// it really is the same (two songs from one album) and is used
+static std::vector<int> CoverPrint(Gdiplus::Bitmap* b) {   // a tiny summary of a picture (4x4 colours), to tell whether two covers are the same picture
+    std::vector<int> v; if (!b) return v;
+    Gdiplus::Bitmap sm(4, 4, PixelFormat32bppARGB);
+    { Graphics g(&sm); g.SetInterpolationMode(InterpolationModeHighQualityBilinear); g.DrawImage(b, Rect(0, 0, 4, 4), 0, 0, (INT)b->GetWidth(), (INT)b->GetHeight(), UnitPixel); }
+    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) { Color c; sm.GetPixel(x, y, &c); v.push_back(c.GetR()); v.push_back(c.GetG()); v.push_back(c.GetB()); }
+    return v;
+}
+static bool SamePrint(const std::vector<int>& a, const std::vector<int>& b) {
+    if (a.empty() || a.size() != b.size()) return false;
+    int d = 0; for (size_t i = 0; i < a.size(); i++) d += abs(a[i] - b[i]);
+    return d / (int)a.size() < 8;
+}
+static DWORD WINAPI CoverRecheckProc(LPVOID) { Sleep(2600); if (g_mediaTid) PostThreadMessageW(g_mediaTid, MC_REFRESH, 0, 0); return 0; }   // look at a doubted cover again
 struct OnlineJob { std::wstring key, title, artist; bool thumb; };   // thumb: a video thumbnail will do if no album cover is found
 static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a slow network never delays the play and pause buttons
     OnlineJob* j = (OnlineJob*)p;
@@ -5286,6 +5303,17 @@ static DWORD WINAPI MediaProc(LPVOID) {
             bool haveOnline; { EnterCriticalSection(&g_mcs); haveOnline = g_onlineKey == key; LeaveCriticalSection(&g_mcs); }
             if (!c.title.empty() && (key != coverKey || haveOnline)) {
                 bool wide = false; Gdiplus::Bitmap* cv = ReadCover(subs[m->cur].s, &wide);
+                if (cv && key != coverKey) {   // the last song's picture under a new title: not believed yet (see CoverPrint)
+                    static std::vector<int> lastPrint; static std::wstring lastPrintKey, doubtKey; static DWORD doubtT = 0;
+                    std::vector<int> pr = CoverPrint(cv);
+                    bool sameAsLast = !lastPrintKey.empty() && lastPrintKey != key && lastPrintKey.compare(0, c.aumid.size(), c.aumid) == 0 && SamePrint(pr, lastPrint);
+                    if (sameAsLast) {
+                        if (doubtKey != key) { doubtKey = key; doubtT = GetTickCount(); KLog(L"COVER", L"%s sent the last song's picture with \"%s\": no cover until the right one comes", c.app.c_str(), c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, CoverRecheckProc, nullptr, 0, nullptr)); }
+                        if (GetTickCount() - doubtT < 2500) { delete cv; cv = nullptr; }
+                        else KLog(L"COVER", L"still the same picture for \"%s\": the same album, used", c.title.c_str());
+                    }
+                    if (cv) { lastPrint = pr; lastPrintKey = key; }
+                }
                 if (cv && wide && haveOnline) {   // an album cover was found online: it stays, the player's video frame doesn't come back over it
                     delete cv; coverKey = key; EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs);
                 } else if (cv) {   // the player's album cover always wins over an online one; its video frame shows now, while an album cover is looked for
@@ -9969,7 +9997,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 41: {   // an online cover arrived: used only if that song is still the one shown and the player gave none
         OnlineCoverMsg* m = (OnlineCoverMsg*)lp;
         MSess* c = MediaCur();
-        if (c && m && m->key == c->aumid + L"|" + c->title + L"|" + c->artist && g_coverOnline) {
+        bool same = c && m && m->key.compare(0, c->aumid.size() + 1 + c->title.size() + 1, c->aumid + L"|" + c->title + L"|") == 0;   // the same player and title (the artist can arrive a moment later)
+        if (m && !same) KLog(L"COVER", L"an online cover arrived for a song that's no longer playing: not used");
+        if (same && g_coverOnline) {
             delete g_cover; g_coverGen++; g_cover = m->bmp; m->bmp = nullptr; CoverColours(); BuildGlows();
             if (g_party) PartyInfoBitmap();
             if (g_popShown && g_pop) PopRedraw();
