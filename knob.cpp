@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.89"
+#define APP_VERSION L"1.44.90"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5242,10 +5242,58 @@ static bool SamePrint(const std::vector<int>& a, const std::vector<int>& b) {
     return d / (int)a.size() < 8;
 }
 static DWORD WINAPI CoverRecheckProc(LPVOID) { Sleep(2600); if (g_mediaTid) PostThreadMessageW(g_mediaTid, MC_REFRESH, 0, 0); return 0; }   // look at a doubted cover again
-struct OnlineJob { std::wstring key, title, artist; bool thumb; };   // thumb: a video thumbnail will do if no album cover is found
+// A video playing music: its thumbnail shows at once. If it's one proper song (up to 10 minutes, no mix words in its title), Knob looks for
+// that song's album cover, and takes it only if both the song's name and its artist match; anything less and the thumbnail stays.
+// So a mix, a stream, a podcast or an unknown song keeps its thumbnail, and a wrong cover never replaces it
+static bool SongLike(const MSess& c) {
+    double sec = (double)(c.end - c.start) / 1e7;
+    if (sec <= 0 || sec > 600) return false;   // a stream (no length) or longer than a song: a mix, a podcast
+    std::wstring t = L" " + c.title + L" "; for (auto& ch : t) ch = (wchar_t)towlower(ch);
+    for (size_t a = t.find(L"remix"); a != std::wstring::npos; a = t.find(L"remix")) t.replace(a, 5, L"rmx");   // a remix is still one song (its own cover)
+    for (const wchar_t* w : {L"mix", L"radio", L" live ", L"(live", L"[live", L"live)", L"livestream", L"playlist", L"beats to", L"compilation", L"full album", L"jukebox", L"nonstop", L"non-stop", L"non stop",
+                             L"mashup", L"podcast", L"episode", L"slowed", L"reverb", L"sped up", L"8d", L"nightcore", L"lounge", L"chillout"})
+        if (t.find(w) != std::wstring::npos) return false;
+    return true;
+}
+static Gdiplus::Bitmap* OnlineSongCover(std::wstring title, std::wstring channel) {   // the album cover of exactly this song, or nothing
+    std::wstring full = title;
+    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 1) title = title.substr(0, bar);
+    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 1) title = title.substr(0, a); }
+    for (const wchar_t* f : {L" ft.", L" feat.", L" ft ", L" Ft.", L" Feat.", L" FT."}) { size_t a = title.find(f); if (a != std::wstring::npos && a > 1) title = title.substr(0, a); }
+    for (const wchar_t* suf : {L" - Topic", L"VEVO"}) { size_t a = channel.find(suf); if (a != std::wstring::npos && a > 0) channel = channel.substr(0, a); }
+    auto trim = [](std::wstring x) { while (!x.empty() && (x.back() == L' ' || x.back() == L'-')) x.pop_back(); while (!x.empty() && x[0] == L' ') x.erase(0, 1); return x; };
+    title = trim(title);
+    std::vector<std::pair<std::wstring, std::wstring>> guesses;   // (song, artist)
+    size_t dash = title.find(L" - ");
+    if (dash != std::wstring::npos && dash > 0) { guesses.push_back({trim(title.substr(dash + 3)), trim(title.substr(0, dash))}); guesses.push_back({trim(title.substr(0, dash)), trim(title.substr(dash + 3))}); }
+    else guesses.push_back({title, channel});
+    std::string nFull = Norm(U8(full)), nChan = Norm(U8(channel));
+    for (auto& gu : guesses) {
+        std::string want = Norm(U8(gu.first)); if (want.size() < 2) continue;
+        std::string term = UrlEnc(gu.first + L" " + gu.second), js; DWORD code = 0;
+        std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=8&term=" + std::wstring(term.begin(), term.end());
+        if (!HttpGet(url, js, L"", &code, 4000)) { KLog(L"COVER", L"song lookup \"%s\": no answer (HTTP %lu)", gu.first.c_str(), (unsigned long)code); continue; }
+        size_t at = 0;
+        while ((at = js.find("\"wrapperType\"", at)) != std::string::npos) {   // each result in turn
+            size_t nx = js.find("\"wrapperType\"", at + 13); std::string one = js.substr(at, nx == std::string::npos ? std::string::npos : nx - at); at += 13;
+            std::string song = Norm(JsonStr(one, "trackName")), who = Norm(JsonStr(one, "artistName")), art = JsonStr(one, "artworkUrl100");
+            if (art.empty() || song.empty() || who.size() < 2) continue;
+            bool songOk = song == want || (want.size() >= 4 && song.find(want) == 0) || (song.size() >= 4 && want.find(song) == 0);   // the same song ("Ashke" = "Ashke"), not just a similar word
+            std::string who1 = who.substr(0, std::min<size_t>(who.size(), 12));   // a result's artist can list several: its first name is enough
+            bool whoOk = (nChan.size() >= 3 && (nChan.find(who1) != std::string::npos || who.find(nChan) != std::string::npos)) || nFull.find(who1) != std::string::npos || Norm(U8(gu.second)).find(who1) != std::string::npos;
+            if (!songOk || !whoOk) continue;
+            size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
+            std::string img; DWORD c2 = 0;
+            if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &c2, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) { KLog(L"COVER", L"song lookup: \"%hs\" by %hs, its album cover", JsonStr(one, "trackName").c_str(), JsonStr(one, "artistName").c_str()); return b; }
+        }
+    }
+    KLog(L"COVER", L"song lookup \"%s\": no exact match, the thumbnail stays", title.c_str());
+    return nullptr;
+}
+struct OnlineJob { std::wstring key, title, artist; bool thumb; bool song = false; };   // thumb: a video thumbnail will do if no album cover is found
 static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a slow network never delays the play and pause buttons
     OnlineJob* j = (OnlineJob*)p;
-    Gdiplus::Bitmap* b = OnlineCover(j->title, j->artist, j->thumb);
+    Gdiplus::Bitmap* b = j->song ? OnlineSongCover(j->title, j->artist) : OnlineCover(j->title, j->artist, j->thumb);
     if (b) {
         EnterCriticalSection(&g_mcs); g_onlineKey = j->key; LeaveCriticalSection(&g_mcs);
         OnlineCoverMsg* m = new OnlineCoverMsg{j->key, b};
@@ -5290,6 +5338,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
         }
     };
     auto send = [&]() {
+        static std::wstring frameKey;   // the song whose cover is the video's thumbnail
         MediaSnap* m = new MediaSnap;
         void* cur = nullptr; std::wstring curId;
         if (SUCCEEDED(GetP(mgr, 6, &cur)) && cur) { curId = HStr(cur, 6); Rel(cur); }
@@ -5321,12 +5370,18 @@ static DWORD WINAPI MediaProc(LPVOID) {
                     delete cv; coverKey = key; EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs);
                 } else if (cv) {   // the player's own picture always wins: an album cover, or for a video its thumbnail
                     m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); }
+                    if (wide) frameKey = key;
                     // a video (YouTube in a browser): its thumbnail IS its picture, used as the cover; no looking online for an album cover instead
                 } else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
                     m->newCover = true;
                     if (key != onlineAsked) KLog(L"COVER", L"%s gave no cover for \"%s\"%s", c.app.c_str(), c.title.c_str(), g_coverOnline ? L", asking online" : L"");
                     if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, true}, 0, nullptr)); }
                 }
+            }
+            if (!c.title.empty() && frameKey == key && g_coverOnline && key != onlineAsked && c.end > c.start) {   // a video's thumbnail is showing and its length is known: one song, or a mix?
+                onlineAsked = key;
+                if (SongLike(c)) { KLog(L"COVER", L"\"%s\" looks like one song: looking for its album cover", c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, false, true}, 0, nullptr)); }
+                else KLog(L"COVER", L"\"%s\" is a mix, a stream or long: its thumbnail stays", c.title.c_str());
             }
             if (!c.title.empty()) {
                 bool newSong = c.aumid == lastId && !lastTitle.empty() && c.title != lastTitle;
