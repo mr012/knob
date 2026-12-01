@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.56"
+#define APP_VERSION L"1.44.57"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2536,7 +2536,7 @@ enum : wchar_t {
 // ---------------------------------------------------------------- layout model
 enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_MONNL, E_NOTE, E_DTOP, E_MONOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -2675,8 +2675,9 @@ static RectF RoutingRect(const El& e) {
     float w = S(4) + MeasureW(L"Routing", g_fSmall) + S(4), right = e.r.X + e.r.Width;
     return RectF(right - w, e.r.Y + e.r.Height / 2 - S(9), w, S(18));
 }
+static RectF BtSetRect(const El& e) { RectF r = RoutingRect(e); return RectF(r.X - S(4) - S(24), e.r.Y + e.r.Height / 2 - S(12), S(24), S(24)); }   // Windows' Bluetooth & devices page
 static std::wstring OneLabel() { return std::to_wstring(SpeakersInUse()) + L" speakers"; }
-static RectF OneRect(const El& e) { float w = S(10) + MeasureW(OneLabel().c_str(), g_f11) + S(6) + S(11) + S(9); RectF r = RoutingRect(e); return RectF(r.X - S(8) - w, e.r.Y + e.r.Height / 2 - S(12), w, S(24)); }
+static RectF OneRect(const El& e) { float w = S(10) + MeasureW(OneLabel().c_str(), g_f11) + S(6) + S(11) + S(9); RectF r = BtSetRect(e); return RectF(r.X - S(8) - w, e.r.Y + e.r.Height / 2 - S(12), w, S(24)); }
 static RectF ResetOutRect(const El& e) { float w = S(4) + MeasureW(L"Reset outputs", g_fSmall) + S(4); return RectF(e.r.X + e.r.Width - w, e.r.Y + e.r.Height / 2 - S(9), w, S(18)); }
 static std::wstring OutLabel(const Endpoint& o) {   // the device's name; add its type when two devices share a name
     int same = 0; for (auto& x : g_out) if (x.name == o.name) same++;
@@ -2869,6 +2870,7 @@ static Hit HitTest(float x, float y) {
         El& e = g_els[i];
         if (e.k == E_H3 && e.text == L"APPS" && AppRouteReady() && InRect(ResetOutRect(e), x, y)) { h.h = H_RESETOUT; h.el = i; return h; }
         if (e.k == E_H3 && e.text == L"OUTPUT" && InRect(RoutingRect(e), x, y)) { h.h = H_ROUTING; h.el = i; return h; }
+        if (e.k == E_H3 && e.text == L"OUTPUT" && InRect(BtSetRect(e), x, y)) { h.h = H_BTSET; h.el = i; return h; }
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
@@ -3516,6 +3518,11 @@ static void DrawEl(Graphics& g, int index) {
             RectF rr = RoutingRect(e);
             if (g_hover.h == H_ROUTING) FillRound(g, T.subtle, rr, S(6));
             Text(g, L"Routing", g_fSmall, T.accent, rr, StringAlignmentCenter);
+            {   // Bluetooth: straight to Windows' Bluetooth & devices page (pairing, connecting a speaker)
+                RectF br2 = BtSetRect(e);
+                if (g_hover.h == H_BTSET) FillRound(g, T.subtle, br2, S(6));
+                Icon(g, "bt", S(13), T.accent, br2.X + br2.Width / 2, br2.Y + br2.Height / 2);
+            }
             if (ShowSyncBtns()) {
                 RectF op = OneRect(e); bool hov = g_hover.h == H_ONESPK;   // "3 speakers ×": click to go back to one speaker
                 FillRound(g, hov ? T.subtle3 : T.subtle2, op, op.Height / 2);
@@ -10199,6 +10206,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_APPOUT: g_ddOpen = ht.idx; g_ddKind = 4; break;
         case H_RESETOUT: AppOutputResetAll(); for (auto& a : g_apps) a.outId.clear(); g_appExtra.clear(); RestartAppRouters(); break;
         case H_ROUTING: OpenSettings(SP_SOUND_PAGE, false); return 0;
+        case H_BTSET: ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr, SW_SHOWNORMAL); return 0;
         case H_ONESPK: OneSpeaker(); if (g_set) InvalidateRect(g_set, nullptr, FALSE); break;
         case H_INPUTDD: g_ddOpen = ht.idx; g_ddKind = 2; break;
         case H_MODEDD: g_ddOpen = ht.idx; g_ddKind = 5; break;
