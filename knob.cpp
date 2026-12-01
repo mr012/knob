@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.86"
+#define APP_VERSION L"1.44.87"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7187,7 +7187,7 @@ static Gdiplus::Bitmap* ClockPicLow(int slot) {   // a small copy (at most 480 p
 static RectF PicDest(int slot, float pw, float ph, RectF fr, float extra) {   // where a picture goes so it fills its frame: zoomed, then moved by what the person set (it can be moved anywhere, leaving blank space)
     float z = std::max(slot == 0 ? 1.f : 0.25f, g_picZ[slot] / 100.f), k = std::max(fr.Width / pw, fr.Height / ph) * z * extra, iw = pw * k, ih = ph * k;   // below 100 % the picture is smaller than its frame, so all of it can be brought in
     float ox = fr.Width * g_picX[slot] / 1000.f, oy = fr.Height * g_picY[slot] / 1000.f;
-    if (slot == 0) { ox = std::max(-(iw - fr.Width) / 2, std::min((iw - fr.Width) / 2, ox)); oy = std::max(-(ih - fr.Height) / 2, std::min((ih - fr.Height) / 2, oy)); }   // only the PiP may leave blank space: the background always covers the whole screen   // free, in tenths of a percent: 1000 moves it a whole frame, so it can leave blank space behind
+    if (slot == 0) { float cw2 = iw / extra, ch2 = ih / extra; ox = std::max(-(cw2 - fr.Width) / 2, std::min((cw2 - fr.Width) / 2, ox)); oy = std::max(-(ch2 - fr.Height) / 2, std::min((ch2 - fr.Height) / 2, oy)); }   // (the room the pixel shift needs isn't room to move it: at 1× a picture the screen's shape doesn't move at all)   // only the PiP may leave blank space: the background always covers the whole screen   // free, in tenths of a percent: 1000 moves it a whole frame, so it can leave blank space behind
     return RectF(fr.X + (fr.Width - iw) / 2 + ox, fr.Y + (fr.Height - ih) / 2 + oy, iw, ih);
 }
 static void DrawDimmed(Graphics& g, Gdiplus::Bitmap* b, RectF dst, float k) {   // a picture at a fraction of its brightness
@@ -7264,7 +7264,7 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
         if (picF && g_picFull) {   // the picture over the whole screen, cropped to fit, dimmed
             float pw = (float)picF->GetWidth(), ph = (float)picF->GetHeight(), k = 0;   // (a little over when shifting, so shifting never shows an edge)
             (void)k; g.SetInterpolationMode(moving ? InterpolationModeBilinear : InterpolationModeHighQualityBilinear);
-            RectF d = PicDest(0, pw, ph, RectF(0, 0, (float)w, (float)hh), g_ckShift && !preview ? 1.04f : 1.f);
+            RectF d = PicDest(0, pw, ph, RectF(0, 0, (float)w, (float)hh), g_ckShift && !preview ? 1.022f : 1.f);
             if (d.Width >= w) d.X = std::max(w - d.Width, std::min(0.f, d.X + psx)); else d.X += psx;
             if (d.Height >= hh) d.Y = std::max(hh - d.Height, std::min(0.f, d.Y + psy)); else d.Y += psy;
             if (!preview) { g_scPw[0] = pw; g_scPh[0] = ph; }   // (only the full-size preview: Settings' small copy must not move where a click lands)
@@ -7477,7 +7477,7 @@ static bool PaintClockGpu(HWND h, LONG_PTR seed) {   // false: draw it the old w
     dc->SetTarget(g_cg.target); dc->BeginDraw(); dc->Clear(D2D1::ColorF(0, 0, 0, 1));
     if (g_picFull) if (ID2D1Bitmap1* b = pic(0)) {   // the background, placed and dimmed exactly as the CPU drawing does it (dimming = drawn see-through over black)
         D2D1_SIZE_U ps = b->GetPixelSize(); g_scPw[0] = (float)ps.width; g_scPh[0] = (float)ps.height;
-        RectF d = PicDest(0, (float)ps.width, (float)ps.height, RectF(0, 0, W, H), g_ckShift ? 1.04f : 1.f);
+        RectF d = PicDest(0, (float)ps.width, (float)ps.height, RectF(0, 0, W, H), g_ckShift ? 1.022f : 1.f);
         if (d.Width >= W) d.X = std::max(W - d.Width, std::min(0.f, d.X + g_scPsx)); else d.X += g_scPsx;
         if (d.Height >= H) d.Y = std::max(H - d.Height, std::min(0.f, d.Y + g_scPsy)); else d.Y += g_scPsy;
         D2D1_RECT_F dr = D2D1::RectF(d.X, d.Y, d.X + d.Width, d.Y + d.Height);
@@ -7525,13 +7525,13 @@ static int g_pvFrames = 0; static float g_pvFrameSum = 0, g_pvFrameMax = 0;   //
 static DWORD g_pvGestT = 0;   // the last gesture: small copies keep it smooth while it moves, the sharp picture and the save come once it stops
 static bool PvGesturing() { return g_pzAnim || g_pvDragging || GetTickCount() - g_pvGestT < 180; }
 static RectF PicFrame(HWND h, int sl) { RECT cr; GetClientRect(h, &cr); return sl == 0 ? RectF(0, 0, (float)cr.right, (float)cr.bottom) : g_scPipRc; }
-static float PicExtra(int sl) { return sl == 0 && g_ckShift ? 1.04f : 1.f; }
+static float PicExtra(int sl) { return sl == 0 && g_ckShift ? 1.022f : 1.f; }   // just enough beyond the screen for the pixel shift (0.6% of the width each way): no edge ever shows
 static void PicClampPan(int sl, RectF fr) {   // the background can't be pulled past its edges once it covers the screen (it's drawn that way, so moving further did nothing)
     g_picX[sl] = std::max(-1000.f, std::min(1000.f, g_picX[sl])); g_picY[sl] = std::max(-1000.f, std::min(1000.f, g_picY[sl]));
     if (sl != 0 || fr.Width < 1 || fr.Height < 1) return;
     RectF d = PicDest(0, g_scPw[0], g_scPh[0], fr, PicExtra(0));
     auto lim = [&](float& v, float frw, float size) { if (size < frw) return; float half = (size - frw) / 2 / frw * 1000.f; v = std::max(-half, std::min(half, v)); };
-    lim(g_picX[0], fr.Width, d.Width); lim(g_picY[0], fr.Height, d.Height);
+    lim(g_picX[0], fr.Width, d.Width / PicExtra(0)); lim(g_picY[0], fr.Height, d.Height / PicExtra(0));   // (not into the pixel shift's margin)
 }
 static void PicZoomAt(int sl, float z, PointF at, RectF fr) {   // a new zoom, keeping the point under the mouse (or between the fingers) where it is
     z = std::max(sl == 0 ? 100.f : 25.f, std::min(400.f, z));
@@ -9213,17 +9213,41 @@ static void PaintSettings(HDC hdc) {
                 ddCard(16, L"Turn off displays", L"Also turns them off when idle, but never during full-screen video or games", {L"Only with the button", L"After 5 minutes", L"After 10 minutes", L"After 15 minutes", L"After 30 minutes", L"After 1 hour", L"After 2 hours"}, g_offDelay, 6);
                 switchCard(29, L"Switch monitors fully off", L"Also powers each monitor down (DDC/CI). A key or mouse move wakes them", g_offFull, 14);
             }
-            {   // the clock screen and the Party screen, side by side: what each is, its everyday choices, and at the bottom what to do with it
-                // (everything else is changed on the screen itself, in the editor: 'too many settings-1')
+            {   // the clock screen and the Party screen, side by side. Each: its name with what you can do with it beside it (small pill buttons),
+                // a line saying what it is, then its everyday choices. The clock shows its picture, with Edit on it.
+                // Everything else is changed on the screen itself, in the editor ('too many settings-1')
                 auto names = ScreenNames();
                 float ox = x0, ocw = cw, gap = S(12), colW = std::floor((ocw - gap) / 2);
-                auto colHead = [&](const wchar_t* t, const wchar_t* d) {
+                auto pillW = [&](const wchar_t* t) { return S(10) + S(14) + S(6) + tw(t, &fDesc) + S(12); };
+                auto pill = [&](int id, RectF r, const char* icon, const wchar_t* t, bool onPicture) {   // a small button: an icon and a word
+                    add(SK_BUTTON, id, r); bool hv = isHover(SK_BUTTON, id);
+                    if (onPicture) FillRound(g, Color(hv ? 190 : 150, 20, 20, 22), r, r.Height / 2);
+                    else FillRound(g, hv ? T.subtle3 : T.subtle2, r, r.Height / 2);
+                    Color fg = onPicture ? Color(255, 255, 255, 255) : T.t1;
+                    Icon(g, icon, S(13), fg, r.X + S(10) + S(7), r.Y + r.Height / 2);
+                    Text(g, t, &fDesc, fg, RectF(r.X + S(10) + S(14) + S(6), r.Y, r.Width - S(30), r.Height));
+                };
+                auto colHead = [&](const wchar_t* t, const wchar_t* d, std::vector<std::tuple<int, const char*, const wchar_t*>> btns) {
+                    float bx = x0 + cw;
+                    for (int k = (int)btns.size() - 1; k >= 0; k--) { float w = pillW(std::get<2>(btns[k])); bx -= w; pill(std::get<0>(btns[k]), RectF(bx, y - S(5), w, S(26)), std::get<1>(btns[k]), std::get<2>(btns[k]), false); bx -= S(6); }
                     Text(g, t, &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(4));
                     top(0); auto ls = WrapLines(g, d, &fDesc, cw - S(8)); DrawLinesAt(g, ls, &fDesc, T.t3, x0 + S(4), y + S(1.5f), S(18)); after(ls.size() * S(18), S(10));
                 };
                 top(S(18)); float y0 = y, mb0 = mb;
                 x0 = ox; cw = colW;   // left: the clock screen
-                colHead(L"Clock screen", L"What your screens show when they're off.");
+                colHead(L"Clock screen", L"What your screens show when they're off.", {});
+                {   // its picture, as it looks now; Edit on it (the whole picture opens the editor too)
+                    g_sPvRect = RectF(); top(0);
+                    float pwid = std::floor(cw), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
+                    RectF pr(x0, y, pwid, ph);
+                    add(SK_BUTTON, 42, pr);
+                    if (Gdiplus::Bitmap* pv = ClockPreview((int)pwid, (int)ph)) {
+                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
+                        Pen bp(isHover(SK_BUTTON, 42) ? T.subtle3 : T.subtle2, 1.f); g.DrawPath(&bp, &cp);
+                    }
+                    float w = pillW(L"Edit"); pill(42, RectF(pr.X + pr.Width - S(8) - w, pr.Y + S(8), w, S(26)), "pencil", L"Edit", true);
+                    after(ph, S(8));
+                }
                 switchCard(27, L"Clock on the black screen", L"", g_offClock, 7);
                 if (g_offClock) {
                     switchCard(41, L"What's playing", L"", g_ckNow);
@@ -9233,7 +9257,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 float yL = y, mbL = mb;
                 y = y0; mb = mb0; x0 = ox + colW + gap; cw = ocw - colW - gap;   // right: the Party screen
-                colHead(L"Party screen", L"Light that moves with the music, over the whole screen.");
+                colHead(L"Party screen", L"Light that moves with the music, over the whole screen.", {{122, "mPlay", L"Start"}, {30, "pencil", L"Edit"}});
                 ddCard(19, L"Look", L"", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2], PARTY_LOOKS[3]}, g_partyLook, -1);
                 ddCard(27, L"Colours", L"", {L"Album cover", L"Rainbow"}, g_partyCover ? 0 : 1, -1);
                 {
@@ -9243,31 +9267,8 @@ static void PaintSettings(HDC hdc) {
                 }
                 switchCard(31, L"Only Esc ends it", L"", g_partyClose != 0);
                 float yR = y, mbR = mb;
-                // the bottom of both: the clock's picture with Edit, and the Party's Start and Edit, lined up
-                float yB = std::max(yL, yR), mbB = yL >= yR ? mbL : mbR;
-                g_sPvRect = RectF();
-                float pwid = std::floor(colW - S(28)), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
-                float cardH = S(14) + ph + S(12) + S(32) + S(14);
-                y = yB; mb = mbB; x0 = ox; cw = colW; top(0); float yc = y;
-                {   // the clock screen as it looks now (it's mostly still, so a picture shows it as it is)
-                    RectF r(x0, yc, cw, cardH); FillRound(g, card, r, S(6));
-                    RectF pr(r.X + S(14), r.Y + S(14), pwid, ph);
-                    if (Gdiplus::Bitmap* pv = ClockPreview((int)pwid, (int)ph)) {
-                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
-                        Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
-                    }
-                    float bw = sbtnW(L"Edit");
-                    sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(12), bw, S(32)), L"Edit");
-                }
-                {   // the Party screen: start it, or open it to change its look with the music playing
-                    float rx = ox + colW + gap, rw = ocw - colW - gap;
-                    RectF r(rx, yc, rw, cardH); FillRound(g, card, r, S(6));
-                    float bw = std::min(S(160), (rw - S(28) - S(10)) / 2), bx = r.X + (r.Width - 2 * bw - S(10)) / 2, by = r.Y + (r.Height - S(36)) / 2;
-                    Text(g, L"See it with your music", &fDesc, T.t3, RectF(r.X, by - S(30), r.Width, S(20)), StringAlignmentCenter);
-                    sbtn(SK_BUTTON, 122, RectF(bx, by, bw, S(36)), L"Start", true);
-                    sbtn(SK_BUTTON, 30, RectF(bx + bw + S(10), by, bw, S(36)), L"Edit");
-                }
-                x0 = ox; cw = ocw; y = yc; after(cardH, S(4));
+                x0 = ox; cw = ocw;
+                if (yL >= yR) { y = yL; mb = mbL; } else { y = yR; mb = mbR; }
             }
             h4(L"Profiles");
             snote(L"Save the brightness and contrast of every display, then switch with one click from the Display tab.");
