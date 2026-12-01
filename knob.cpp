@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.58"
+#define APP_VERSION L"1.44.59"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5809,10 +5809,19 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             g_crumb = "flyout body";
             // ---- the parts every layout is made of
             Color cMain = poster ? Color(255, 255, 255, 255) : T.t1, cSub = poster ? Color(191, 255, 255, 255) : T.t2, cIcon = poster ? Color(217, 255, 255, 255) : T.t2, cDim = poster ? Color(128, 255, 255, 255) : T.t3;
-            // The backgrounds that already show the cover's colour (Blurred cover, Cover photo): the play button and the bar are neutral, white
-            // (near black on a light Blurred cover), so the colour isn't shown twice; the other backgrounds: the cover's colour on them
-            const bool neutral = g_fCover && (poster || g_fGlow == 2);   // (Colours from the cover off: Knob's accent on every layout and background)
-            const Color ctl = !neutral ? acc : (poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34)), ctlIcon = neutral && (poster || T.dark) ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);
+            // Colours from the cover on: the cover's colour, on every background. On Cover photo it is made bright and clear (further from grey,
+            // full strength, lifted toward white if it's still dark) so it stands out on the photo. Off: Knob's accent everywhere
+            Color ctl = acc;
+            if (poster && g_fCover && g_coverHas) {
+                float r = acc.GetR() / 255.f, g2 = acc.GetG() / 255.f, b = acc.GetB() / 255.f, m = (r + g2 + b) / 3;
+                r = std::max(0.f, m + (r - m) * 1.5f); g2 = std::max(0.f, m + (g2 - m) * 1.5f); b = std::max(0.f, m + (b - m) * 1.5f);
+                float mx = std::max(0.05f, std::max(r, std::max(g2, b))); r /= mx; g2 /= mx; b /= mx;
+                float lum = 0.2126f * r + 0.7152f * g2 + 0.0722f * b, lift = lum < 0.5f ? (0.5f - lum) / (1 - lum) : 0.f;
+                r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
+                ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
+            }
+            const float ctlLum = (0.2126f * ctl.GetR() + 0.7152f * ctl.GetG() + 0.0722f * ctl.GetB()) / 255.f;
+            const Color ctlIcon = ctlLum > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);   // the play icon: dark on a very light colour
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
                 Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = ctl;
