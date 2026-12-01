@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.64"
+#define APP_VERSION L"1.44.65"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -170,6 +170,7 @@ static int g_partyClose = 0;            // 0 any key or mouse move ends it, 1 on
 static int g_npSize = 0, g_partyNpSize = 1;   // what's playing: Small, Medium, Large (the black screen's, the Party screen's)
 static int g_partyNp = 7;   // where the Party screen's what's playing sits (the clock's grid: 0 centre, 1 top, 2 bottom, 3 left, 4 right, 5-8 corners)
 static bool g_partyInfo = true;         // the cover, title and artist small in a corner
+static bool g_fOne = false, g_partyOne = false;   // colours not from the cover: Knob's accent alone (one plain colour) instead of the accent and its neighbours
 static bool g_partyCover = true, g_palParty = false;   // Party: the looks in the cover's colours (off: Knob's accent and its neighbours); g_palParty: a Party frame is being drawn
 static bool g_rateBat = false;          // the laptop screen drops to 60 Hz on battery and goes back to its highest on power
 // flyouts (Settings › Flyouts): off until you switch them on, so they never double up with another flyout app
@@ -394,7 +395,7 @@ static void LoadSettings() {
         { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
-        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 3); if (g_partyLook == 3) g_partyLook = 0; /* (Ambient is gone) */ } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
+        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; g_partyLook = gi(L"partylook2", old, 0, 3); if (g_partyLook == 3) g_partyLook = 0; /* (Ambient is gone) */ } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyOne = gi(L"partyone", 0, 0, 1); g_fOne = gi(L"fone", 0, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
@@ -489,7 +490,7 @@ static void SaveSettingsImpl() {
         wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); WritePrivateProfileStringW(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
-        WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
+        WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook2", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partyone", g_partyOne); wi(L"fone", g_fOne); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
@@ -5419,6 +5420,7 @@ static Color PopAcc() { return g_fCover && g_coverHas ? g_coverAcc : T.accent; }
 static void PalAt(float x, float t, float& r, float& g, float& b) {   // x 0..1 across the screen: the cover's colours one after another, blended, drifting slowly
     float P[4][3];
     if ((g_palParty ? g_partyCover : g_fCover) && g_coverHas && g_palHas) memcpy(P, g_pal, sizeof P);   // (the Party screen has its own switch)
+    else if (g_palParty ? g_partyOne : g_fOne) { Color a = T.accent; for (int k = 0; k < 4; k++) { P[k][0] = a.GetR() / 255.f; P[k][1] = a.GetG() / 255.f; P[k][2] = a.GetB() / 255.f; } }   // one plain colour: Knob's accent
     else { Color a = T.accent; float ar = a.GetR() / 255.f, ag = a.GetG() / 255.f, ab = a.GetB() / 255.f; static const float sh[4] = {-40.f, 0, 40.f, 80.f}; for (int k = 0; k < 4; k++) HueRot(ar, ag, ab, sh[k], P[k][0], P[k][1], P[k][2]); }
     float u = x * 3.f + 0.6f * sinf(t * 0.11f) + 0.6f; u = fmodf(u, 4.f); if (u < 0) u += 4.f;   // the four colours across the width, the order swaying a little
     int i0 = (int)u % 4, i1 = (i0 + 1) % 4; float f = u - floorf(u); f = f * f * (3 - 2 * f);
@@ -7494,6 +7496,7 @@ static std::vector<std::wstring> PvOpts(int id) {
     case 51: return {L"Move", L"Crop"};
     case 58: case 62: return {L"Small", L"Medium", L"Large"};
     case 19: return {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]};
+    case 27: return {L"From the cover", L"Accent and neighbours", L"Accent only"};
     }
     return {};
 }
@@ -7501,7 +7504,7 @@ static int PvCur(int id) {
     switch (id) {
     case 40: return g_ckStack; case 52: return g_ckWt; case 53: return CkFontIdx();
     case 41: return g_ckSize; case 42: return g_ckBright; case 43: return g_ckColour; case 44: return g_ckHour == 2 ? 1 : 0;
-    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 56: return g_partyNp; case 19: return g_partyLook; case 50: return g_pipRound * 2; case 54: case 55: return (int)lroundf(logf(std::max(25.f, g_picZ[id - 54]) / 25.f) / logf(16.f) * 100.f); case 51: return g_pvPipCrop; case 57: return g_picDim; case 58: return g_npSize; case 62: return g_partyNpSize;
+    case 46: return g_ckDrift ? 9 : g_ckPos; case 47: return g_npPos; case 49: return g_pipPos; case 56: return g_partyNp; case 19: return g_partyLook; case 27: return g_partyCover ? 0 : g_partyOne ? 2 : 1; case 50: return g_pipRound * 2; case 54: case 55: return (int)lroundf(logf(std::max(25.f, g_picZ[id - 54]) / 25.f) / logf(16.f) * 100.f); case 51: return g_pvPipCrop; case 57: return g_picDim; case 58: return g_npSize; case 62: return g_partyNpSize;
     }
     return 0;
 }
@@ -7703,7 +7706,7 @@ static void OpenPicEditor(int slot) {   // zoom and move a picture inside its fr
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
     if (id == 40) g_ckStack = k; else if (id == 52) g_ckWt = std::max(0, std::min(5, k)); else if (id == 53) { auto& fl = CkFonts(); if (k >= 0 && k < (int)fl.size()) g_ckFont = fl[k]; } else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
-    else if (id == 47) g_npPos = k; else if (id == 56) g_partyNp = std::max(0, std::min(8, k)); else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 54 || id == 55) g_picZ[id - 54] = std::max(25.f, std::min(400.f, 25.f * powf(16.f, k / 100.f))); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k; else if (id == 57) g_picDim = std::max(0, std::min(100, k)); else if (id == 58) g_npSize = k; else if (id == 62) { g_partyNpSize = k; g_pInfoKey.clear(); }
+    else if (id == 47) g_npPos = k; else if (id == 56) g_partyNp = std::max(0, std::min(8, k)); else if (id == 49) g_pipPos = std::max(0, std::min(3, k)); else if (id == 50) g_pipRound = std::max(0, std::min(50, k / 2)); else if (id == 54 || id == 55) g_picZ[id - 54] = std::max(25.f, std::min(400.f, 25.f * powf(16.f, k / 100.f))); else if (id == 51) g_pvPipCrop = k; else if (id == 19) g_partyLook = k; else if (id == 27) { g_partyCover = k == 0; g_partyOne = k == 2; } else if (id == 57) g_picDim = std::max(0, std::min(100, k)); else if (id == 58) g_npSize = k; else if (id == 62) { g_partyNpSize = k; g_pInfoKey.clear(); }
     if (save) SaveSettings();
 }
 static const float PV_W = 320.f;
@@ -7798,7 +7801,7 @@ static float PvBuild() {   // lays the rows out (content coordinates, then shift
           if (shown(2)) { gbeg(); picRow(2, 63, 65, 67, g_picFile2); dd(49, L"Position"); if (g_pipPos == 3 && !g_picFile2.empty()) dd(51, L"Dragging"); if (!g_picFile2.empty()) dd(55, L"Zoom"); dd(50, L"Corners"); gend(2); }
           cardEnd(c); }
     } else {
-        { size_t c = cardBeg(); dd(19, L"Look"); sw(33, L"Colours from the cover", g_partyCover); cardEnd(c); }
+        { size_t c = cardBeg(); dd(19, L"Look"); dd(27, L"Colours"); cardEnd(c); }
         { size_t c = cardBeg(); sw(28, L"What's playing", g_partyInfo); if (g_partyInfo) { dd(56, L"Position"); dd(62, L"Size"); } cardEnd(c); }
     }
     const std::wstring& tgt = g_pvView == 0 ? g_clockScr : g_partyScr;
@@ -9113,7 +9116,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 switchCard(31, L"Only Esc ends the Party screen", L"Off: any key or moving the mouse ends it", g_partyClose != 0);
                 ddCard(19, L"Look", L"All of them follow the music and use the cover's colours", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2]}, g_partyLook, -1);
-                switchCard(33, L"Colours from the cover", L"Off: Knob's accent colour and its neighbours", g_partyCover);
+                ddCard(27, L"Colours", L"All the cover's colours, Knob's accent and its neighbours, or the accent alone", {L"From the cover", L"Accent and neighbours", L"Accent only"}, g_partyCover ? 0 : g_partyOne ? 2 : 1, -1);
                 switchCard(28, L"Show what's playing", L"The cover, title and artist, small", g_partyInfo);
                 if (g_partyInfo) ddCard(56, L"Playing at", L"", {L"Centre", L"Top", L"Bottom", L"Left", L"Right", L"Top left", L"Top right", L"Bottom left", L"Bottom right"}, g_partyNp, -1);
                 btnCard(L"Preview", L"Try the looks with the music; change them live from a panel over the screen", SK_BUTTON, 30, g_pvPanel ? L"Close preview" : L"Preview");
@@ -9212,7 +9215,7 @@ static void PaintSettings(HDC hdc) {
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
-            switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off uses Knob's accent colour", g_fCover);
+            ddCard(25, L"Colours", L"From the cover: the background in all its colours, the buttons in its main one. Otherwise Knob's accent", {L"From the cover", L"Accent and neighbours", L"Accent only"}, g_fCover ? 0 : g_fOne ? 2 : 1, -1);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
             ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 || g_fGlow == 4 ? 2 : 3, -1);
@@ -9550,6 +9553,8 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (dd == 49) { g_pipPos = std::max(0, std::min(3, k)); SaveSettings(); }
             if (dd == 31) { g_partyClose = std::max(0, std::min(1, k)); SaveSettings(); }
             if (dd == 19) { g_partyLook = std::max(0, std::min(2, k)); SaveSettings(); }
+            if (dd == 25) { g_fCover = k == 0; g_fOne = k == 2; BuildGlows(); if (g_popShown) PopRedraw(); SaveSettings(); }
+            if (dd == 27) { g_partyCover = k == 0; g_partyOne = k == 2; SaveSettings(); }
             if (dd >= 1000 && dd - 1000 < (int)g_sc.size()) {   // which speaker / profile a shortcut uses
                 Shortcut& s2 = g_sc[dd - 1000];
                 if (HkParamKind(s2.act) == 1 && k < (int)g_out.size()) s2.param = OutLabel(g_out[k]);
