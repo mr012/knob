@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.65"
+#define APP_VERSION L"1.44.66"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5783,7 +5783,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 float lum = 0.2126f * r + 0.7152f * g2 + 0.0722f * b, lift = lum < 0.5f ? (0.5f - lum) / (1 - lum) : 0.f;
                 r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
                 ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
-            }
+            } else if (poster) ctl = Color(255, 255, 255, 255);   // Cover photo, colours not from the cover: white, not an accent colour on the photo
             const float ctlLum = (0.2126f * ctl.GetR() + 0.7152f * ctl.GetG() + 0.0722f * ctl.GetB()) / 255.f;
             const Color ctlIcon = ctlLum > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);   // the play icon: dark on a very light colour
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
