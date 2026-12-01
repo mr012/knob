@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.91"
+#define APP_VERSION L"1.44.92"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5461,7 +5461,7 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
             float b = row[x * 4] / 255.f, g = row[x * 4 + 1] / 255.f, r = row[x * 4 + 2] / 255.f, h, s, l;
             RgbToHsl(r, g, b, h, s, l);
             float w = 0.05f + s * (1 - fabsf(2 * l - 1));   // colourful pixels count more than grey, black or white
-            npx += 1; if (s > 0.2f && l > 0.1f && l < 0.92f) colourful += 1;
+            npx += 1; if (std::max(r, std::max(g, b)) - std::min(r, std::min(g, b)) > 0.06f && l > 0.08f && l < 0.95f) colourful += 1;   // coloured: clearly away from grey (a soft sage green counts; a grey photo's slight tint doesn't)
             for (int k : {0, x < rc.Width / 2 ? 1 : 2}) { acc[k][0] += r * w; acc[k][1] += g * w; acc[k][2] += b * w; acc[k][3] += w; }
             if (s > 0.35f && l > 0.15f && l < 0.88f) { int hi = std::min(23, (int)(h / 15.f)); float wv = s * s * s * (1 - fabsf(2 * l - 1)); hb[hi][0] += r * wv; hb[hi][1] += g * wv; hb[hi][2] += b * wv; hb[hi][3] += wv; }
         }
@@ -5524,7 +5524,7 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
         for (int q = 0; q < nK && n < 4; q++) {
             int c2 = ord[q]; if (share[c2] < 0.05) continue;   // a speck isn't one of the cover's colours
             float h, s3, l; RgbToHsl(cen[c2][0], cen[c2][1], cen[c2][2], h, s3, l);
-            Color c = Hsl(h, std::min(1.f, s3 * 1.2f + 0.06f), std::max(0.4f, std::min(0.72f, l)));   // as it is, a little stronger; dark lifted to show on black
+            Color c = Hsl(h, std::min(1.f, s3 * 1.25f + 0.15f), std::max(0.4f, std::min(0.72f, l)));   // as it is, stronger (a muted cover's colour still shows as that colour); dark lifted to show on black
             g_pal[n][0] = c.GetR() / 255.f; g_pal[n][1] = c.GetG() / 255.f; g_pal[n][2] = c.GetB() / 255.f; n++;
         }
         if (n == 0) { g_pal[0][0] = g_coverAcc.GetR() / 255.f; g_pal[0][1] = g_coverAcc.GetG() / 255.f; g_pal[0][2] = g_coverAcc.GetB() / 255.f; n = 1; }
