@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.75"
+#define APP_VERSION L"1.44.76"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5363,6 +5363,12 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
     double acc[3][4] = {};   // whole, left half, right half: weighted r g b and weight
     double hb[24][5] = {};   // by hue (15° each): weighted r g b, weight, and saturation
     double npx = 0, colourful = 0;   // how much real colour the cover has
+    std::vector<std::array<float, 3>> smp; smp.reserve(8192);   // the pixels, for finding the cover's main shades
+    const int stp = std::max(2, (int)std::sqrt((double)rc.Width * rc.Height / 6000.0));
+    for (int y = 0; y < rc.Height; y += stp) {
+        const BYTE* row = (const BYTE*)bd.Scan0 + y * bd.Stride;
+        for (int x = 0; x < rc.Width; x += stp) smp.push_back({row[x * 4 + 2] / 255.f, row[x * 4 + 1] / 255.f, row[x * 4] / 255.f});
+    }
     for (int y = 0; y < rc.Height; y += 2) {
         const BYTE* row = (const BYTE*)bd.Scan0 + y * bd.Stride;
         for (int x = 0; x < rc.Width; x += 2) {
@@ -5391,29 +5397,60 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
         g_palHas = true;
         return;
     }
-    {   // the palette: the strongest hues at least 45° apart, made bright enough to glow; a one-colour cover gets its neighbours
-        double tot = 0; for (auto& q : hb) tot += q[3];
-        std::vector<int> got;
-        for (int n = 0; n < 4; n++) {
-            int best = -1; double bw = 0;
-            for (int i = 0; i < 24; i++) {
-                bool close2 = false; for (int j : got) { int d = abs(i - j); if (std::min(d, 24 - d) < 3) close2 = true; }
-                if (!close2 && hb[i][3] > bw && hb[i][3] > tot * (n == 0 ? 0.0 : 0.1)) { bw = hb[i][3]; best = i; }   // a second colour only when it's a real part of the cover (a tenth of its colour)
+    {   // the palette: the cover's main shades as they are (k-means on its pixels), largest first; near-black and near-white left out,
+        // dark ones lifted so they show on black, a small boost so they glow. A cover with fewer real shades repeats them, lighter or deeper
+        std::vector<std::array<float, 3>> px2; px2.reserve(smp.size());
+        for (auto& c : smp) { float mx = std::max(c[0], std::max(c[1], c[2])), mn = std::min(c[0], std::min(c[1], c[2])); if (mx > 0.16f && mn < 0.94f) px2.push_back(c); }
+        const int K = 6; std::array<float, 3> cen[K]; int nK = 0; double share[K] = {};
+        if (!px2.empty()) {
+            cen[nK++] = px2[px2.size() / 2];   // start: spread out (each next one the pixel farthest from those chosen)
+            while (nK < K) {
+                size_t best = 0; float bd2 = -1;
+                for (size_t q = 0; q < px2.size(); q += 3) { float dm = 9; for (int c2 = 0; c2 < nK; c2++) { float d = 0; for (int z = 0; z < 3; z++) d += (px2[q][z] - cen[c2][z]) * (px2[q][z] - cen[c2][z]); dm = std::min(dm, d); } if (dm > bd2) { bd2 = dm; best = q; } }
+                if (bd2 < 0.004f) break; cen[nK++] = px2[best];
             }
-            if (best < 0) break; got.push_back(best);
+            std::vector<int> as(px2.size(), 0);
+            for (int it = 0; it < 10; it++) {
+                double sum[K][4] = {};
+                for (size_t q = 0; q < px2.size(); q++) {
+                    int bi = 0; float bdd = 9; for (int c2 = 0; c2 < nK; c2++) { float d = 0; for (int z = 0; z < 3; z++) d += (px2[q][z] - cen[c2][z]) * (px2[q][z] - cen[c2][z]); if (d < bdd) { bdd = d; bi = c2; } }
+                    as[q] = bi; for (int z = 0; z < 3; z++) sum[bi][z] += px2[q][z]; sum[bi][3] += 1;
+                }
+                for (int c2 = 0; c2 < nK; c2++) { if (sum[c2][3] > 0) for (int z = 0; z < 3; z++) cen[c2][z] = (float)(sum[c2][z] / sum[c2][3]); share[c2] = sum[c2][3] / px2.size(); }
+            }
         }
+        for (bool merged = true; merged;) {   // one shade split in two (a big background often is): back into one, so its size counts whole
+            merged = false;
+            for (int a2 = 0; a2 < nK && !merged; a2++) for (int b2 = a2 + 1; b2 < nK && !merged; b2++) {
+                float d = 0; for (int z = 0; z < 3; z++) d += (cen[a2][z] - cen[b2][z]) * (cen[a2][z] - cen[b2][z]);
+                if (d >= 0.012f) continue;
+                double t2 = share[a2] + share[b2]; if (t2 <= 0) t2 = 1;
+                for (int z = 0; z < 3; z++) cen[a2][z] = (float)((cen[a2][z] * share[a2] + cen[b2][z] * share[b2]) / t2);
+                share[a2] += share[b2];
+                for (int z2 = b2; z2 + 1 < nK; z2++) { cen[z2] = cen[z2 + 1]; share[z2] = share[z2 + 1]; }
+                nK--; merged = true;
+            }
+        }
+        int ord[K]; for (int c2 = 0; c2 < K; c2++) ord[c2] = c2;
+        auto weight = [&](int c2) { float h, s3, l; RgbToHsl(cen[c2][0], cen[c2][1], cen[c2][2], h, s3, l); return share[c2] * (0.35f + s3); };   // big shades first; a colourful one counts a little more than a grey of the same size
+        std::sort(ord, ord + nK, [&](int a2, int b2) { return weight(a2) > weight(b2); });
         int n = 0;
-        for (int i : got) { float r = (float)(hb[i][0] / hb[i][3]), g = (float)(hb[i][1] / hb[i][3]), b = (float)(hb[i][2] / hb[i][3]), h, s2, l; RgbToHsl(r, g, b, h, s2, l);
-                            Color c = Hsl(h, std::min(1.f, std::max(s2 * 1.25f, 0.62f)), std::max(0.48f, std::min(0.6f, l))); /* the cover's own hue, strong and bright: punchy like the cover */ g_pal[n][0] = c.GetR() / 255.f; g_pal[n][1] = c.GetG() / 255.f; g_pal[n][2] = c.GetB() / 255.f; n++; }
+        for (int q = 0; q < nK && n < 4; q++) {
+            int c2 = ord[q]; if (share[c2] < 0.05) continue;   // a speck isn't one of the cover's colours
+            float h, s3, l; RgbToHsl(cen[c2][0], cen[c2][1], cen[c2][2], h, s3, l);
+            Color c = Hsl(h, std::min(1.f, s3 * 1.2f + 0.06f), std::max(0.4f, std::min(0.72f, l)));   // as it is, a little stronger; dark lifted to show on black
+            g_pal[n][0] = c.GetR() / 255.f; g_pal[n][1] = c.GetG() / 255.f; g_pal[n][2] = c.GetB() / 255.f; n++;
+        }
         if (n == 0) { g_pal[0][0] = g_coverAcc.GetR() / 255.f; g_pal[0][1] = g_coverAcc.GetG() / 255.f; g_pal[0][2] = g_coverAcc.GetB() / 255.f; n = 1; }
-        for (int k = n; k < 4; k++) {   // fewer than four: the cover's own colours again, a little lighter or deeper (no hue it doesn't have)
-            const float* src = g_pal[k % n]; float f = (k / n) % 2 ? 0.78f : 1.f, lift = (k / n) % 2 ? 0.f : 0.18f;
-            for (int c = 0; c < 3; c++) g_pal[k][c] = std::min(1.f, src[c] * f + (1 - src[c] * f) * lift);
+        for (int q = n; q < 4; q++) {   // fewer than four: the cover's own shades again, a little lighter or deeper
+            const float* src = g_pal[q % n]; float f = (q / n) % 2 ? 0.78f : 1.f, lift = (q / n) % 2 ? 0.f : 0.18f;
+            for (int c3 = 0; c3 < 3; c3++) g_pal[q][c3] = std::min(1.f, src[c3] * f + (1 - src[c3] * f) * lift);
         }
         g_palHas = true;
-        if (n > 0 && !got.empty()) {   // the buttons and the bar: the cover's strongest colour, clear and strong (the average of the whole cover is often a muddy beige)
-            float h, s2, l; RgbToHsl(g_pal[0][0], g_pal[0][1], g_pal[0][2], h, s2, l);
-            g_coverAcc = T.dark ? Hsl(h, std::max(s2, 0.68f), 0.56f) : Hsl(h, std::max(s2, 0.68f), 0.44f);
+        {   // the buttons and the bar: the most colourful of the cover's main shades, clear and strong
+            int bi = 0; float bs = -1; for (int q = 0; q < std::min(n, 4); q++) { float h, s3, l; RgbToHsl(g_pal[q][0], g_pal[q][1], g_pal[q][2], h, s3, l); if (s3 > bs) { bs = s3; bi = q; } }
+            float h, s3, l; RgbToHsl(g_pal[bi][0], g_pal[bi][1], g_pal[bi][2], h, s3, l);
+            g_coverAcc = T.dark ? Hsl(h, std::max(s3, 0.6f), 0.56f) : Hsl(h, std::max(s3, 0.6f), 0.44f);
         }
     }
 }
@@ -6653,7 +6690,7 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
         // three layers, each following the music at its own speed (the front one at once, the back ones slower and taller), each a little further
         // along the cover's colours: they move apart and together instead of being one shape drawn three times
         const int n = 32, NL = 3; static float sm[NL][n + 1] = {};
-        static const float tUp[NL] = {0.035f, 0.15f, 0.35f}, tDown[NL] = {0.2f, 0.55f, 1.0f}, scale[NL] = {0.6f, 0.75f, 0.9f}, alpha[NL] = {0.42f, 0.24f, 0.14f}, shift[NL] = {0.f, 0.15f, 0.3f};
+        static const float tUp[NL] = {0.035f, 0.15f, 0.35f}, tDown[NL] = {0.2f, 0.55f, 1.0f}, scale[NL] = {0.6f, 0.75f, 0.9f}, alpha[NL] = {0.68f, 0.38f, 0.22f}, shift[NL] = {0.f, 0.15f, 0.3f};
         for (int L = 0; L < NL; L++) {
             const float up = 1 - expf(-dt / tUp[L]), down = 1 - expf(-dt / tDown[L]);
             for (int k = 0; k <= n; k++) {
