@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.87"
+#define APP_VERSION L"1.44.88"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2958,6 +2958,7 @@ static bool ElMuted(const El& e) {
 
 static void UpdateTrayTip();
 
+static DWORD g_panelVolT = 0;   // when Knob's own panel last moved or muted a volume: its flyout isn't needed then, the slider is right there
 static void SetEndpointLevel(Endpoint& e, float v) {
     v = std::max(0.f, std::min(1.f, v));
     if (e.vol) { e.vol->SetMasterVolumeLevelScalar(v, nullptr); if (e.mute) { e.vol->SetMute(FALSE, nullptr); e.mute = FALSE; } }
@@ -2965,6 +2966,7 @@ static void SetEndpointLevel(Endpoint& e, float v) {
 }
 
 static void SetElValue(const El& e, float v) {
+    g_panelVolT = GetTickCount();
     v = std::max(0.f, std::min(1.f, v));
     switch (e.k) {
     case E_OUT: SetEndpointLevel(g_out[e.idx], v); UpdateTrayTip(); break;
@@ -2993,6 +2995,7 @@ static void SetElValue(const El& e, float v) {
 }
 
 static void ToggleMute(const El& e) {
+    g_panelVolT = GetTickCount();
     switch (e.k) {
     case E_OUT: case E_IN: { Endpoint& p = (e.k == E_OUT ? g_out : g_in)[e.idx];
         if (e.k == E_OUT && !p.isDefault && !p.mute) {   // a speaker playing a copy: Knob silences its copy (no Windows mute: see CopyMuted)
@@ -6442,6 +6445,7 @@ static void PopShow(int kind) {
     PopRedraw();
 }
 static void PopVolumeChanged() {   // the volume moved (a key, a Knob shortcut, Windows' slider): show the media flyout with the level
+    if (g_panelVolT && GetTickCount() - g_panelVolT < 1200) return;   // it was Knob's own panel that moved it
     if (!g_popMedia || !MediaCur()) {   // Settings being open or in front doesn't stop it
         KLog(L"FLY", L"volume changed, no flyout: media flyout %s, panel %s, Settings in front %s, player %s", g_popMedia ? L"on" : L"off", g_visible ? L"open" : L"closed", (g_set && GetForegroundWindow() == g_set) ? L"yes" : L"no", MediaCur() ? L"known" : L"none");
         return;
