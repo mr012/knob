@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.85"
+#define APP_VERSION L"1.44.86"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -9213,45 +9213,61 @@ static void PaintSettings(HDC hdc) {
                 ddCard(16, L"Turn off displays", L"Also turns them off when idle, but never during full-screen video or games", {L"Only with the button", L"After 5 minutes", L"After 10 minutes", L"After 15 minutes", L"After 30 minutes", L"After 1 hour", L"After 2 hours"}, g_offDelay, 6);
                 switchCard(29, L"Switch monitors fully off", L"Also powers each monitor down (DDC/CI). A key or mouse move wakes them", g_offFull, 14);
             }
-            {   // the clock screen and the Party screen, side by side; under them one small glance at either. Their looks are changed in the editor, on the screen itself ('too many settings-1')
+            {   // the clock screen and the Party screen, side by side: what each is, its everyday choices, and at the bottom what to do with it
+                // (everything else is changed on the screen itself, in the editor: 'too many settings-1')
                 auto names = ScreenNames();
                 float ox = x0, ocw = cw, gap = S(12), colW = std::floor((ocw - gap) / 2);
+                auto colHead = [&](const wchar_t* t, const wchar_t* d) {
+                    Text(g, t, &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(4));
+                    top(0); auto ls = WrapLines(g, d, &fDesc, cw - S(8)); DrawLinesAt(g, ls, &fDesc, T.t3, x0 + S(4), y + S(1.5f), S(18)); after(ls.size() * S(18), S(10));
+                };
                 top(S(18)); float y0 = y, mb0 = mb;
-                x0 = ox; cw = colW;   // left: the clock
-                Text(g, L"Clock screen", &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(8));
-                switchCard(27, L"Clock on the black screen", L"Off: completely black", g_offClock, 7);
+                x0 = ox; cw = colW;   // left: the clock screen
+                colHead(L"Clock screen", L"What your screens show when they're off.");
+                switchCard(27, L"Clock on the black screen", L"", g_offClock, 7);
                 if (g_offClock) {
+                    switchCard(41, L"What's playing", L"", g_ckNow);
                     std::vector<std::wstring> o = {L"Every screen", L"Main screen"}; int cur = g_clockScr == L"*" ? 0 : 1;
                     for (auto& n : names) { o.push_back(n); if (n == g_clockScr) cur = (int)o.size() - 1; }
                     ddCard(17, L"Shows on", L"", o, cur, -1);
                 }
-                {   // the clock screen at a glance (it's mostly still, so a picture shows it as it is), and Edit under it
-                    g_sPvRect = RectF();
-                    top(0);
-                    float pwid = std::floor(cw - S(28)), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
-                    float bw = sbtnW(L"Edit");
-                    RectF r(x0, y, cw, S(14) + ph + S(12) + S(32) + S(14)); FillRound(g, card, r, S(6));
-                    RectF pr(r.X + S(14), r.Y + S(14), pwid, ph);
-                    if (Gdiplus::Bitmap* pv = ClockPreview((int)pwid, (int)ph)) {
-                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
-                        Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
-                    }
-                    sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(12), bw, S(32)), L"Edit");
-                    after(r.Height, S(4));
-                }
                 float yL = y, mbL = mb;
                 y = y0; mb = mb0; x0 = ox + colW + gap; cw = ocw - colW - gap;   // right: the Party screen
-                Text(g, L"Party screen", &fH4, T.t1, RectF(x0 + S(3), y - S(1), cw, S(18))); after(S(16), S(8));
+                colHead(L"Party screen", L"Light that moves with the music, over the whole screen.");
+                ddCard(19, L"Look", L"", {PARTY_LOOKS[0], PARTY_LOOKS[1], PARTY_LOOKS[2], PARTY_LOOKS[3]}, g_partyLook, -1);
+                ddCard(27, L"Colours", L"", {L"Album cover", L"Rainbow"}, g_partyCover ? 0 : 1, -1);
                 {
                     std::vector<std::wstring> o = {L"Main screen"}; int cur = 0;
                     for (auto& n : names) { o.push_back(n); if (n == g_partyScr) cur = (int)o.size() - 1; }
                     ddCard(18, L"Shows on", L"", o, cur, -1);
                 }
-                switchCard(31, L"Only Esc ends it", L"Off: any key or the mouse", g_partyClose != 0);
-                btnCard(L"See it with your music", L"Look, colours and what's playing: change them there", SK_BUTTON, 30, L"Preview");   // (a still can't show it: it moves with the song)
+                switchCard(31, L"Only Esc ends it", L"", g_partyClose != 0);
                 float yR = y, mbR = mb;
-                x0 = ox; cw = ocw;
-                if (yL >= yR) { y = yL; mb = mbL; } else { y = yR; mb = mbR; }
+                // the bottom of both: the clock's picture with Edit, and the Party's Start and Edit, lined up
+                float yB = std::max(yL, yR), mbB = yL >= yR ? mbL : mbR;
+                g_sPvRect = RectF();
+                float pwid = std::floor(colW - S(28)), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
+                float cardH = S(14) + ph + S(12) + S(32) + S(14);
+                y = yB; mb = mbB; x0 = ox; cw = colW; top(0); float yc = y;
+                {   // the clock screen as it looks now (it's mostly still, so a picture shows it as it is)
+                    RectF r(x0, yc, cw, cardH); FillRound(g, card, r, S(6));
+                    RectF pr(r.X + S(14), r.Y + S(14), pwid, ph);
+                    if (Gdiplus::Bitmap* pv = ClockPreview((int)pwid, (int)ph)) {
+                        GraphicsPath cp; AddRound(cp, pr, S(6)); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.DrawImage(pv, pr.X, pr.Y, pwid, ph); g.Restore(gs0);
+                        Pen bp(T.subtle3, 1.f); g.DrawPath(&bp, &cp);
+                    }
+                    float bw = sbtnW(L"Edit");
+                    sbtn(SK_BUTTON, 42, RectF(r.X + (r.Width - bw) / 2, pr.Y + ph + S(12), bw, S(32)), L"Edit");
+                }
+                {   // the Party screen: start it, or open it to change its look with the music playing
+                    float rx = ox + colW + gap, rw = ocw - colW - gap;
+                    RectF r(rx, yc, rw, cardH); FillRound(g, card, r, S(6));
+                    float bw = std::min(S(160), (rw - S(28) - S(10)) / 2), bx = r.X + (r.Width - 2 * bw - S(10)) / 2, by = r.Y + (r.Height - S(36)) / 2;
+                    Text(g, L"See it with your music", &fDesc, T.t3, RectF(r.X, by - S(30), r.Width, S(20)), StringAlignmentCenter);
+                    sbtn(SK_BUTTON, 122, RectF(bx, by, bw, S(36)), L"Start", true);
+                    sbtn(SK_BUTTON, 30, RectF(bx + bw + S(10), by, bw, S(36)), L"Edit");
+                }
+                x0 = ox; cw = ocw; y = yc; after(cardH, S(4));
             }
             h4(L"Profiles");
             snote(L"Save the brightness and contrast of every display, then switch with one click from the Display tab.");
@@ -9755,6 +9771,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SaveSettings();
             }
             if (it.id == 42) PvOpen(0);
+            if (it.id == 122) PartyStart();   // Settings: start the Party screen now
             if (it.id == 70) ReportProblem();
             if (it.id == 66 || it.id == 67) { if (!g_pvPanel) PvOpen(0); PvEditSet(it.id == 67 ? 2 : 1); }
             if (it.id == 87) { InterlockedExchange(&g_bProbeReq, 1); SetEvent(g_bEvent); g_dispStatus = L"Testing the monitors, this takes a few seconds…"; }
