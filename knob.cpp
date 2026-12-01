@@ -6076,7 +6076,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     closeX(gg, x1, open.Y);
                     StringAlignment al = g_fCentre ? StringAlignmentCenter : StringAlignmentNear;
                     Text(gg, m->artist.c_str(), &fA, T.t2, RectF(x0, open.Y + S(19), (g_fPlayer ? tag.X - S(8) : x1 - xW) - x0, S(17)), al);
-                    float ww = ctlW(S(42), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, open.Y + S(66), S(42), S(4), true);
+                    float ww = ctlW(S(42), S(4), true); controls(gg, x0 + (x1 - x0 - ww) / 2, ((open.Y + S(36)) + (by + bh - S(24))) / 2, S(42), S(4), true);   // centred between the artist line and the times row
                     if (m->end > 0) {   // where you are, like every other layout: elapsed on the left, the length on the right, just above the bar (the bottom edge)
                         float ty = by + bh - S(24), tl = bx + S(14), tr = bx + bw - S(14);   // below the cover, the full width
                         Text(gg, Mmss(pos).c_str(), &fTime, cDim, RectF(tl, ty, (tr - tl) / 2, S(16)));
