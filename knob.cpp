@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.71"
+#define APP_VERSION L"1.44.72"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5389,6 +5389,10 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
             for (int c = 0; c < 3; c++) g_pal[k][c] = std::min(1.f, src[c] * f + (1 - src[c] * f) * lift);
         }
         g_palHas = true;
+        if (n > 0 && !got.empty()) {   // the buttons and the bar: the cover's strongest colour, clear and strong (the average of the whole cover is often a muddy beige)
+            float h, s2, l; RgbToHsl(g_pal[0][0], g_pal[0][1], g_pal[0][2], h, s2, l);
+            g_coverAcc = T.dark ? Hsl(h, std::max(s2, 0.68f), 0.56f) : Hsl(h, std::max(s2, 0.68f), 0.44f);
+        }
     }
 }
 
