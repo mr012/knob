@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.78"
+#define APP_VERSION L"1.44.79"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5654,6 +5654,24 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
     }
     }
 }
+static void DrawBall(Graphics& g, const RectF& r, const Color& c) {   // a round button that looks like a ball, a little: shadow, light, shade (subtle)
+    for (int k = 0; k < 3; k++) {   // its shadow: soft, a little down and to the right
+        float gr = S(2.5f) - k * S(1.f); SolidBrush sb(Color(18, 0, 0, 0));
+        g.FillEllipse(&sb, RectF(r.X + S(1.2f) - gr, r.Y + S(2.f) - gr, r.Width + 2 * gr, r.Height + 2 * gr));
+    }
+    SolidBrush fb(c); g.FillEllipse(&fb, r);
+    GraphicsPath bp; bp.AddEllipse(r);
+    {   // the light, top left
+        PathGradientBrush lb(&bp); lb.SetCenterPoint(PointF(r.X + r.Width * .34f, r.Y + r.Height * .28f));
+        Color cc(72, 255, 255, 255), sc(0, 255, 255, 255); INT one = 1; lb.SetCenterColor(cc); lb.SetSurroundColors(&sc, &one);
+        REAL f[3] = {0.f, 0.f, 1.f}, ps[3] = {0.f, .45f, 1.f}; lb.SetBlend(f, ps, 3); g.FillEllipse(&lb, r);
+    }
+    {   // the shade, toward the lower-right edge
+        PathGradientBrush db(&bp); db.SetCenterPoint(PointF(r.X + r.Width * .4f, r.Y + r.Height * .36f));
+        Color cc(0, 0, 0, 0), sc(70, 0, 0, 0); INT one = 1; db.SetCenterColor(cc); db.SetSurroundColors(&sc, &one);
+        REAL f[3] = {0.f, 1.f, 1.f}, ps[3] = {0.f, .4f, 1.f}; db.SetBlend(f, ps, 3); g.FillEllipse(&db, r);
+    }
+}
 static void PopIconBtn(Graphics& g, int id, RectF r, const char* icon, Color c, bool enabled, float size = 15) {
     if (enabled) g_popHits.push_back({id, r});
     if (enabled && g_popHot == id) FillRound(g, T.subtle2, r, S(6));
@@ -5877,14 +5895,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 ib(2, "mPrev", false, m->canPrev, 18);
                 { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
                   Color pc = ctl; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
-                  SolidBrush pb(pc); gg.FillEllipse(&pb, pr);
-                  {   // a little roundness, like a ball lit from the top left: a soft light there, a soft shade toward the bottom right (very subtle)
-                      GraphicsPath bp; bp.AddEllipse(pr);
-                      PathGradientBrush sh(&bp); sh.SetCenterPoint(PointF(pr.X + pp * .36f, pr.Y + pp * .32f));
-                      Color cc(34, 255, 255, 255), sc(46, 0, 0, 0); INT one = 1; sh.SetCenterColor(cc); sh.SetSurroundColors(&sc, &one);
-                      REAL f[3] = {0.f, .45f, 1.f}, ps[3] = {0.f, .55f, 1.f}; sh.SetBlend(f, ps, 3);
-                      gg.FillEllipse(&sh, pr);
-                  }
+                  DrawBall(gg, pr, pc);   // a little roundness: like a ball, lit from the top left
                   Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, ctlIcon, pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
                   x += pp + gap; }
                 ib(4, "mNext", false, m->canNext, 18);
@@ -6173,8 +6184,12 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
-            RectF nx(S(12), (H - S(22)) / 2, S(22), S(22)); SolidBrush nb(acc); g.FillEllipse(&nb, nx);
-            Icon(g, "mNext", S(13), Color(255, 255, 255, 255), nx.X + S(11), nx.Y + S(11));
+            RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
+            const bool fromCover = g_fCover && g_coverHas;   // off: white (near black on a light flyout), like the media flyout's buttons
+            Color nc = fromCover ? acc : (T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34));
+            DrawBall(g, nx, nc);
+            float nl = (0.2126f * nc.GetR() + 0.7152f * nc.GetG() + 0.0722f * nc.GetB()) / 255.f;
+            Icon(g, "mNext", S(13), nl > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255), nx.X + S(11), nx.Y + S(11));
             float lw = TextW(g, L"Up next", &fLbl);
             Text(g, L"Up next", &fLbl, T.t2, RectF(S(44), 0, lw + S(4), H));
             float cx = S(44) + lw + S(13);
