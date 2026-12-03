@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.100"
+#define APP_VERSION L"1.44.101"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5740,21 +5740,22 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
     }
     }
 }
-static Gdiplus::Bitmap* BallShade(int dpx) {   // the shade inside a ball's lower-right edge: a crescent, darkest at the rim, fading inward; none at the top or the left.
+static Gdiplus::Bitmap* BallShade(int dpx) {   // a ball's light: bright at the top left, gently a little darker toward the bottom right, with no shape of its own.
     // Made once per button size (a few thousand pixels) and reused, so drawing a ball costs one picture
     static std::map<int, Gdiplus::Bitmap*> cache;
     auto it = cache.find(dpx); if (it != cache.end()) return it->second;
     Gdiplus::Bitmap* b = new Gdiplus::Bitmap(dpx, dpx, PixelFormat32bppPARGB);
     BitmapData bd; Rect lr(0, 0, dpx, dpx);
     if (b->LockBits(&lr, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-        const float R = dpx / 2.f, delta = dpx * 0.11f, lx = R - delta * 0.7071f, ly = R - delta * 0.7071f;   // the lit part: the ball moved up and left by delta
+        const float R = dpx / 2.f;
         for (int y = 0; y < dpx; y++) {
             UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
             for (int x = 0; x < dpx; x++) {
                 float px = x + 0.5f, py = y + 0.5f;
                 float cov = std::max(0.f, std::min(1.f, R - hypotf(px - R, py - R) + 0.5f));   // inside the ball (soft at its edge)
-                float out = (hypotf(px - lx, py - ly) - R) / delta;   // how far past the lit part: 0 at its edge, 1 at the ball's lower-right rim
-                float a = out <= 0 ? 0.f : powf(std::min(1.f, out), 1.2f) * 52.f * cov;   // faint and spread wide: there if you look, never a dark edge
+                float t = ((px - R) + (py - R)) / (2.f * R * 0.7071f);   // across the ball from its top left (-1) to its bottom right (+1)
+                float u = std::max(0.f, std::min(1.f, (t + 0.2f) / 1.2f)); u = u * u * (3 - 2 * u);   // clear over the top-left half, then easing darker: no edge anywhere
+                float a = u * 34.f * cov;
                 row[x] = (UINT32)((BYTE)a) << 24;   // black, see-through: premultiplied, so just the alpha
             }
         }
