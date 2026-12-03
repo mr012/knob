@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.102"
+#define APP_VERSION L"1.44.103"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6106,7 +6106,10 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 float x0 = pad + S(108) + S(14), x1 = W - pad, right = closeX(g, x1, pad);
                 { float cw = appChip(g, right, pad, true); if (cw > 0) right -= cw + S(8); }   // the app, top right
                 textCol(g, m->title, m->artist, RectF(x0, pad - S(1), right - x0, S(40)), g_fCentre);
-                { float ww = ctlW(S(40), S(6), true); controls(g, x0 + (x1 - x0 - ww) / 2, S(73), S(40), S(6), true); }   // centred under the title, evenly between the artist line and the app chip
+                {   // the controls exactly halfway between the artist line and the progress bar: the same space above them as below
+                    float textBottom = pad - S(1) + S(40), barTop = S(140) - S(1.5f), cy = (textBottom + barTop) / 2;
+                    float ww = ctlW(S(40), S(6), true); controls(g, x0 + (x1 - x0 - ww) / 2, cy, S(40), S(6), true);
+                }
                 volPill(g, x1, S(98));
                 timesBar(g, pad, x1, S(140));
                 playerList(g);
