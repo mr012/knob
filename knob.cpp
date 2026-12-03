@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.104"
+#define APP_VERSION L"1.44.105"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2399,13 +2399,37 @@ static bool SetGamma(const std::wstring& gdi, int str) {
     if (ok) { if (str > 0) g_gammaSet.insert(gdi); else g_gammaSet.erase(gdi); }
     return ok;
 }
-static void ApplyNight() {   // every screen gets its tint (or none); duplicates share their source's
+// Night light is Windows' own (as HDR is): Knob turns it on and off exactly as Quick Settings does, through the setting Windows keeps for it,
+// and Windows applies it, keeps it after sleep and runs its schedule. Strength and schedule are set in Windows' Night light settings.
+// (It's for all screens together, as in Windows.)
+static const wchar_t* NL_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\CloudStore\\Store\\DefaultAccount\\Current\\default$windows.data.bluelightreduction.bluelightreductionstate\\windows.data.bluelightreduction.bluelightreductionstate";
+static std::vector<BYTE> NlRead() {
+    std::vector<BYTE> d; HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, NL_KEY, 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        DWORD n = 0; if (RegQueryValueExW(k, L"Data", nullptr, nullptr, nullptr, &n) == ERROR_SUCCESS && n) { d.resize(n); if (RegQueryValueExW(k, L"Data", nullptr, nullptr, d.data(), &n) == ERROR_SUCCESS) d.resize(n); else d.clear(); }
+        RegCloseKey(k);
+    }
+    return d;
+}
+static int WinNight() { auto d = NlRead(); if (d.size() < 24 || (d[18] != 0x13 && d[18] != 0x15)) return -1; return d[18] == 0x15 ? 1 : 0; }   // 1 on, 0 off, -1 unknown
+static bool WinNightSet(bool on) {
+    auto d = NlRead();
+    if (d.size() < 24 || (d[18] != 0x13 && d[18] != 0x15)) { KLog(L"NIGHT", L"Windows' night light setting isn't in the expected form (%d bytes): opening its settings", (int)d.size()); ShellExecuteW(nullptr, L"open", L"ms-settings:nightlight", nullptr, nullptr, SW_SHOWNORMAL); return false; }
+    bool cur = d[18] == 0x15; if (cur == on) return true;
+    if (on) { d.insert(d.begin() + 23, {0x10, 0x00}); d[18] = 0x15; }   // on: the "enabled" field goes in
+    else { d.erase(d.begin() + 23, d.begin() + 25); d[18] = 0x13; }
+    for (int i = 10; i < 15; i++) if (d[i] != 0xFF) { d[i]++; break; }   // newer than before, so Windows takes it
+    HKEY k; bool ok = false;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, NL_KEY, 0, KEY_SET_VALUE, &k) == ERROR_SUCCESS) { ok = RegSetValueExW(k, L"Data", 0, REG_BINARY, d.data(), (DWORD)d.size()) == ERROR_SUCCESS; RegCloseKey(k); }
+    KLog(L"NIGHT", L"Windows' night light %s: %s", on ? L"on" : L"off", ok ? L"set" : L"FAILED");
+    return ok;
+}
+static void ApplyNight() {   // (Knob no longer tints screens itself: one left from an older version is put back to normal)
     std::set<std::wstring> done;
     for (auto& m : g_mons) {
         if (m.cloneOf >= 0 || done.count(m.gdi)) continue;
         done.insert(m.gdi);
-        int str = NightActive(m.name) ? g_night[m.name].str : 0;
-        if (str > 0 || g_gammaSet.count(m.gdi)) SetGamma(m.gdi, str);
+        if (g_gammaSet.count(m.gdi) || g_night.count(m.name)) SetGamma(m.gdi, 0);
     }
 }
 static void ResetGamma() { auto all = g_gammaSet; for (auto& gdi : all) SetGamma(gdi, 0); }
@@ -2632,7 +2656,7 @@ static void Layout() {
             bool dimRow = g_mons[i].ok && (g_mons[i].pct == 0 || (g_dim.count(g_mons[i].name) && g_dim[g_mons[i].name] > 0)) && g_mons[i].cloneOf < 0;
             if (dimRow) { g_els.push_back({E_MONDIM, i, RectF(x, y, w, S(36)), L""}); y += S(36); }   // only at 0%: go darker than the monitor can
             if (g_mons[i].hasCon) { g_els.push_back({E_MONC, i, RectF(x, y, w, S(36)), L""}); y += S(36); }
-            if (g_night.count(g_mons[i].name) && g_night[g_mons[i].name].on) { g_els.push_back({E_MONNL, i, RectF(x, y, w, S(36)), L""}); y += S(36); }   // night light strength
+            // (night light strength is Windows' own now: set in its Night light settings)   // night light strength
             g_els.push_back({E_MONO, i, RectF(x, y, w, S(36)), L""}); y += S(36);
             y += S(2);
         }
@@ -3730,7 +3754,7 @@ static void DrawEl(Graphics& g, int index) {
             if (on) FillRound(g, T.accent, r, r.Height / 2);
             else { if (hov) FillRound(g, T.subtle, r, r.Height / 2); Pen op(WithAlpha(T.t1, 64), S(1)); GraphicsPath gp; AddRound(gp, RectF(r.X + S(0.5f), r.Y + S(0.5f), r.Width - S(1), r.Height - S(1)), r.Height / 2 - S(0.5f)); g.DrawPath(&op, &gp); }
         };
-        bool nOn = g_night.count(m.name) && g_night[m.name].on;
+        bool nOn = WinNight() == 1;   // Windows' own night light
         RectF mp = MoonPill(e); bool mh = hovEl && g_hover.h == H_NIGHT; pill(mp, nOn, false);
         Icon(g, "moon", S(12), nOn ? T.onAccent : mh ? T.t1 : T.t3, mp.X + mp.Width / 2, mp.Y + mp.Height / 2);
         float left = mp.X;
@@ -4152,7 +4176,7 @@ static void Paint(HDC hdc) {
         g.SetClip(RectF(0, PaneTop(), (float)g_W, PaneBottom() - PaneTop()));
         for (int i = 0; i < (int)g_els.size(); i++) {   // a screen with night light on gets a faint warm wash, as in the design
             if (g_els[i].k != E_MONHEAD) continue;
-            int mi = g_els[i].idx; if (mi < 0 || mi >= (int)g_mons.size() || !g_night.count(g_mons[mi].name) || !g_night[g_mons[mi].name].on) continue;
+            int mi = g_els[i].idx; if (mi < 0 || mi >= (int)g_mons.size() || WinNight() != 1) continue;
             float bottom = g_els[i].r.Y + g_els[i].r.Height;
             for (auto& e2 : g_els) if (e2.idx == mi && (e2.k == E_MONB || e2.k == E_MONC || e2.k == E_MONDIM || e2.k == E_MONNL || e2.k == E_MONO)) bottom = std::max(bottom, e2.r.Y + e2.r.Height);
             FillRound(g, Color(18, 255, 138, 42), RectF(g_els[i].r.X, g_els[i].r.Y - S(4), g_els[i].r.Width, bottom + S(2) - g_els[i].r.Y + S(4)), S(10));
@@ -9255,13 +9279,13 @@ static void PaintSettings(HDC hdc) {
                 btnCard(can ? L"New profile from the current settings" : L"You can keep up to 8 profiles", L"", SK_PNEW, 0, L"+ New profile", true, can);
             }
             h4(L"Colour");
-            snote(L"Per screen. Night light adds a soft orange tint that's easier on the eyes; set how strong it is here, and switch it on from the moon button in the Display tab or by schedule.");
+            snote(L"Per screen: HDR. Night light is Windows' own, for all screens: the moon button in the Display tab turns it on and off.");
             for (int i = 0; i < (int)g_mons.size(); i++) {
                 MonUI& m = g_mons[i];
                 if (m.cloneOf >= 0) continue;   // a duplicate shares its source's colour
                 top(0);
-                RectF r(x0, y, cw, S(84)); FillRound(g, card, r, S(6));
-                float ix = r.X + S(18), iw = r.Width - S(36), yy = r.Y + S(10);
+                RectF r(x0, y, cw, S(44)); FillRound(g, card, r, S(6));
+                float ix = r.X + S(18), iw = r.Width - S(36), yy = r.Y + S(11);
                 {   // number, name, connection
                     RectF nb(ix, yy, S(22), S(22)); FillRound(g, T.subtle2, nb, S(6));
                     { GraphicsPath gp; AddRound(gp, RectF(nb.X + S(0.75f), nb.Y + S(0.75f), nb.Width - S(1.5f), nb.Height - S(1.5f)), S(5.25f)); Pen pp(T.t1, S(1.5f)); g.DrawPath(&pp, &gp); }
@@ -9278,19 +9302,9 @@ static void PaintSettings(HDC hdc) {
                         Text(g, m.hdr ? L"HDR on" : L"HDR off", &fBody13, T.t1, RectF(hr.X, hr.Y, hr.Width - S(40) - S(12), hr.Height), StringAlignmentFar);
                     } else Text(g, L"No HDR", &fSmall115, T.t3, RectF(ix + iw - S(100), yy, S(100), S(22)), StringAlignmentFar);
                 }
-                yy += S(22) + S(6);
-                {   // night light strength
-                    int str = g_night.count(m.name) ? g_night[m.name].str : 40;
-                    Text(g, L"Night light", &fDesc, T.t2, RectF(ix, yy, S(80), S(32)));
-                    RectF sl(ix + S(80), yy, iw - S(80) - S(78), S(32));
-                    add(SK_NLSL, i, RectF(sl.X - S(10), sl.Y, sl.Width + S(20), sl.Height));
-                    DrawSlider(g, sl, str / 100.f, false, g_sDragNl == i ? 2 : (isHover(SK_NLSL, i) ? 1 : 0), true);
-                    wchar_t t[8]; swprintf(t, 8, L"%d", str);
-                    Text(g, t, &fDesc600, T.t1, RectF(ix + iw - S(56), yy, S(56), S(32)), StringAlignmentFar);
-                }
                 after(r.Height, S(4));
             }
-            ddCard(5, L"Turn night light on automatically", L"Screens with night light switched on follow this", {L"Never — only with the moon button", L"Evenings (7 pm – 7 am)", L"Sunset to sunrise"}, g_nightAuto, 5);
+            btnCard(L"Night light strength and schedule", L"Set in Windows, which also keeps it on after sleep", SK_BUTTON, 123, L"Open");
             if (!g_sendOnly.empty()) {   // at the bottom, one card: it is rarely needed
                 std::wstring names; { EnterCriticalSection(&g_bcs); for (auto& k : g_sendOnly) { if (!names.empty()) names += L" \u00B7 "; names += k.substr(0, k.find(L'|')); } LeaveCriticalSection(&g_bcs); }
                 btnCard(L"Controlled by sending only", (names + L" \u2014 brightness is set but can't be read back, so the monitor's own buttons won't show").c_str(), SK_BUTTON, 89, L"Reset");
@@ -9728,6 +9742,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SaveSettings();
             }
             if (it.id == 42) PvOpen(0);
+            if (it.id == 123) ShellExecuteW(nullptr, L"open", L"ms-settings:nightlight", nullptr, nullptr, SW_SHOWNORMAL);   // Windows' Night light settings
             if (it.id == 122) PartyStart();   // Settings: start the Party screen now
             if (it.id == 70) ReportProblem();
             if (it.id == 66 || it.id == 67) { if (!g_pvPanel) PvOpen(0); PvEditSet(it.id == 67 ? 2 : 1); }
@@ -10319,7 +10334,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_ONESPK: OneSpeaker(); if (g_set) InvalidateRect(g_set, nullptr, FALSE); break;
         case H_INPUTDD: g_ddOpen = ht.idx; g_ddKind = 2; break;
         case H_MODEDD: g_ddOpen = ht.idx; g_ddKind = 5; break;
-        case H_NIGHT: if (ht.idx >= 0 && ht.idx < (int)g_mons.size()) { auto& n = g_night[g_mons[ht.idx].name]; n.on = !n.on; SaveSettings(); ApplyNight(); } break;
+        case H_NIGHT: WinNightSet(WinNight() != 1); InvalidateRect(h, nullptr, FALSE); break;   // Windows' own night light (all screens)
         case H_HDR:
             if (ht.idx >= 0 && ht.idx < (int)g_mons.size()) {
                 g_dispStatus = SetHdr(ht.idx, !g_mons[ht.idx].hdr) ? L"" : L"Windows didn't change HDR for this screen";
