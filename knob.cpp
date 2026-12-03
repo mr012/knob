@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.113"
+#define APP_VERSION L"1.44.114"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6497,6 +6497,23 @@ static int PopFixedLift() {   // bottom flyouts rest a fixed distance up, clear 
 // Solid: the flyout is a layered window drawn with its own see-through pixels (UpdateLayeredWindow), so its corners can be any shape and the
 // island can grow inside a window that never changes size; see-through pixels let clicks pass. Glass keeps an ordinary window (the blur needs it).
 static POINT g_popCur{}; static float g_popFade = 1;
+// A flyout that's already up and changes size (a longer speaker name, a toggle after the speaker card) grows or shrinks
+// smoothly instead of jumping: the window is redrawn at each in-between size, easing in and out.
+static bool g_popRs = false; static int g_popRsW0, g_popRsH0, g_popRsW1, g_popRsH1, g_popRsMs = 300; static LONGLONG g_popRsQ0 = 0;
+static POINT PopAnchor(int w, int h) {   // where a flyout of this size rests on its screen
+    const RECT& wa = g_popWa; int mH = (int)S(24), mB = (int)S(44);   // rests low; it only rises above Windows' own volume or brightness bar while that bar is up
+    int x = g_fPos == 1 || g_fPos == 4 ? wa.left + mH : g_fPos == 2 || g_fPos == 5 ? wa.right - mH - w : wa.left + (wa.right - wa.left - w) / 2;
+    int y = g_fPos >= 3 ? wa.top + mH : wa.bottom - mB - h;
+    return POINT{x, y};
+}
+static void PopResizeStep() {
+    float t = std::min(1.f, QpcSince(g_popRsQ0) * 1000.f / std::max(1, g_popRsMs));
+    float e = t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2;   // eases in and out
+    g_popW = (int)lroundf(g_popRsW0 + (g_popRsW1 - g_popRsW0) * e); g_popH = (int)lroundf(g_popRsH0 + (g_popRsH1 - g_popRsH0) * e);
+    if (t >= 1) { g_popW = g_popRsW1; g_popH = g_popRsH1; g_popRs = false; }
+    g_popAt = PopAnchor(g_popW, g_popH);
+    g_popCur = POINT{g_popAt.x, g_popAt.y + (int)lroundf(g_popSlide * (1 - g_popFade)) - g_popLift};
+}
 static void PopULW() {
     if (!g_cvPop.dib || !g_pop) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvPop.dib);
@@ -6517,7 +6534,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
+    int ms = g_popRs || g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -6603,13 +6620,16 @@ static void PopShow(int kind) {
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
-    g_popW = w; g_popH = hh; g_popKind = kind;
-    int mH = (int)S(24), mB = (int)S(44);   // rests low; it only rises above Windows' own volume or brightness bar while that bar is up
-    int x = g_fPos == 1 || g_fPos == 4 ? wa.left + mH : g_fPos == 2 || g_fPos == 5 ? wa.right - mH - w : wa.left + (wa.right - wa.left - w) / 2;
+    g_popKind = kind;
     bool top = g_fPos >= 3;
-    int y = top ? wa.top + mH : wa.bottom - mB - hh;
-    g_popAt = POINT{x, y}; g_popSlide = (int)S(20) * (top ? -1 : 1);
-    g_popBottom = !top; g_popWa = wa;
+    g_popWa = wa; g_popSlide = (int)S(20) * (top ? -1 : 1); g_popBottom = !top;
+    if (wasShown && g_fAnimMs > 0 && (w != g_popW || hh != g_popH) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND)) {   // already up: grow or shrink to the new size
+        g_popRs = true; g_popRsW0 = g_popW; g_popRsH0 = g_popH; g_popRsW1 = w; g_popRsH1 = hh;
+        g_popRsMs = std::max(160, std::min(400, g_fAnimMs)); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
+        if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the change in size isn't stepped
+    } else { g_popRs = false; g_popW = w; g_popH = hh; }
+    g_popAt = PopAnchor(g_popW, g_popH);
+    int x = g_popAt.x, y = g_popAt.y;
     if (!wasShown) { g_isK = 0; g_isLast = 0; }
     if (!wasShown) { g_popLift = g_popLiftTo = 0; g_popOsdSeen = false; if (g_popBottom) g_popLift = g_popLiftTo = PopFixedLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
@@ -6725,10 +6745,12 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         DWORD now = GetTickCount();
         {   // watch for what went wrong: a window that isn't the size the flyout thinks it is, and ticks that came late
             static DWORD lastTick = 0, lastMis = 0; RECT wr; GetWindowRect(h, &wr);
-            if ((wr.bottom - wr.top != g_popH || wr.right - wr.left != g_popW) && now - lastMis > 500) { lastMis = now; KLog(L"FLY", L"SIZE MISMATCH window %ldx%ld, flyout %dx%d (kind %d)", wr.right - wr.left, wr.bottom - wr.top, g_popW, g_popH, g_popKind); }
+            if (!g_popRs && (wr.bottom - wr.top != g_popH || wr.right - wr.left != g_popW) && now - lastMis > 500) { lastMis = now; KLog(L"FLY", L"SIZE MISMATCH window %ldx%ld, flyout %dx%d (kind %d)", wr.right - wr.left, wr.bottom - wr.top, g_popW, g_popH, g_popKind); }
             if (g_popDir != 0 && lastTick && now - lastTick > 60 && now - lastTick < 2000) KLog(L"FLY", L"hitch: %lu ms between frames while %s", now - lastTick, g_popDir == 1 ? L"arriving" : L"leaving");
             lastTick = now;
         }
+        bool resizing = g_popRs;
+        if (resizing) PopResizeStep();
         if (g_popDir != 0) {
             float t = std::min(1.f, (now - g_popT0) / (float)std::max(1, PopDur()));
             float k = g_popDir == 1 ? 1 - powf(1 - t, 3) : 1 - t * t * t;   // arriving eases out, leaving eases in
@@ -6739,7 +6761,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
-        if (g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
+        if (resizing || g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
     case WM_MOUSEMOVE: {
