@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.101"
+#define APP_VERSION L"1.44.102"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5767,7 +5767,7 @@ static void DrawBall(Graphics& g, const RectF& r, const Color& c) {   // a round
     // ball itself is shaded inside its lower-right edge (where the light doesn't reach); the top and the left stay clean, no highlight
     const float d = r.Width, dx = d * 0.035f, dy = d * 0.05f, spread = d * 0.05f;   // in proportion to the button: a small one (Up next) gets a small shadow
     for (int k = 0; k < 5; k++) {   // the shadow on the ground: soft, a little down and to the right
-        float gr = spread * (1.f - k / 5.f); SolidBrush sb(Color(17, 0, 0, 0));
+        float gr = spread * (1.f - k / 5.f); SolidBrush sb(Color(13, 0, 0, 0));
         g.FillEllipse(&sb, RectF(r.X + dx - gr, r.Y + dy - gr, r.Width + 2 * gr, r.Height + 2 * gr));
     }
     SolidBrush fb(c); g.FillEllipse(&fb, r);
