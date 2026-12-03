@@ -9,6 +9,7 @@ A tiny Windows 10/11 tray app for sound and screens: one ~700 KB exe, no install
 - Click a speaker to switch to it; in Settings › Sound, drag lines to play on several speakers at once
 - Auto sync lines speakers up with your microphone; each delay can also be typed in
 - Pick the microphone; mute every microphone with one button
+- Scroll over the tray icon to change the volume (2% a notch), middle-click it to mute
 
 **Apps**
 - Master volume (moves all selected outputs together)

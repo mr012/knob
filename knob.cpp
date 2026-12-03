@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.107"
+#define APP_VERSION L"1.44.108"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3220,6 +3220,34 @@ static void UpdateTrayIcon() {
     if (old) DestroyIcon(old);
 }
 
+// The tray icon never gets the mouse wheel, so Knob listens to the mouse the same way as to the keys (INPUTSINK, listen
+// only) and acts only on a wheel turn while the cursor is over its icon. Mouse and keyboard are separate registrations
+// (usage 2 and 6), so neither one replaces the other.
+static void TrayWheelListen() {
+    if (!g_hwnd) return;
+    RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, g_hwnd};
+    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+}
+static void TrayMuteToggle() {   // the default speaker's mute (middle-click on the icon, the Mute shortcut)
+    int d = DefaultOut();
+    if (d >= 0 && g_out[d].vol) { BOOL m = !g_out[d].mute; g_out[d].vol->SetMute(m, nullptr); g_out[d].mute = m; UpdateTrayTip(); }
+}
+static void TrayWheel(int delta) {   // a wheel turn over the icon: 2% per notch on the default speaker, like the volume keys
+    NOTIFYICONIDENTIFIER id = {}; id.cbSize = sizeof(id);
+    if (g_trayGuidOk) id.guidItem = KNOB_TRAY_GUID; else { id.hWnd = g_hwnd; id.uID = 1; }
+    RECT r; POINT pt;
+    if (!GetCursorPos(&pt) || FAILED(Shell_NotifyIconGetRect(&id, &r)) || !PtInRect(&r, pt)) return;
+    static int acc = 0; static DWORD lastT = 0;   // fine-scrolling wheels send small steps: add them up to whole notches
+    DWORD now = GetTickCount(); if (now - lastT > 400) acc = 0; lastT = now;
+    acc += delta;
+    int notches = acc / WHEEL_DELTA; if (!notches) return;
+    acc -= notches * WHEEL_DELTA;
+    int d = DefaultOut(); if (d < 0 || !g_out[d].vol) return;
+    int pct = (int)lround(g_out[d].level * 100) + notches * 2;
+    SetEndpointLevel(g_out[d], std::max(0, std::min(100, pct)) / 100.f);   // the volume callback then shows the media flyout's level
+    UpdateTrayTip();
+}
+
 // ---------------------------------------------------------------- painting
 static void AddRound(GraphicsPath& p, RectF r, float rad) {
     float d = std::min(rad * 2, std::min(r.Width, r.Height));
@@ -4346,9 +4374,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
             UpdateTrayTip();
         }
         break;
-    case HK_MUTE:
-        if (d >= 0 && g_out[d].vol) { BOOL m = !g_out[d].mute; g_out[d].vol->SetMute(m, nullptr); g_out[d].mute = m; UpdateTrayTip(); }
-        break;
+    case HK_MUTE: TrayMuteToggle(); break;
     case HK_MIC: MicToggleMute(); break;
     case HK_APPMUTE: {   // the app whose window is in front
         DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid);
@@ -9938,6 +9964,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (g_visible) HideFlyout();
             else if (GetTickCount() - g_hideTick > 300) ShowFlyout();
         } else if (ev == WM_CONTEXTMENU) { HideFlyout(); ShowTrayMenu(); }
+        else if (ev == WM_MBUTTONUP) TrayMuteToggle();
         return 0;
     }
     case WM_APP_SHOW: ShowFlyout(); return 0;
@@ -10022,9 +10049,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_APP_MEDIA: MediaApply((MediaSnap*)lp); if (g_party) PartyInfoBitmap(); return 0;
-    case WM_INPUT: {   // flyouts: a media key or a lock key, heard without taking it
+    case WM_INPUT: {   // flyouts: a media key or a lock key, heard without taking it; the mouse only for a wheel turn over the tray icon
         RAWINPUT ri; UINT sz = sizeof(ri);
-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEKEYBOARD) {
+        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) == (UINT)-1) return DefWindowProcW(h, msg, wp, lp);
+        if (ri.header.dwType == RIM_TYPEMOUSE) {   // every other mouse event goes straight back
+            if (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) TrayWheel((SHORT)ri.data.mouse.usButtonData);
+            return DefWindowProcW(h, msg, wp, lp);
+        }
+        if (ri.header.dwType == RIM_TYPEKEYBOARD) {
             static std::map<USHORT, DWORD> down;   // held keys repeat: only the first press counts (a key whose release was never heard counts again after a moment)
             USHORT vk = ri.data.keyboard.VKey; DWORD now = GetTickCount();
             if (ri.data.keyboard.Flags & RI_KEY_BREAK) down.erase(vk);
@@ -10707,6 +10739,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     UpdateTrayTip();
     RegisterHotkeys();
     FlyoutKeysSync();   // media and lock keys, if those flyouts are on
+    TrayWheelListen();   // scroll over the tray icon for volume
     if (g_demo) {   // the design's sample song, for side-by-side checks
         MediaSnap* m = new MediaSnap; MSess a; a.app = L"Brave"; a.aumid = L"brave"; a.title = L"Alfaaz | Hamza Malik x Zain Zohaib"; a.artist = L"Hamza Malik";
         a.status = 4; a.canPP = a.canNext = a.canPrev = a.canShuf = a.canRep = a.canSeek = true; a.end = 2310000000LL; a.pos = 830000000LL;
