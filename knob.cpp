@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.95"
+#define APP_VERSION L"1.44.96"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5977,9 +5977,11 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 if (five) ib(1, "mShuf", m->shuffle && m->canShuf, m->canShuf, 17);
                 ib(2, "mPrev", false, m->canPrev, 18);
                 { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
-                  Color pc = ctl; if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
+                  Color pc = Color(255, (BYTE)(ctl.GetR() + (255 - ctl.GetR()) * .14f), (BYTE)(ctl.GetG() + (255 - ctl.GetG()) * .14f), (BYTE)(ctl.GetB() + (255 - ctl.GetB()) * .14f));   // a touch lighter than the colour (less than the bar), still clearly the colour
+                  if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
                   DrawBall(gg, pr, pc);   // a little roundness: like a ball, lit from the top left
-                  Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, ctlIcon, pr.X + pp / 2 + (playing ? 0 : S(1)), cy);
+                  { float pl = (0.2126f * pc.GetR() + 0.7152f * pc.GetG() + 0.0722f * pc.GetB()) / 255.f;   // the icon: white on the colour, dark only on a very light button, so it always contrasts
+                    Icon(gg, playing ? "mPause" : "mPlay", pp * .42f, pl > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255), pr.X + pp / 2 + (playing ? 0 : S(1)), cy); }
                   x += pp + gap; }
                 ib(4, "mNext", false, m->canNext, 18);
                 if (five) ib(5, "mRep", m->repeat && m->canRep, m->canRep, 17);
