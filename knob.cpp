@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.92"
+#define APP_VERSION L"1.44.93"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -10578,6 +10578,7 @@ static int FileVerPacked(const std::wstring& path) {   // the version stamped in
     }
     FreeLibrary(vd); return r;
 }
+static std::wstring g_installNote;   // what the install step did, for the log (the log isn't open yet then)
 // Returns true when this process should exit (another copy takes over).
 static bool InstallOrUpdate() {
     wchar_t self[MAX_PATH]; GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -10603,13 +10604,24 @@ static bool InstallOrUpdate() {
         if ((INT_PTR)ShellExecuteW(nullptr, L"open", inst.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32) return true;
     }
     if (!installed) {
-        bool copied = false;
-        for (int i = 0; i < 20 && !copied; i++) { copied = CopyFileW(self, inst.c_str(), FALSE) != 0; if (!copied) Sleep(150); }
+        // put this copy in Knob's place, so the shortcut, the startup entry and a restart after a crash all run THIS version. The old Knob
+        // can take a while to let go of its file as it closes; a file that's still running can't be overwritten, but it can be renamed out
+        // of the way, so after a few tries it is (and the renamed old one is deleted next time)
+        bool copied = false; DWORD ce = 0;
+        for (int i = 0; i < 30 && !copied; i++) { copied = CopyFileW(self, inst.c_str(), FALSE) != 0; if (!copied) { ce = GetLastError(); Sleep(200); } }
+        if (!copied) {
+            std::wstring old = inst.substr(0, inst.size() - 4) + L".old.exe";
+            DeleteFileW(old.c_str());
+            if (MoveFileExW(inst.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING)) { copied = CopyFileW(self, inst.c_str(), FALSE) != 0; if (!copied) ce = GetLastError(); }
+            else ce = GetLastError();
+        }
+        g_installNote = copied ? L"installed this version into " + inst : L"COULDN'T put this version into " + inst + L" (error " + std::to_wstring(ce) + L"): running from " + self;
         if (copied) {
             if (StartupEnabled()) SetStartup(true, inst.c_str());
             if ((INT_PTR)ShellExecuteW(nullptr, L"open", inst.c_str(), L"--show", nullptr, SW_SHOWNORMAL) > 32) return true;
         }
     }
+    if (installed) { g_installNote = L"running from " + inst; DeleteFileW((inst.substr(0, inst.size() - 4) + L".old.exe").c_str()); }   // (an old copy renamed out of the way last update)
     return false;   // run from here
 }
 
@@ -10751,6 +10763,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
         HMODULE nt = GetModuleHandleW(L"ntdll.dll"); RtlGetVer rv = nt ? (RtlGetVer)GetProcAddress(nt, "RtlGetVersion") : nullptr;
         if (rv) rv(&ov);
         KLog(L"APP", L"---- Knob " APP_VERSION L" started; Windows %lu.%lu build %lu; %d monitors; dpi %u", ov.dwMajorVersion, ov.dwMinorVersion, ov.dwBuildNumber, GetSystemMetrics(SM_CMONITORS), GetDpiForSystem());
+        if (!g_installNote.empty()) KLog(L"APP", L"%s", g_installNote.c_str());
     }
     AllowDarkMenus();
     ApplyDpi(GetDpiForSystem());
