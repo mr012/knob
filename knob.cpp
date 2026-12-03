@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.103"
+#define APP_VERSION L"1.44.104"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -76,7 +76,6 @@ static NOTIFYICONDATAW g_nid;
 static HICON g_trayIcon;
 static bool g_visible = false;
 static HWND g_clockPrev;   // the full-screen preview of the clock screen
-static RECT g_setBeforePrev; static bool g_setMoved = false;   // where Settings was before the preview pushed it aside
 static HWND g_set;   // Settings window (declared early: the panel checks it)
 static bool g_pairHidden = false;   // panel tucked away because Settings went behind other windows
 static DWORD g_hideTick = 0, g_shownTick = 0; static bool g_hadFocus = false, g_focusRetried = false;   // the panel on its own: closes as soon as it loses focus
@@ -144,7 +143,6 @@ static int g_newSeen = 0;   // "NEW" tags in Settings: a bit per setting, cleare
 // Turn off displays, the clock on the black screen, Party screen, refresh rate on battery
 static const int OFF_MIN[7] = {0, 5, 10, 15, 30, 60, 120};
 static int g_offDelay = 0;              // Turn off displays: 0 right away, else after OFF_MIN[g_offDelay] minutes
-static DWORD g_offAt = 0;               // a timer is running: GetTickCount() when the screens go off
 // the clock on the black screen: its look, a picture, and what's playing
 static int g_ckWt = 0, g_ckStack = 0, g_ckItal = 0; static std::wstring g_ckFont = L"Segoe UI Variable";   // the clock: weight 0 extra thin 1 thin 2 light 3 regular 4 bold 5 extra bold; stacked; italic; font
 static int g_ckStyle = 0, g_ckSize = 50, g_ckBright = 0, g_ckColour = 0, g_ckHour = 0, g_picDim = 31;   // style 0 light 1 bold 2 small 3 stacked; size 0..2; brightness 0..2; colour grey/warm/cool/accent; hours system/12/24; picture dimming
@@ -183,7 +181,7 @@ static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;   // g_lkStayMs
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 15;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8
 static bool g_fCover = true, g_fCentre = true, g_fPlayer = true;
 
-static std::wstring OffLeft(); static void ScreenOffRequest(); static void PartyStart();
+static void ScreenOffNow(); static void PartyStart();
 static bool IsClockScreen(const RECT& rc); static void PaintClock(HWND h, HDC dc);
 static int g_dpi = 96;
 static float g_scale = 1.f;
@@ -367,8 +365,6 @@ static void LoadSettings() {
     std::wstring dir = std::wstring(p) + L"\\Knob";
     CreateDirectoryW(dir.c_str(), nullptr);
     g_iniPath = dir + L"\\settings.ini";
-    if (GetFileAttributesW(g_iniPath.c_str()) == INVALID_FILE_ATTRIBUTES)   // first run as Knob: bring over LiteMix settings
-        CopyFileW((std::wstring(p) + L"\\LiteMix\\settings.ini").c_str(), g_iniPath.c_str(), TRUE);
     std::vector<wchar_t> buf(32768);
     GetPrivateProfileStringW(L"main", L"mirror", L"", buf.data(), (DWORD)buf.size(), g_iniPath.c_str());
     std::wstring s = buf.data(), cur;
@@ -389,17 +385,17 @@ static void LoadSettings() {
     {
         auto gi = [&](const wchar_t* k, int d, int lo, int hi) { return std::max(lo, std::min(hi, (int)GetPrivateProfileIntW(L"main", k, d, g_iniPath.c_str()))); };
         auto gs = [&](const wchar_t* k) { wchar_t b[256] = {}; GetPrivateProfileStringW(L"main", k, L"", b, 256, g_iniPath.c_str()); return std::wstring(b); };
-        { int od = gi(L"offdelay2", -1, -1, 6); if (od < 0) { int old = gi(L"offdelay", 0, 0, 4); static const int mapOld[5] = {0, 3, 4, 5, 6}; od = mapOld[old]; } g_offDelay = od; } g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
-        g_ckStyle = gi(L"ckstyle", 0, 0, 3); { int v = gi(L"cksz", -1, -1, 100); g_ckSize = v >= 0 ? v : gi(L"cksize", 1, 0, 2) * 50; } if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx10", gi(L"pipfx", 50, 0, 100) * 10, 0, 1000) / 10.f; g_pipFY = gi(L"pipfy10", gi(L"pipfy", 20, 0, 100) * 10, 0, 1000) / 10.f; g_pipRound = gi(L"piprnd", 20, 0, 50);
+        g_offDelay = gi(L"offdelay2", 0, 0, 6); g_offClock = gi(L"offclock", 0, 0, 1); g_offFull = gi(L"offfull", 0, 0, 1); g_clockScr = gs(L"clockscr");
+        g_ckStyle = gi(L"ckstyle", 0, 0, 3); g_ckSize = gi(L"cksz", 50, 0, 100); if (g_ckStyle == 2) { g_ckStyle = 0; g_ckSize = 0; } g_npPos = gi(L"nppos", 7, 0, 9); g_pipPos = gi(L"pippos", 0, 0, 3); g_pipFX = gi(L"pipfx10", gi(L"pipfx", 50, 0, 100) * 10, 0, 1000) / 10.f; g_pipFY = gi(L"pipfy10", gi(L"pipfy", 20, 0, 100) * 10, 0, 1000) / 10.f; g_pipRound = gi(L"piprnd", 20, 0, 50);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); int zt = gi(kt, -1, -1, 4000); g_picZ[q] = zt >= 250 ? zt / 10.f : (float)gi(kz, 100, 25, 400); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); g_picX[q] = gi(mx, -9999, -9999, 1000); g_picY[q] = gi(my, -9999, -9999, 1000); if (g_picX[q] == -9999) g_picX[q] = gi(kx, 0, -100, 100) * 10; if (g_picY[q] == -9999) g_picY[q] = gi(ky, 0, -100, 100) * 10; } }   // the old "Small" style is Light at the small size
-        { int v = gi(L"ckbr", -1, -1, 100); g_ckBright = v >= 0 ? v : gi(L"ckbright", 0, 0, 2) * 50; } g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
+        g_ckBright = gi(L"ckbr", 0, 0, 100); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
-        g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); { int pb = gi(L"picbri", -1, -1, 100); g_picDim = pb >= 0 ? pb : (int[]){13, 31, 60}[gi(L"picdim", 1, 0, 2)]; } g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
-        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old = gi(L"partylook", 0, 0, 3); old = old == 1 ? 0 : old > 1 ? old - 1 : 0; int old2 = gi(L"partylook2", old, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_fVisCover = gi(L"fviscover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
+        g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
+        g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_fVisCover = gi(L"fviscover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
-        { int og = gi(L"fglow", 1, 0, 5); og = og == 3 ? 1 : og > 3 ? og - 1 : og; int g2 = gi(L"fglow2", og, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
+        { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -491,7 +487,7 @@ static void SaveSettingsImpl() {
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"fviscover", g_fVisCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
-        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"coveronline", g_coverOnline);
+        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
@@ -541,8 +537,7 @@ static void SaveSettingsImpl() {
 static const wchar_t* RUNKEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static bool StartupEnabled() {
     HKEY k; if (RegOpenKeyExW(HKEY_CURRENT_USER, RUNKEY, 0, KEY_READ, &k)) return false;
-    bool r = RegQueryValueExW(k, APP_NAME, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS ||
-             RegQueryValueExW(k, L"LiteMix", nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+    bool r = RegQueryValueExW(k, APP_NAME, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     RegCloseKey(k); return r;
 }
 static void SetStartup(bool on, const wchar_t* exePath = nullptr) {
@@ -553,7 +548,6 @@ static void SetStartup(bool on, const wchar_t* exePath = nullptr) {
         std::wstring v = L"\"" + std::wstring(exe) + L"\"";
         RegSetValueExW(k, APP_NAME, 0, REG_SZ, (const BYTE*)v.c_str(), (DWORD)((v.size() + 1) * sizeof(wchar_t)));
     } else RegDeleteValueW(k, APP_NAME);
-    RegDeleteValueW(k, L"LiteMix");
     RegCloseKey(k);
 }
 static void ApplyKeepAwake() {
@@ -2742,9 +2736,8 @@ static RectF DdcYes(const El& e) { return RectF(e.r.X + S(42), e.r.Y + S(33), S(
 static RectF DdcNo(const El& e) { return RectF(e.r.X + S(98), e.r.Y + S(33), S(48), S(22)); }
 static RectF OffDup(const El& e) { float w = S(18) + MeasureW(L"Duplicate", g_fSmall); RectF x = OffExt(e); return RectF(x.X - S(6) - w, e.r.Y + S(2), w, S(30)); }
 static RectF DTopParty(const El& e) { float w = S(12) + S(14) + S(6) + MeasureW(L"Party", g_fSmall) + S(12); return RectF(e.r.X + e.r.Width - S(10) - w, e.r.Y, w, S(32)); }
-static RectF DTopOff(const El& e) {   // "Turn off", or the countdown with a × to cancel it
-    std::wstring t = g_offAt ? OffLeft() : L"Turn off";
-    float w = S(12) + S(14) + S(6) + MeasureW(t.c_str(), g_fSmall) + (g_offAt ? S(16) : 0) + S(12);
+static RectF DTopOff(const El& e) {   // "Turn off"
+    float w = S(12) + S(14) + S(6) + MeasureW(L"Turn off", g_fSmall) + S(12);
     RectF p = DTopParty(e); return RectF(p.X - S(8) - w, e.r.Y, w, S(32));
 }
 static RectF DTopProfile(const El& e) { RectF o = DTopOff(e); return RectF(e.r.X + S(10), e.r.Y, o.X - S(8) - e.r.X - S(10), S(32)); }
@@ -3700,15 +3693,8 @@ static void DrawEl(Graphics& g, int index) {
         Icon(g, "chevron", S(14), T.t1, pb.X + pb.Width - S(19), pb.Y + pb.Height / 2, open ? 180.f : 0.f);
         bool ho = hovEl && g_hover.h == H_SCREENOFF, hp = hovEl && g_hover.h == H_PARTY;
         FillRound(g, ho ? T.subtle3 : T.subtle2, ob, S(8));
-        if (g_offAt) {   // counting down: click to cancel
-            Icon(g, "timer", S(14), T.accent, ob.X + S(12) + S(7), ob.Y + ob.Height / 2);
-            std::wstring t = OffLeft();
-            PillText(g, t.c_str(), g_fSmall600, T.accent, RectF(ob.X + S(32), ob.Y, ob.Width - S(32) - S(20), ob.Height));
-            Icon(g, "exit", S(9), ho ? T.t1 : T.t3, ob.X + ob.Width - S(12) - S(5), ob.Y + ob.Height / 2);
-        } else {
-            Icon(g, "power", S(14), ho ? T.t1 : T.t2, ob.X + S(12) + S(7), ob.Y + ob.Height / 2);
-            PillText(g, L"Turn off", g_fSmall, ho ? T.t1 : T.t2, RectF(ob.X + S(32), ob.Y, ob.Width - S(32), ob.Height));
-        }
+        Icon(g, "power", S(14), ho ? T.t1 : T.t2, ob.X + S(12) + S(7), ob.Y + ob.Height / 2);
+        PillText(g, L"Turn off", g_fSmall, ho ? T.t1 : T.t2, RectF(ob.X + S(32), ob.Y, ob.Width - S(32), ob.Height));
         RectF pr = DTopParty(e);
         FillRound(g, hp ? T.subtle3 : T.subtle2, pr, S(8));
         Icon(g, "wave", S(14), hp ? T.t1 : T.t2, pr.X + S(12) + S(7), pr.Y + pr.Height / 2);
@@ -4367,7 +4353,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
     }
     case HK_SWITCHTO: for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].name == param || OutLabel(g_out[i]) == param) { SwitchOutput(i); break; } break;
     case HK_APPLYPROF: for (int i = 0; i < (int)g_prof.size(); i++) if (g_prof[i].name == param && !g_prof[i].v.empty()) { ApplyProfile(i); break; } break;
-    case HK_SCREENOFF: ScreenOffRequest(); break;
+    case HK_SCREENOFF: ScreenOffNow(); break;
     case HK_PARTY: HideFlyout(); PartyStart(); break;
     case HK_SYNC: StartAutoSync(); break;
     }
@@ -5667,7 +5653,7 @@ static Gdiplus::Bitmap* MediaIcon(const std::wstring& aumid) {
 }
 static void HueRot(float r, float g, float b, float deg, float& orr, float& og, float& ob);
 static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1) {   // the cover glow behind the media flyout; a scales it (the island's pill shows less)
-    bool lt = !T.dark; Color c = PopAcc();
+    bool lt = !T.dark;
     switch (g_fGlow) {
     case 1: DrawFaded(g, g_glowRise, RectF(-0.2f * W, 0.3f * H, 1.4f * W, 1.1f * H), (lt ? .5f : .62f) * a); break;   // rising glow
     case 2: DrawFaded(g, g_glowFull, RectF(-0.15f * W, -0.3f * H, 1.3f * W, 1.6f * H), (lt ? .38f : .45f) * a); break;   // blurred cover
@@ -5696,13 +5682,6 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
             return Color(al, (BYTE)std::min(255.f, r / mx * 255), (BYTE)std::min(255.f, g2 / mx * 255), (BYTE)std::min(255.f, b / mx * 255));
         };
         const float k0 = (lt ? .75f : 1.f) * barsA;
-        auto fillAcross = [&](GraphicsPath& gp, float alpha) {   // the colours across, fading out at both ends into the flyout's edges
-            LinearGradientBrush lb(PointF(0, 0), PointF(W, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
-            Color cs[7]; REAL pos[7] = {0.f, .1f, .3f, .5f, .7f, .9f, 1.f};
-            for (int q = 0; q < 7; q++) cs[q] = palC(pos[q], (BYTE)(255 * alpha * (q == 0 || q == 6 ? 0.f : 1.f)));
-            lb.SetInterpolationColors(cs, pos, 7);
-            g.FillPath(&lb, &gp);
-        };
         // quieter: drawn at half size, softened a little and scaled back up (a soft edge, not a hard one), and dimmer: activity on a plain
         // background, noticeable but in the background
         const int lw2 = std::max(8, (int)(W / 2)), lh2 = std::max(8, (int)(H / 2));
@@ -6811,7 +6790,6 @@ static void PartyFrameGpu() {   // the same looks at the screen's own resolution
     const float dt = q0.QuadPart ? std::max(0.001f, std::min(0.05f, (float)(q.QuadPart - q0.QuadPart) / (float)fq.QuadPart)) : 1 / 60.f; q0 = q;   // the real time since the last frame
     g_pTime += dt; const float t = g_pTime;
     g_palParty = true; struct PalReset { ~PalReset() { g_palParty = false; } } palReset;   // PalAt follows the Party's own colour switch for this frame
-    Color a = PopAcc(); const float ar = a.GetR() / 255.f, ag = a.GetG() / 255.f, ab = a.GetB() / 255.f;
     PartyInfoBitmap();
     float sigma = 0; ID2D1PathGeometry* line = nullptr; ID2D1LinearGradientBrush* gradBr = nullptr;
     dc->SetTarget(g_pmid); dc->BeginDraw(); dc->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -7238,9 +7216,7 @@ static void PartyStart() {
 }
 
 // ---------------------------------------------------------------- Turn off displays: the timer, and the clock on the black screen
-static void ScreenOffNow() { g_offAt = 0; KillTimer(g_hwnd, TIMER_OFFAT); HideFlyout(); SetTimer(g_hwnd, TIMER_SCREENOFF, 500, nullptr); }   // after the click settles
-static void ScreenOffRequest() { ScreenOffNow(); }   // the button or the shortcut: right away. (Settings can also switch them off by themselves after no activity)
-static std::wstring OffLeft() { int s = g_offAt ? std::max(0, (int)(g_offAt - GetTickCount()) / 1000) : 0; wchar_t b[24]; swprintf(b, 24, L"Off in %d:%02d", s / 60, s % 60); return b; }
+static void ScreenOffNow() { KillTimer(g_hwnd, TIMER_OFFAT); HideFlyout(); SetTimer(g_hwnd, TIMER_SCREENOFF, 500, nullptr); }   // after the click settles
 static bool IsClockScreen(const RECT& rc) {   // does this screen show the clock on the black screen?
     if (!g_offClock) return false;
     if (g_clockScr == L"*") return true;
@@ -7448,12 +7424,10 @@ static void DrawClockScene(Graphics& g, int w, int hh, LONG_PTR seed, bool previ
                 RectF m1, m2; { StringFormat mf; mf.SetFormatFlags(StringFormatFlagsNoWrap); g.MeasureString(nt.c_str(), -1, &f1, PointF(0, 0), &mf, &m1); g.MeasureString(na.c_str(), -1, &f2, PointF(0, 0), &mf, &m2); }
                 bool hasCv = cv || preview; float tw2 = std::min(tmax, std::max(m1.Width, m2.Width) + 2.f), lead = hasCv ? cs + gap : 0.f, bwid = lead + tw2;
                 int np = std::max(0, std::min(9, g_npPos)); if (np == 9) { int c[4] = {5, 6, 7, 8}, n = 0, ok[4]; for (int q = 0; q < 4; q++) if (g_ckDrift || c[q] != gp) ok[n++] = c[q]; np = ok[(seed / 7) % n]; }   // hops between the corners, not the one the clock is in
-                bool roam = false;
                 static const float nx[9] = {1.f, 1.f, 1.f, 0.f, 2.f, 0.f, 2.f, 0.f, 2.f}, ny[9] = {1.f, 0.f, 2.f, 1.f, 1.f, 0.f, 0.f, 2.f, 2.f};   // 0 start, 1 middle, 2 end
                 float x = nx[np] == 0 ? w * 0.03f : nx[np] == 1 ? (w - bwid) / 2 : w * 0.97f - bwid, y = ny[np] == 0 ? hh * 0.04f : ny[np] == 1 ? (hh - cs) / 2 : hh * 0.96f - cs;
                 x += psx; y += psy;
                 if (np == 0 && gp == 0) { x = cxm - bwid / 2; y = std::min(hh * 0.96f - cs, (g_ckDate ? inkB + small * 0.85f + small * 1.6f : inkB) + hh * 0.05f); }   // centre, with the clock in the centre too: what's playing sits centred below the clock and its date
-                if (roam) { x = w * 0.03f + ((seed % 97) / 96.f) * (w * 0.94f - bwid); y = hh * 0.04f + (((seed / 97) % 97) / 96.f) * (hh * 0.92f - cs); }
                 if (cv) { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); GraphicsState gs0 = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); DrawDimmed(g, cv, RectF(x, y, cs, cs), std::min(1.f, lev + 0.1f)); g.Restore(gs0); }
                 
                 else if (preview) { GraphicsPath cp; AddRound(cp, RectF(x, y, cs, cs), cs * 0.14f); SolidBrush sb(tone(0.35f)); g.FillPath(&sb, &cp); }
@@ -7877,109 +7851,6 @@ static void OpenColourPicker() {   // the app's own colour picker: drag in the s
     ShowWindow(g_cp, SW_SHOW); SetForegroundWindow(g_cp);
 }
 static void PvRender();
-static HWND g_pe = nullptr; static int g_peSlot = 0, g_peDrag = 0; static POINT g_peLast;   // the picture editor: which picture, what is being dragged
-static void PeLayout(RectF& fr, RectF& zs, RectF& rs, RectF& hint, RectF& reset, RectF& done, int& W, int& H) {
-    W = (int)lroundf(S(300)); float pad = S(16), y = S(46);
-    float sw = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN));
-    float fw, fh; if (g_peSlot == 0) { fw = W - 2 * pad; fh = fw * sh / sw; } else { fh = S(176); fw = fh; }
-    fr = RectF((W - fw) / 2, y, fw, fh); y += fh + S(14);
-    zs = RectF(pad, y, W - 2 * pad, S(30)); y += S(34);
-    if (g_peSlot == 1) { rs = RectF(pad, y, W - 2 * pad, S(30)); y += S(34); } else rs = RectF();
-    hint = RectF(pad, y, W - 2 * pad, S(18)); y += S(26);
-    reset = RectF(pad, y, S(80), S(30)); done = RectF(W - pad - S(80), y, S(80), S(30)); y += S(30) + S(16);
-    H = (int)lroundf(y);
-}
-static RectF PeSlider(const RectF& row) { return RectF(row.X + S(80), row.Y + S(3), row.Width - S(80) - S(54), S(24)); }
-static bool g_pePend = false;
-static void PeChanged(HWND h) {   // the editor redraws at once; the screens behind it follow a few times a second, and the file is saved when the drag ends
-    InvalidateRect(h, nullptr, FALSE);
-    if (!g_pePend) { g_pePend = true; SetTimer(h, 1, 200, nullptr); }
-}
-static void PePaint(HWND h, HDC dc) {
-    RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H);
-    Bitmap bmp(W, H, PixelFormat32bppPARGB); Graphics g(&bmp);
-    g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAlias);
-    g.Clear(T.dark ? Color(255, 38, 38, 40) : Color(255, 250, 250, 250));
-    Font fH(g_famSemi, S(14.f), FontStyleRegular, UnitPixel);
-    Text(g, g_peSlot ? L"Edit PiP" : L"Edit background", &fH, T.t1, RectF(S(16), S(12), W - S(32), S(24)));
-    float rad = g_peSlot ? fr.Width * g_pipRound / 100.f : S(6);
-    GraphicsPath cp; AddRound(cp, fr, rad);
-    { SolidBrush fb(T.subtle2); g.FillPath(&fb, &cp); }
-    if (Gdiplus::Bitmap* pic = ClockPicLow(g_peSlot)) {
-        GraphicsState gs = g.Save(); g.SetClip(&cp); g.SetInterpolationMode(InterpolationModeBilinear);
-        RectF d = PicDest(g_peSlot, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f); g.DrawImage(pic, d.X, d.Y, d.Width, d.Height); g.Restore(gs);
-    }
-    { Pen op(T.subtle3, 1.f); g.DrawPath(&op, &cp); }
-    auto row = [&](const RectF& r, const wchar_t* label, float v, const wchar_t* val, int dragId) {
-        Text(g, label, g_fName, T.t1, RectF(r.X, r.Y, S(76), r.Height));
-        DrawSlider(g, PeSlider(r), v, false, g_peDrag == dragId ? 2 : 0, true);
-        Text(g, val, g_f11, T.t2, RectF(r.X + r.Width - S(50), r.Y, S(50), r.Height), StringAlignmentFar);
-    };
-    wchar_t vb[24]; swprintf(vb, 24, L"%.1f×", g_picZ[g_peSlot] / 100.f);
-    row(zs, L"Zoom", (g_picZ[g_peSlot] - 100) / 300.f, vb, 2);
-    if (g_peSlot == 1) { swprintf(vb, 24, L"%d%%", g_pipRound * 2); row(rs, L"Corners", g_pipRound / 50.f, vb, 3); }
-    Text(g, L"Drag the picture to move it, scroll to zoom", g_f11, T.t3, hint);
-    POINT pt; GetCursorPos(&pt); ScreenToClient(h, &pt);
-    auto btn = [&](const RectF& r, const wchar_t* t) { bool hot = pt.x >= r.X && pt.x < r.X + r.Width && pt.y >= r.Y && pt.y < r.Y + r.Height; FillRound(g, hot ? T.subtle3 : T.subtle2, r, S(6)); Text(g, t, g_fName, T.t1, r, StringAlignmentCenter); };
-    btn(reset, L"Reset"); btn(done, L"Done");
-    Graphics wg(dc); wg.DrawImage(&bmp, 0, 0);
-}
-static void PeDrag(HWND h, int x, int y) {
-    RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H); int sl = g_peSlot;
-    if (g_peDrag == 1) {
-        Gdiplus::Bitmap* pic = ClockPicLow(sl); if (!pic) return;
-        RectF d = PicDest(sl, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-        (void)d; g_picX[sl] = std::max(-1000.f, std::min(1000.f, g_picX[sl] + ((x - g_peLast.x) / std::max(1.f, fr.Width) * 1000.f)));
-        g_picY[sl] = std::max(-1000.f, std::min(1000.f, g_picY[sl] + ((y - g_peLast.y) / std::max(1.f, fr.Height) * 1000.f)));
-        g_peLast.x = x; g_peLast.y = y;
-    } else if (g_peDrag == 2) { RectF s2 = PeSlider(zs); g_picZ[sl] = 100.f + 5 * (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 60); }
-    else if (g_peDrag == 3) { RectF s2 = PeSlider(rs); g_pipRound = (int)lroundf(std::max(0.f, std::min(1.f, (x - s2.X) / s2.Width)) * 50); }
-    PeChanged(h);
-}
-static LRESULT CALLBACK PeProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-    case WM_ERASEBKGND: return 1;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); PePaint(h, dc); EndPaint(h, &ps); return 0; }
-    case WM_LBUTTONDOWN: {
-        int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-        RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H);
-        auto in = [&](const RectF& r, float pd = 0) { return x >= r.X - pd && x < r.X + r.Width + pd && y >= r.Y - pd && y < r.Y + r.Height + pd; };
-        if (in(done)) { DestroyWindow(h); return 0; }
-        if (in(reset)) { g_picZ[g_peSlot] = 100; g_picX[g_peSlot] = g_picY[g_peSlot] = 0; if (g_peSlot == 1) g_pipRound = 20; PeChanged(h); return 0; }
-        if (in(fr)) g_peDrag = 1; else if (in(zs, S(4))) g_peDrag = 2; else if (g_peSlot == 1 && in(rs, S(4))) g_peDrag = 3;
-        if (g_peDrag) { g_peLast.x = x; g_peLast.y = y; SetCapture(h); PeDrag(h, x, y); }
-        return 0;
-    }
-    case WM_MOUSEMOVE: if (g_peDrag) PeDrag(h, (short)LOWORD(lp), (short)HIWORD(lp)); else InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_TIMER:
-        KillTimer(h, 1); g_pePend = false;
-        if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
-        if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE);
-        if (g_pvPanel) PvRender();
-        return 0;
-    case WM_LBUTTONUP: if (g_peDrag) { g_peDrag = 0; ReleaseCapture(); SaveSettings(); InvalidateRect(h, nullptr, FALSE); } return 0;
-    case WM_MOUSEWHEEL: { int dl = GET_WHEEL_DELTA_WPARAM(wp) / 120; g_picZ[g_peSlot] = std::max(100.f, std::min(400.f, g_picZ[g_peSlot] + dl * 10)); PeChanged(h); return 0; }
-    case WM_ACTIVATE: if (LOWORD(wp) == WA_INACTIVE && !g_peDrag) DestroyWindow(h); return 0;
-    case WM_KEYDOWN: if (wp == VK_ESCAPE || wp == VK_RETURN) { DestroyWindow(h); return 0; } break;
-    case WM_DESTROY: if (g_pe == h) g_pe = nullptr; KillTimer(h, 1); g_pePend = false; SaveSettings(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); if (g_set && IsWindow(g_set)) InvalidateRect(g_set, nullptr, FALSE); if (g_pvPanel) PvRender(); return 0;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
-}
-static void OpenPicEditor(int slot) {   // zoom and move a picture inside its frame; the PiP also gets its corner roundness
-    if (g_pe) { DestroyWindow(g_pe); g_pe = nullptr; }
-    if (!ClockPic(slot)) return;
-    static bool reg = false;
-    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = PeProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobPicEdit"; wc.hCursor = LoadCursor(nullptr, IDC_SIZEALL); RegisterClassW(&wc); reg = true; }
-    g_peSlot = slot; g_peDrag = 0;
-    RectF fr, zs, rs, hint, reset, done; int W, H; PeLayout(fr, zs, rs, hint, reset, done, W, H);
-    POINT pt; GetCursorPos(&pt); HMONITOR hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
-    int x = std::max<int>(mi.rcWork.left, std::min<int>(pt.x - W / 2, mi.rcWork.right - W)), y = std::max<int>(mi.rcWork.top, std::min<int>(pt.y - H / 2, mi.rcWork.bottom - H));
-    g_pe = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"KnobPicEdit", L"", WS_POPUP, x, y, W, H, nullptr, nullptr, g_inst, nullptr);
-    if (!g_pe) return;
-    DWORD pref = 2; DwmSetWindowAttribute(g_pe, 33, &pref, sizeof(pref));
-    BOOL dark = T.dark; DwmSetWindowAttribute(g_pe, 20, &dark, sizeof(dark));
-    ShowWindow(g_pe, SW_SHOW); SetForegroundWindow(g_pe);
-}
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
     if (id == 40) g_ckStack = k; else if (id == 52) g_ckWt = std::max(0, std::min(5, k)); else if (id == 53) { auto& fl = CkFonts(); if (k >= 0 && k < (int)fl.size()) g_ckFont = fl[k]; } else if (id == 41) g_ckSize = k; else if (id == 42) g_ckBright = k; else if (id == 43) { g_ckColour = k; if (k == 8) OpenColourPicker(); } else if (id == 44) g_ckHour = k + 1;
     else if (id == 46) { if (k >= 9) g_ckDrift = 1; else { g_ckDrift = 0; g_ckPos = k; } }
@@ -8581,7 +8452,7 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_PVIEW, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FLYCHIP };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FLYCHIP };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
@@ -8601,7 +8472,6 @@ static WNDPROC g_editProc;
 static HFONT g_editFont;
 static HBRUSH g_editBrush;
 static int g_setPage = SP_GENERAL, g_editProfile = -1, g_sDragDelay = -1, g_sDragColor = 0;   // 1 hue, 2 intensity
-static bool g_sDragPv = false; static float g_sPvLX = 0, g_sPvLY = 0; static RectF g_sPvRect;   // dragging the small preview moves the background; the wheel zooms it
 static int g_sDragStep = 0;   // the size or brightness slider being dragged (its card id)
 static bool g_sDragPic = false;   // the picture brightness slider being dragged
 static int g_sDragNl = -1;   // night light strength slider being dragged (screen index)
@@ -8667,7 +8537,6 @@ static int RtLineAt(float x, float y) {   // the line under the mouse, if any
     return -1;
 }
 
-static bool g_setGlass = false;   // Settings window uses the Glass style too
 // The title bar is painted by Windows, so it is faded by hand: its colour follows the same curve as the window body.
 static COLORREF g_capCur = 0xFFFFFFFF, g_capFrom = 0, g_capTo = 0;   // 0xFFFFFFFF: not set yet
 static bool g_capAnim = false, g_capDarkDone = true; static BOOL g_capDark = FALSE;
@@ -8687,11 +8556,10 @@ static void CaptionStep(float t) {   // after each Settings frame: t is the fade
 }
 static void ApplySettingsStyle() {
     if (!g_set) return;
-    g_setGlass = false;   // Settings always uses the solid look; Glass is for the panel only
     BOOL dark = g_setTheme.dark;
-    int backdrop = g_setGlass ? 3 : 1;   // acrylic behind the whole window (title bar included), or none
+    int backdrop = 1;   // Settings always uses the solid look (no acrylic); Glass is for the panel only
     DwmSetWindowAttribute(g_set, 38, &backdrop, sizeof(backdrop));
-    MARGINS m = g_setGlass ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
+    MARGINS m = {0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(g_set, &m);
     // solid: paint the title bar the same colour as the window body
     COLORREF cap = g_setTheme.dark ? RGB(32, 32, 32) : RGB(243, 243, 243);
@@ -8847,7 +8715,7 @@ static void PaintSettings(HDC hdc) {
     HDC mdc = CreateCompatibleDC(hdc);
     HGDIOBJ old = SelectObject(mdc, dib);
     RectF editRect;
-    g_sItems.clear(); g_sPvRect = RectF();
+    g_sItems.clear();
     {
         Bitmap canvas(g_setW, g_setH, g_setW * 4, PixelFormat32bppPARGB, (BYTE*)bits);
         Graphics g(&canvas);
@@ -9334,7 +9202,7 @@ static void PaintSettings(HDC hdc) {
                 x0 = ox; cw = colW;   // left: the clock screen
                 colHead(L"Clock screen", L"What your screens show when they're off.", {});
                 {   // its picture, as it looks now; Edit on it (the whole picture opens the editor too)
-                    g_sPvRect = RectF(); top(0);
+                    top(0);
                     float pwid = std::floor(cw), sw0 = (float)std::max(800, GetSystemMetrics(SM_CXSCREEN)), sh0 = (float)std::max(450, GetSystemMetrics(SM_CYSCREEN)), ph = std::floor(pwid * sh0 / sw0);
                     RectF pr(x0, y, pwid, ph);
                     add(SK_BUTTON, 42, pr);
@@ -9645,13 +9513,6 @@ static void SettingsPicAt(float x) {
         return;
     }
 }
-static void SettingsPvDrag(float x, float y) {
-    Gdiplus::Bitmap* pic = ClockPicLow(0); if (!pic || g_sPvRect.Width <= 0) return;
-    RectF fr(0, 0, g_sPvRect.Width, g_sPvRect.Height), d = PicDest(0, (float)pic->GetWidth(), (float)pic->GetHeight(), fr, 1.f);
-    (void)d; g_picX[0] = std::max(-1000.f, std::min(1000.f, g_picX[0] + ((x - g_sPvLX) / std::max(1.f, fr.Width) * 1000.f)));
-    g_picY[0] = std::max(-1000.f, std::min(1000.f, g_picY[0] + ((y - g_sPvLY) / std::max(1.f, fr.Height) * 1000.f)));
-    g_sPvLX = x; g_sPvLY = y; if (g_set) InvalidateRect(g_set, nullptr, FALSE);
-}
 static void SettingsStepAt(float x) {   // size and brightness: the slider snaps to its stops
     for (auto& it : g_sItems) if (it.kind == SK_STEPSL && it.id == g_sDragStep) {
         float x0 = it.r.X + S(14), wd = it.r.Width - S(28);
@@ -9710,7 +9571,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_sDragNl >= 0) { SettingsNlAt(x); return 0; }
         if (g_sDragPic) { SettingsPicAt(x); return 0; }
         if (g_sDragStep) { SettingsStepAt(x); return 0; }
-        if (g_sDragPv) { SettingsPvDrag(x, y); return 0; }
         if (g_arrDrag) {   // the other screen follows the mouse, snapping to the main screen's nearest side
             float cx = g_arrGrabC.X + (x - g_arrGrab.X), cy = g_arrGrabC.Y + (y - g_arrGrab.Y);
             float mx = (cx - (g_arrRMain.X + g_arrRMain.Width / 2)) / g_arrScale, my = (cy - (g_arrRMain.Y + g_arrRMain.Height / 2)) / g_arrScale;
@@ -9832,7 +9692,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 42) g_picFull = !g_picFull;
             else if (it.id == 43) g_picSmall = !g_picSmall;
             else if (it.id == 44) g_ckDrift = g_ckDrift ? 0 : 1;
-            else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 47) g_coverOnline = !g_coverOnline;
+            else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog;
             SaveSettings();
             break;
         case SK_LINK:
@@ -9914,7 +9774,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case SK_NLSL: g_sDragNl = it.id; SetCapture(h); SettingsNlAt(x); return 0;
         case SK_PICSL: g_sDragPic = true; SetCapture(h); SettingsPicAt(x); return 0;
         case SK_STEPSL: g_sDragStep = it.id; SetCapture(h); SettingsStepAt(x); return 0;
-        case SK_PVIEW: g_sDragPv = true; g_sPvLX = x; g_sPvLY = y; SetCapture(h); return 0;
         case SK_ARR: {   // pick up the other screen
             g_arrDrag = true; g_arrGrab = PointF(x, y);
             g_arrGrabC = PointF(g_arrROther.X + g_arrROther.Width / 2, g_arrROther.Y + g_arrROther.Height / 2);
@@ -9955,7 +9814,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_sDragNl >= 0) { g_sDragNl = -1; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragPic) { g_sDragPic = false; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragStep) { g_sDragStep = 0; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
-        if (g_sDragPv) { g_sDragPv = false; ReleaseCapture(); SaveSettings(); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
         if (g_arrDrag) { g_arrDrag = false; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); }
         return 0;
     case WM_MOUSEWHEEL:
@@ -9966,13 +9824,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 InvalidateRect(h, nullptr, FALSE);
             }
             return 0;
-        }
-        {   // over the preview with a background set, the wheel zooms the background instead of scrolling the page
-            POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}; ScreenToClient(h, &pt);
-            if (g_sPvRect.Width > 0 && g_sPvRect.Contains((float)pt.x, (float)pt.y)) {
-                g_picZ[0] = std::max(100.f, std::min(400.f, g_picZ[0] + GET_WHEEL_DELTA_WPARAM(wp) / 120 * 10));
-                SaveSettings(); SettingsChanged(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); return 0;
-            }
         }
         SetPageScroll(g_setScroll - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(60));
         InvalidateRect(h, nullptr, FALSE);
@@ -10479,7 +10330,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_OFFEXT: case H_OFFDUP:
             if (!g_mons.empty()) { HideFlyout(); SetDisplayMode(0, ht.h == H_OFFEXT ? -1 : -3); CountScreens(); BrightRequest(true, false); }
             return 0;
-        case H_SCREENOFF: ScreenOffRequest(); return 0;   // right away, or the timer set in Settings (a click while counting cancels)
+        case H_SCREENOFF: ScreenOffNow(); return 0;   // right away
         case H_PARTY: HideFlyout(); PartyStart(); return 0;
         case H_TAB: SetTab(ht.idx); return 0;
         case H_MICALL: MicToggleMute(); break;
@@ -10550,16 +10401,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Layout();
         Hit ht = HitTest((float)pt.x, (float)pt.y);
         DWORD now = GetTickCount();
-        bool sliderWheel = false;   // the wheel only scrolls; sliders change by dragging or with shortcuts
-        (void)ht;
-        if (sliderWheel) {
-            El e = g_els[ht.el];
-            SetElValue(e, ElValue(e) + (delta > 0 ? 0.02f : -0.02f) * (std::abs(delta) / 120.f));
-        } else {
-            g_scroll[SI()] -= delta / 120.f * S(56);
-            ClampScroll();
-            g_hoverSince = now;
-        }
+        (void)ht;   // the wheel only scrolls; sliders change by dragging or with shortcuts
+        g_scroll[SI()] -= delta / 120.f * S(56);
+        ClampScroll();
+        g_hoverSince = now;
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     }
@@ -10793,7 +10638,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     InitializeCriticalSection(&g_bcs);
     LoadSettings();
     RunFlagStart();
-    if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy (and drop the old LiteMix entry)
+    if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy 
     LoadTheme();
     {   // first lines of every run: which Knob, which Windows
         typedef LONG (WINAPI* RtlGetVer)(OSVERSIONINFOW*); OSVERSIONINFOW ov = {sizeof(ov)};
