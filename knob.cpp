@@ -60,13 +60,13 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.110"
+#define APP_VERSION L"1.44.111"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -228,6 +228,7 @@ struct Endpoint {
     int kind = DK_SPEAKER, icon = DI_SPEAKER;
     bool bt = false;
     int battery = -1;   // Bluetooth devices that report it, percent
+    std::wstring cont;  // Bluetooth devices: the physical device's container id (its music and calls outputs share it)
     bool isDefault = false;
     IAudioEndpointVolume* vol = nullptr;
     float level = 0;
@@ -659,8 +660,9 @@ static const PROPERTYKEY PK_ContainerId = {{0x8c7ed206, 0x3f8a, 0x4827, {0xb3, 0
 static std::set<std::wstring> g_btContainers;
 static std::map<std::wstring, int> g_btBattery;   // container -> battery percent, for Bluetooth devices that report it
 static std::wstring GuidKey(const GUID& g) { wchar_t b[64]; swprintf(b, 64, L"%08lx-%04x-%04x-%02x%02x%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]); return b; }
-static void RefreshBtContainers() {
-    g_btContainers.clear(); g_btBattery.clear();
+static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) {   // only: just re-read these devices' batteries
+    if (!only) { g_btContainers.clear(); g_btBattery.clear(); }
+    else for (auto& k : *only) g_btBattery.erase(k);   // read fresh (each device keeps its highest part's reading)
     static const DEVPROPKEY bk = {{0x104ea319, 0x6ee2, 0x4701, {0xbd, 0x47, 0x8d, 0xdb, 0xf4, 0x25, 0xbb, 0xe5}}, 2};   // Windows keeps a Bluetooth device's battery here
     static const DEVPROPKEY dk = {{0x8c7ed206, 0x3f8a, 0x4827, {0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c}}, 2};
     for (auto en : {L"BTHENUM", L"BTHLEENUM", L"BTHHFENUM", L"BTHLE"}) {
@@ -673,6 +675,7 @@ static void RefreshBtContainers() {
             GUID g{}; DEVPROPTYPE ty = 0; ULONG sz = sizeof(g);
             if (CM_Get_DevNode_PropertyW(di, &dk, &ty, (PBYTE)&g, &sz, 0) == CR_SUCCESS && sz == sizeof(g)) {
                 std::wstring k = GuidKey(g);
+                if (only && !only->count(k)) continue;
                 if (k != L"00000000-0000-0000-ffff-ffffffffffff" && k != L"00000000-0000-0000-0000-000000000000") {   // not the PC itself: the Bluetooth radio lives there, and the built-in speakers too
                     g_btContainers.insert(k);
                     BYTE pct = 0; DEVPROPTYPE bt2 = 0; ULONG bs = sizeof(pct);
@@ -682,13 +685,14 @@ static void RefreshBtContainers() {
         }
     }
 }
-static bool InBtContainer(IPropertyStore* ps, int* battery = nullptr) {
+static bool InBtContainer(IPropertyStore* ps, int* battery = nullptr, std::wstring* cont = nullptr) {
     PROPVARIANT pv; PropVariantInit(&pv); bool r = false; std::wstring key;
     if (SUCCEEDED(ps->GetValue(PK_ContainerId, &pv))) {
         if (pv.vt == VT_CLSID && pv.puuid) key = GuidKey(*pv.puuid);
         else if (pv.vt == VT_LPWSTR && pv.pwszVal) { GUID g; if (SUCCEEDED(CLSIDFromString(pv.pwszVal, &g))) key = GuidKey(g); }
         r = !key.empty() && g_btContainers.count(key) > 0;
         if (r && battery) { auto it = g_btBattery.find(key); if (it != g_btBattery.end()) *battery = it->second; }
+        if (r && cont) *cont = key;
     }
     PropVariantClear(&pv); return r;
 }
@@ -795,10 +799,10 @@ static void LoadEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
         }
         if (e.name.empty()) e.name = L"Audio device";
         e.rawName = e.name; e.rawIface = e.detail;
-        std::wstring hwPath; int batt = -1;
-        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps))) { hwPath = ToLower(PropStr(ps, PK_HwInstance)); if (InBtContainer(ps, &batt)) hwPath += L"|btcontainer"; ps->Release(); ps = nullptr; }
+        std::wstring hwPath, cont; int batt = -1;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps))) { hwPath = ToLower(PropStr(ps, PK_HwInstance)); if (InBtContainer(ps, &batt, &cont)) hwPath += L"|btcontainer"; ps->Release(); ps = nullptr; }
         Classify(e, flow == eCapture, ff, hwPath + L"|" + ConnectedPath(dev));
-        if (e.bt && flow != eCapture) e.battery = batt;
+        if (e.bt && flow != eCapture) { e.battery = batt; e.cont = cont; }
         dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&e.vol);
         e.isDefault = (e.id == defId);
         if (e.vol) { e.vol->GetMasterVolumeLevelScalar(&e.level); e.vol->GetMute(&e.mute); if (g_volCb) e.vol->RegisterControlChangeNotify(g_volCb); }
@@ -4699,7 +4703,7 @@ static void BlackoutStart() {
 static void ClickOutput(int i);
 static std::map<std::wstring, DWORD> g_outArrived;   // when each output last appeared (a default that moved to a device that just connected is Windows' doing, not yours)
 static DWORD g_outPickedT = 0;   // when you last picked a speaker yourself in Knob
-static void PopDevice(const std::wstring& id);
+static void PopDevice(const std::wstring& id, bool warn = false);
 static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play there; gone: go back. The preferred speaker comes first
     std::set<std::wstring> now; for (auto& o : g_out) now.insert(o.id);
     bool card = g_prevOutKnown;   // Knob's first look at start-up switches quietly
@@ -4758,7 +4762,6 @@ static void ClickOutput(int i) {   // a click switches to that speaker alone, li
     if (had) { SaveSettings(); RestartRouter(); }
     UpdateTrayTip();
 }
-static void PopDevice(const std::wstring& id);
 static void SwitchOutput(int i) {   // shortcut "Switch to": that speaker, with the same popup as Next speaker
     if (i < 0 || i >= (int)g_out.size()) return;
     std::wstring id = g_out[i].id;
@@ -5615,7 +5618,7 @@ static int g_popLockKey = 0; static bool g_popLockOn = false; static DWORD g_pop
 static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation clock (high resolution) and the 1 ms timer period it asks for
 static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); return (float)((double)(n.QuadPart - q0) / (double)f.QuadPart); }
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
-static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1;   // the speaker card: what it shows
+static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1; static bool g_popDevWarn = false;   // the speaker card: what it shows (warn: the low-battery card)
 static Canvas g_cvPop;
 static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the cover, very blurred (and faded upwards), built once per cover
 static std::vector<std::pair<int, RectF>> g_popHits;
@@ -6363,7 +6366,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
             float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
             Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-            std::wstring pt = g_popDevBatt >= 0 ? std::to_wstring(g_popDevBatt) + L"%" : L"";
+            std::wstring pt = g_popDevBatt >= 0 ? std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%") : L"";
             float bw = pt.empty() ? 0.f : S(10) + S(17) + S(5) + TextW(g, pt.c_str(), &fSm);
             float nw = std::min(tw - bw, TextW(g, g_popDevName.c_str(), &fLock) + S(2));
             float x0 = tx + (tw - nw - bw) / 2;
@@ -6375,7 +6378,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bwid, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
                 SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bwid + S(1), H / 2 - S(1.8f), S(1.5f), S(3.6f));
                 float fw = std::max(S(1.5f), (bwid - S(3.2f)) * g_popDevBatt / 100.f); FillRound(g, bc, RectF(bx0 + S(1.6f), by0 + S(1.6f), fw, bh - S(3.2f)), S(1));
-                Text(g, pt.c_str(), &fSm, bc, RectF(bx0 + S(17) + S(5), H / 2 - S(9), S(60), S(18)));
+                Text(g, pt.c_str(), &fSm, bc, RectF(bx0 + S(17) + S(5), H / 2 - S(9), S(90), S(18)));
             }
         } else if (g_popKind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
             float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
@@ -6534,6 +6537,7 @@ static void PopHide() {
 }
 static void PopArm() {   // how long it stays: the setting, longer while the mouse is on it; media can stay until closed
     int ms = g_popKind == POP_LOCK || g_popKind == POP_DEV ? std::max(100, std::min(60000, g_lkStayMs)) : std::max(0, std::min(60000, g_fStayMs));   // the small cards share one time
+    if (g_popKind == POP_DEV && g_popDevWarn) ms = std::max(ms, 5000);   // a low battery shouldn't go by unnoticed
     if (!ms && g_popKind != POP_MEDIA) ms = 2000;
     g_popHideAt = ms ? GetTickCount() + ms : 0;
 }
@@ -6588,7 +6592,7 @@ static void PopShow(int kind) {
     else if (kind == POP_NEXT) hh = (int)S(56);
     else if (kind == POP_DEV) {   // the lock-key card's size rules: icon, then the name (and battery) centred
         Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-        float tw = std::min(S(260), MeasureW(g_popDevName.c_str(), &fLock)) + (g_popDevBatt >= 0 ? S(10) + S(17) + S(5) + MeasureW((std::to_wstring(g_popDevBatt) + L"%").c_str(), &fSm) : 0.f);
+        float tw = std::min(S(260), MeasureW(g_popDevName.c_str(), &fLock)) + (g_popDevBatt >= 0 ? S(10) + S(17) + S(5) + MeasureW((std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%")).c_str(), &fSm) : 0.f);
         tw = std::max(S(60), tw) + S(4);
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
@@ -6641,13 +6645,51 @@ static void PopLockKey(int k, bool on) {   // a lock key changed: show the old s
     KLog(L"FLY", L"lock key %d %s", k, on ? L"on" : L"off");
     PopShow(POP_LOCK);
 }
-static void PopDevice(const std::wstring& id) {   // the speaker changed without the panel (a shortcut, headphones in or out): which one plays now
+static void PopDevice(const std::wstring& id, bool warn) {   // the speaker changed without the panel (a shortcut, headphones in or out): which one plays now; warn: its battery is low
     for (auto& o : g_out) if (o.id == id) {
-        g_popDevName = OutLabel(o); g_popDevIcon = o.icon; g_popDevBatt = o.bt ? o.battery : -1;
-        KLog(L"FLY", L"speaker card: %s", g_popDevName.c_str());
+        g_popDevName = OutLabel(o); g_popDevIcon = o.icon; g_popDevBatt = o.bt ? o.battery : -1; g_popDevWarn = warn;
+        KLog(L"FLY", L"%s card: %s", warn ? L"low battery" : L"speaker", g_popDevName.c_str());
         PopShow(POP_DEV);   // already up: new name, new size
         return;
     }
+}
+// Low battery: Bluetooth outputs that report a battery are re-read every few minutes, only while one is connected.
+// One card at 15% or lower; it warns again once the battery is back above 30%, or after the device reconnects.
+static DWORD g_startTick = 0;   // when Knob started (GetTickCount counts from Windows' start)
+static std::set<std::wstring> g_battWarned;   // physical devices (container ids) already warned about
+static bool g_battTimer = false;
+static void BattCheck() {
+    for (auto it = g_battWarned.begin(); it != g_battWarned.end();) {   // gone: it warns again when it comes back
+        bool here = false; for (auto& o : g_out) if (o.bt && o.cont == *it) here = true;
+        it = here ? std::next(it) : g_battWarned.erase(it);
+    }
+    if (GetTickCount() - g_startTick < 10000) return;   // just started: the timer's first look comes after this
+    for (auto& o : g_out) {
+        if (!o.bt || o.cont.empty() || o.battery < 0) continue;
+        if (o.battery > 30) g_battWarned.erase(o.cont);
+        else if (o.battery <= 15 && !g_battWarned.count(o.cont)) {   // its music and calls outputs are one device: one card
+            g_battWarned.insert(o.cont);
+            KLog(L"AUDIO", L"%s battery at %d%%", o.name.c_str(), o.battery);
+            PopDevice(o.id, true);
+            return;   // one card at a time; another device's turn comes on the next look
+        }
+    }
+}
+static void BattWatch(bool starting = false) {   // after the speakers were read: the timer runs only while a Bluetooth output is connected
+    bool any = false; for (auto& o : g_out) if (o.bt && !o.cont.empty()) any = true;
+    if (!any) { if (g_battTimer) KillTimer(g_hwnd, TIMER_BATT); g_battTimer = false; }
+    else if (!g_battTimer || starting) { SetTimer(g_hwnd, TIMER_BATT, starting ? 10000 : 180000, nullptr); g_battTimer = true; }
+    BattCheck();
+}
+static void BattTick() {   // every 3 minutes: re-read only the connected Bluetooth outputs' batteries
+    SetTimer(g_hwnd, TIMER_BATT, 180000, nullptr);
+    std::set<std::wstring> want; for (auto& o : g_out) if (o.bt && !o.cont.empty()) want.insert(o.cont);
+    if (want.empty()) { KillTimer(g_hwnd, TIMER_BATT); g_battTimer = false; return; }
+    RefreshBtContainers(&want);
+    bool changed = false;
+    for (auto& o : g_out) if (o.bt && want.count(o.cont)) { auto it = g_btBattery.find(o.cont); if (it != g_btBattery.end() && it->second != o.battery) { o.battery = it->second; changed = true; } }
+    if (changed) { if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); }
+    BattCheck();
 }
 static void PopClick(int id) {
     MSess* m = MediaCur();
@@ -9455,7 +9497,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r);
             }
-            msCard(2, L"Stay on screen", L"How long the small cards stay (lock keys, mic, speaker), in milliseconds", g_lkStayMs);
+            msCard(2, L"Stay on screen", L"How long the small cards stay (lock keys, mic, speaker), in milliseconds; a low battery stays at least 5 s", g_lkStayMs);
             break;
         }
         case SP_APPEAR: {
@@ -10230,6 +10272,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LoadEndpoints(eRender, g_out);
             LoadEndpoints(eCapture, g_in);
             AutoSwitchCheck();
+            BattWatch();
             if (g_visible && g_tab == T_APPS) LoadApps();
             RestartRouter();
             UpdateTrayTip();
@@ -10309,6 +10352,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             TrayPinSync(ticks <= 3);   // first ~20 s after start: restore your choice; afterwards: follow your changes
             SetTimer(h, TIMER_TRAYPIN, ticks < 3 ? 6000 : 60000, nullptr);
             return 0;
+        } else if (wp == TIMER_BATT) { BattTick(); return 0;
         } else if (wp == TIMER_TRIM) {
             KillTimer(h, TIMER_TRIM);
             if (!g_visible && !g_set) {   // nothing on screen: free the frame buffers and let Windows reclaim idle memory
@@ -10730,6 +10774,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     g_demo = cmd && wcsstr(cmd, L"--demo");
 #endif
     g_inst = hi;
+    g_startTick = GetTickCount();
     if (InstallOrUpdate()) return 0;
     {   // tidy up downloaded updates
         wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp);
@@ -10804,6 +10849,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     LoadEndpoints(eCapture, g_in);
     MicMuteCheck(false);   // the mic's state now: only later changes show
     AutoSwitchCheck();   // remember what's connected now, so only new headphones trigger a switch
+    BattWatch(true);   // Bluetooth batteries: first look 10 s after start
     RestartRouter();
     TrayAdd();
     UpdateTrayTip();
