@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.108"
+#define APP_VERSION L"1.44.109"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -177,7 +177,7 @@ static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), use
 static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to right: three plain colours, the Windows accent, then the colour picker
 static bool g_coverOnline = true;   // look a song up online when its player gives no cover
 static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;   // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
-static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 15;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8
+static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 31;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8, Mic 16
 static bool g_fCover = true, g_fCentre = true, g_fPlayer = true;
 
 static void ScreenOffNow(); static void PartyStart();
@@ -394,7 +394,7 @@ static void LoadSettings() {
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
-        { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys", 15, 0, 15);   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
+        { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
@@ -487,7 +487,7 @@ static void SaveSettingsImpl() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
-        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys", g_lkKeys);
+        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
@@ -3045,9 +3045,23 @@ static float SliderValueAt(const El& e, float x) {
 
 // ---------------------------------------------------------------- shortcut actions + profiles
 static bool AllMicsMuted() { if (g_in.empty()) return false; for (auto& e : g_in) if (!e.mute) return false; return true; }
-static void MicToggleMute() {   // mutes every microphone, not just the default one
+static void PopLockKey(int k, bool on);
+static int g_micSeen = -1; static std::wstring g_micSeenId;   // the default mic's mute as last shown (or seen at start), so one change shows once
+static void MicMuteCheck(bool show) {   // the default mic's mute changed (Teams, a headset button, anything): the lock-key card shows it
+    int d = -1; for (int i = 0; i < (int)g_in.size(); i++) if (g_in[i].isDefault) d = i;
+    if (d < 0) { g_micSeen = -1; g_micSeenId.clear(); return; }
+    int m = g_in[d].mute ? 1 : 0;
+    if (g_in[d].id != g_micSeenId) { g_micSeenId = g_in[d].id; g_micSeen = m; return; }   // first look, or another mic became the default: nothing changed
+    if (m == g_micSeen) return;
+    g_micSeen = m;
+    if (show && !(g_panelVolT && GetTickCount() - g_panelVolT < 1200)) PopLockKey(4, !m);   // Knob's own panel did it: no card, the button is right there
+}
+static void MicToggleMute(bool show = false) {   // mutes every microphone, not just the default one; show: the shortcut, so the card shows at once
     BOOL m = !AllMicsMuted();
     for (auto& e : g_in) if (e.vol) { e.mute = m; e.vol->SetMute(m, nullptr); }
+    if (!show) { MicMuteCheck(false); return; }
+    for (auto& e : g_in) if (e.isDefault) { g_micSeenId = e.id; g_micSeen = m ? 1 : 0; }   // the callback that follows then sees nothing new
+    PopLockKey(4, !m);
 }
 static bool ProfileEmpty(int p) { return g_prof[p].v.empty(); }
 static bool ProfileActive(int p) {
@@ -4375,7 +4389,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
         }
         break;
     case HK_MUTE: TrayMuteToggle(); break;
-    case HK_MIC: MicToggleMute(); break;
+    case HK_MIC: MicToggleMute(true); break;
     case HK_APPMUTE: {   // the app whose window is in front
         DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid);
         std::wstring path = ToLower(ProcPath(pid));
@@ -5599,8 +5613,9 @@ static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the co
 static std::vector<std::pair<int, RectF>> g_popHits;
 static bool g_popTry = false;            // Settings › Flyouts › Try: shows even when nothing is playing
 static MSess g_popNone;                  // what Try shows then
-static const wchar_t* LOCK_TXT[4][3] = {{L"Caps Lock", L"Caps Lock is on", L"Caps Lock is off"}, {L"Num Lock", L"Num Lock is on", L"Num Lock is off"},
-                                       {L"Scroll Lock", L"Scroll Lock is on", L"Scroll Lock is off"}, {L"Insert", L"Overwrite mode", L"Insert mode"}};
+static const wchar_t* LOCK_TXT[5][3] = {{L"Caps Lock", L"Caps Lock is on", L"Caps Lock is off"}, {L"Num Lock", L"Num Lock is on", L"Num Lock is off"},
+                                       {L"Scroll Lock", L"Scroll Lock is on", L"Scroll Lock is off"}, {L"Insert", L"Overwrite mode", L"Insert mode"},
+                                       {L"Mic", L"Microphone on", L"Microphone off"}};
 static int PopDur() { int d = std::max(0, std::min(2000, g_fAnimMs)); return g_popKind == POP_LOCK ? std::min(d, 200) : d; }   // a lock-key flyout only needs a quick slide
 static Color PopAcc() { return g_fCover && g_coverHas ? g_coverAcc : T.accent; }
 static void PalAt(float x, float t, float& r, float& g, float& b) {   // x 0..1 across the screen: the cover's colours one after another, blended, drifting slowly
@@ -6342,7 +6357,20 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             auto easeOut = [](float x) { x = std::max(0.f, std::min(1.f, x)); return 1 - powf(1 - x, 3); };
             float ks = still ? 1 : easeOut(t / (0.2f * sp)), kt = still ? 1 : easeOut(t / (0.16f * sp)), kb = still ? 1 : easeOut(t / (0.2f * sp));
             bool on = g_popLockOn;
-            {   // the lock, 20 x 22 units
+            if (g_popLockKey == 4) {   // the mic, 20 x 22 units: a slash draws across it when it turns off and pulls back when it turns on
+                float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
+                FillRound(g, T.t1, RectF(lx + 6.5f * u, ly + 1 * u, 7 * u, 12 * u), 3.5f * u);
+                Pen mp(T.t1, S(1.8f)); mp.SetStartCap(LineCapRound); mp.SetEndCap(LineCapRound);
+                g.DrawArc(&mp, lx + 3 * u, ly + 3.5f * u, 14 * u, 13 * u, 0, 180);
+                g.DrawLine(&mp, lx + 10 * u, ly + 16.5f * u, lx + 10 * u, ly + 20.5f * u);
+                g.DrawLine(&mp, lx + 6.5f * u, ly + 20.5f * u, lx + 13.5f * u, ly + 20.5f * u);
+                float sl = on ? 1 - ks : ks;   // how much of the slash is drawn
+                if (sl > 0.01f) {
+                    PointF a(lx + 2.5f * u, ly + 1.5f * u), b(lx + 2.5f * u + 15 * u * sl, ly + 1.5f * u + 19 * u * sl);
+                    Pen gap(T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), S(4.6f)); gap.SetStartCap(LineCapRound); gap.SetEndCap(LineCapRound);
+                    g.DrawLine(&gap, a, b); g.DrawLine(&mp, a, b);
+                }
+            } else {   // the lock, 20 x 22 units
                 float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
                 float openA = on ? 25 * (1 - ks) : 25 * ks;   // degrees the shackle is turned open
                 GraphicsState st = g.Save();
@@ -6355,7 +6383,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 SolidBrush hole(T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
                 g.FillEllipse(&hole, lx + 8.6f * u, ly + 13.6f * u, 2.8f * u, 2.8f * u);
             }
-            int k = std::max(0, std::min(3, g_popLockKey));
+            int k = std::max(0, std::min(4, g_popLockKey));
             const wchar_t* now = on ? LOCK_TXT[k][1] : LOCK_TXT[k][2], *was = on ? LOCK_TXT[k][2] : LOCK_TXT[k][1];
             float tx = S(14) + S(20) + S(11), tw = W - tx - S(18), ty = (H - S(24)) / 2;
             auto word = [&](const wchar_t* s, float alpha, float dy) {
@@ -6533,7 +6561,7 @@ static void PopShow(int kind) {
     if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(56);
     else {
-        int k = std::max(0, std::min(3, g_popLockKey));
+        int k = std::max(0, std::min(4, g_popLockKey));
         Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
         float tw = std::max(S(60), std::max(MeasureW(LOCK_TXT[k][1], &fLock), MeasureW(LOCK_TXT[k][2], &fLock))) + S(4);
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
@@ -8389,7 +8417,7 @@ static int g_arrSide = 0;            // where the other screen sits: 0 above, 1 
 static float g_arrOff = 0;           // its centre's offset along that edge, in mm
 static bool g_arrPix = false, g_arrDrag = false, g_arrDirty = false;
 static PointF g_arrGrab, g_arrGrabC; static std::wstring g_arrMsg;
-static bool g_lockPop[4] = {};   // Try: the state each lock key showed last
+static bool g_lockPop[5] = {};   // Try: the state each lock key showed last
 static RectF g_arrRMain, g_arrROther; static float g_arrScale = 1;   // last drawn: px per mm
 static bool EdidSize(const std::wstring& gdi, float& wmm, float& hmm) {   // the screen's real size, from its EDID
     DISPLAY_DEVICEW dd = {sizeof(dd)};
@@ -9373,12 +9401,12 @@ static void PaintSettings(HDC hdc) {
             ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 || g_fGlow == 4 ? 2 : 3, -1);
             h4(L"Lock keys");
             {   // which keys show a flyout: one chip each
-                static const wchar_t* kn[4] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert"};
+                static const wchar_t* kn[5] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert", L"Mic"};
                 std::vector<float> ws; float total = 0; for (auto* k : kn) { ws.push_back(S(24) + tw(k, &fDesc)); total += ws.back(); }
-                total += S(6) * 3;
+                total += S(6) * 4;
                 RectF r; auto draw = cardStart(L"Keys", L"", total, -1, r); draw(r, card);   // one line
                 float bx = r.X + r.Width - S(18) - total, cy = r.Y + r.Height / 2 - S(14);
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 5; i++) {
                     RectF c(bx, cy, ws[i], S(28)); add(SK_CHIP, i, c);
                     bool on = (g_lkKeys >> i) & 1, hv = isHover(SK_CHIP, i);
                     FillRound(g, on ? WithAlpha(T.accent, hv ? 70 : 48) : (hv ? T.subtle3 : T.subtle2), c, S(14));
@@ -9746,7 +9774,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (it.id == 4) StartUpdate();
             if (it.id == 20 || it.id == 21) { MediaStart(); g_popTry = true; if (g_popShown) PopEnd(); g_popTry = true; PopShow(it.id == 20 ? POP_MEDIA : POP_NEXT); }
             if (it.id == 22) {   // the next lock key that's switched on, alternating on and off
-                static int tk = -1; for (int n = 0; n < 4; n++) { tk = (tk + 1) % 4; if (g_lkKeys & (1 << tk)) break; }
+                static int tk = -1; for (int n = 0; n < 5; n++) { tk = (tk + 1) % 5; if (g_lkKeys & (1 << tk)) break; }
                 if (g_lkKeys & (1 << tk)) { bool was = g_lockPop[tk]; g_lockPop[tk] = !was; bool keep = g_popLock; g_popLock = true; PopLockKey(tk, !was); g_popLock = keep; }
             }
             if (it.id >= 50 && it.id <= 65) {   // the clock screen's buttons
@@ -10080,6 +10108,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             lastSig = sig;
         }
         RefreshEndpointLevels(g_in);
+        MicMuteCheck(true);
         UpdateTrayTip();
         if (g_visible && g_dragEl < 0) InvalidateRect(h, nullptr, FALSE);
         return 0;
@@ -10377,7 +10406,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_SCREENOFF: ScreenOffNow(); return 0;   // right away
         case H_PARTY: HideFlyout(); PartyStart(); return 0;
         case H_TAB: SetTab(ht.idx); return 0;
-        case H_MICALL: MicToggleMute(); break;
+        case H_MICALL: g_panelVolT = GetTickCount(); MicToggleMute(); break;
         case H_UPDATE: StartUpdate(); break;
         case H_VERSION: KLog(L"APP", L"footer clicked: About + update check"); g_updStatus = L"Checking\u2026"; CheckForUpdates(); OpenSettings(SP_ABOUT, false); return 0;   // the About page, and look for an update right away
         case H_DELAYCHIP: g_delayOpen = ht.idx; break;
@@ -10733,6 +10762,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     LoadEndpoints(eRender, g_out);
     LoadEndpoints(eCapture, g_in);
+    MicMuteCheck(false);   // the mic's state now: only later changes show
     AutoSwitchCheck();   // remember what's connected now, so only new headphones trigger a switch
     RestartRouter();
     TrayAdd();
