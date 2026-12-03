@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.93"
+#define APP_VERSION L"1.44.94"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -4776,7 +4776,7 @@ static void RefreshAll() {
 static int ParseVer(const std::wstring& v) {   // "v1.10.2" -> packed number
     int a = 0, b = 0, c = 0;
     swscanf(v.c_str() + (v.size() && (v[0] == L'v' || v[0] == L'V') ? 1 : 0), L"%d.%d.%d", &a, &b, &c);
-    return (a << 16) | (b << 8) | c;
+    return (std::min(a, 1023) << 20) | (std::min(b, 1023) << 10) | std::min(c, 1023);   // room for each part up to 1023 (8 bits ran out at 255)
 }
 static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs, const wchar_t* agent) {
     URL_COMPONENTS uc = {sizeof(uc)};
@@ -10574,7 +10574,7 @@ static int FileVerPacked(const std::wstring& path) {   // the version stamped in
     if (sz && gi2 && vq) {
         DWORD z = 0, n = sz(path.c_str(), &z); std::vector<BYTE> buf(n ? n : 1);
         VS_FIXEDFILEINFO* fi = nullptr; UINT fl = 0;
-        if (n && gi2(path.c_str(), 0, n, buf.data()) && vq(buf.data(), L"\\", (LPVOID*)&fi, &fl) && fi) r = (HIWORD(fi->dwFileVersionMS) << 16) | (LOWORD(fi->dwFileVersionMS) << 8) | HIWORD(fi->dwFileVersionLS);
+        if (n && gi2(path.c_str(), 0, n, buf.data()) && vq(buf.data(), L"\\", (LPVOID*)&fi, &fl) && fi) r = (std::min<int>(HIWORD(fi->dwFileVersionMS), 1023) << 20) | (std::min<int>(LOWORD(fi->dwFileVersionMS), 1023) << 10) | std::min<int>(HIWORD(fi->dwFileVersionLS), 1023);
     }
     FreeLibrary(vd); return r;
 }
