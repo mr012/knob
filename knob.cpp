@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.111"
+#define APP_VERSION L"1.44.112"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6373,7 +6373,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             { StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t1);
               g.DrawString(g_popDevName.c_str(), -1, &fLock, RectF(x0, (H - S(20)) / 2, nw, S(20)), &sf, &b); }
             if (!pt.empty()) {   // the panel's battery: outline, tip, fill by the percent; red at 15% or lower
-                Color bc = g_popDevBatt <= 15 ? Color(255, 226, 74, 63) : T.t2;
+                Color bc = g_popDevBatt <= 15 || g_popDevWarn ? Color(255, 226, 74, 63) : T.t2;
                 float bx0 = x0 + nw + S(10), bh = S(8), by0 = H / 2 - bh / 2, bwid = S(15);
                 Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bwid, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
                 SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bwid + S(1), H / 2 - S(1.8f), S(1.5f), S(3.6f));
@@ -6654,21 +6654,23 @@ static void PopDevice(const std::wstring& id, bool warn) {   // the speaker chan
     }
 }
 // Low battery: Bluetooth outputs that report a battery are re-read every few minutes, only while one is connected.
-// One card at 15% or lower; it warns again once the battery is back above 30%, or after the device reconnects.
+// Two cards: at 20% or lower, and again at 10% or lower; both warn again once the battery is back above 30%, or after the device reconnects.
 static DWORD g_startTick = 0;   // when Knob started (GetTickCount counts from Windows' start)
-static std::set<std::wstring> g_battWarned;   // physical devices (container ids) already warned about
+static std::map<std::wstring, int> g_battWarned;   // physical devices (container ids) -> the lowest step already warned about (20 or 10)
 static bool g_battTimer = false;
 static void BattCheck() {
     for (auto it = g_battWarned.begin(); it != g_battWarned.end();) {   // gone: it warns again when it comes back
-        bool here = false; for (auto& o : g_out) if (o.bt && o.cont == *it) here = true;
+        bool here = false; for (auto& o : g_out) if (o.bt && o.cont == it->first) here = true;
         it = here ? std::next(it) : g_battWarned.erase(it);
     }
     if (GetTickCount() - g_startTick < 10000) return;   // just started: the timer's first look comes after this
     for (auto& o : g_out) {
         if (!o.bt || o.cont.empty() || o.battery < 0) continue;
-        if (o.battery > 30) g_battWarned.erase(o.cont);
-        else if (o.battery <= 15 && !g_battWarned.count(o.cont)) {   // its music and calls outputs are one device: one card
-            g_battWarned.insert(o.cont);
+        if (o.battery > 30) { g_battWarned.erase(o.cont); continue; }
+        int step = o.battery <= 10 ? 10 : o.battery <= 20 ? 20 : 0;   // connected already below 10%: just the 10% card
+        auto it = g_battWarned.find(o.cont);
+        if (step && (it == g_battWarned.end() || step < it->second)) {   // its music and calls outputs are one device: one card per step
+            g_battWarned[o.cont] = step;
             KLog(L"AUDIO", L"%s battery at %d%%", o.name.c_str(), o.battery);
             PopDevice(o.id, true);
             return;   // one card at a time; another device's turn comes on the next look
