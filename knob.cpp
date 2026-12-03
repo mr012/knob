@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.99"
+#define APP_VERSION L"1.44.100"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5747,14 +5747,14 @@ static Gdiplus::Bitmap* BallShade(int dpx) {   // the shade inside a ball's lowe
     Gdiplus::Bitmap* b = new Gdiplus::Bitmap(dpx, dpx, PixelFormat32bppPARGB);
     BitmapData bd; Rect lr(0, 0, dpx, dpx);
     if (b->LockBits(&lr, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-        const float R = dpx / 2.f, delta = dpx * 0.075f, lx = R - delta * 0.7071f, ly = R - delta * 0.7071f;   // the lit part: the ball moved up and left by delta
+        const float R = dpx / 2.f, delta = dpx * 0.11f, lx = R - delta * 0.7071f, ly = R - delta * 0.7071f;   // the lit part: the ball moved up and left by delta
         for (int y = 0; y < dpx; y++) {
             UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
             for (int x = 0; x < dpx; x++) {
                 float px = x + 0.5f, py = y + 0.5f;
                 float cov = std::max(0.f, std::min(1.f, R - hypotf(px - R, py - R) + 0.5f));   // inside the ball (soft at its edge)
                 float out = (hypotf(px - lx, py - ly) - R) / delta;   // how far past the lit part: 0 at its edge, 1 at the ball's lower-right rim
-                float a = out <= 0 ? 0.f : powf(std::min(1.f, out), 1.4f) * 95.f * cov;
+                float a = out <= 0 ? 0.f : powf(std::min(1.f, out), 1.2f) * 52.f * cov;   // faint and spread wide: there if you look, never a dark edge
                 row[x] = (UINT32)((BYTE)a) << 24;   // black, see-through: premultiplied, so just the alpha
             }
         }
