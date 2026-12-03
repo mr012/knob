@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.98"
+#define APP_VERSION L"1.44.99"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5740,20 +5740,37 @@ static void PopGlow(Graphics& g, float W, float H, float a = 1, float barsA = 1)
     }
     }
 }
+static Gdiplus::Bitmap* BallShade(int dpx) {   // the shade inside a ball's lower-right edge: a crescent, darkest at the rim, fading inward; none at the top or the left.
+    // Made once per button size (a few thousand pixels) and reused, so drawing a ball costs one picture
+    static std::map<int, Gdiplus::Bitmap*> cache;
+    auto it = cache.find(dpx); if (it != cache.end()) return it->second;
+    Gdiplus::Bitmap* b = new Gdiplus::Bitmap(dpx, dpx, PixelFormat32bppPARGB);
+    BitmapData bd; Rect lr(0, 0, dpx, dpx);
+    if (b->LockBits(&lr, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+        const float R = dpx / 2.f, delta = dpx * 0.075f, lx = R - delta * 0.7071f, ly = R - delta * 0.7071f;   // the lit part: the ball moved up and left by delta
+        for (int y = 0; y < dpx; y++) {
+            UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+            for (int x = 0; x < dpx; x++) {
+                float px = x + 0.5f, py = y + 0.5f;
+                float cov = std::max(0.f, std::min(1.f, R - hypotf(px - R, py - R) + 0.5f));   // inside the ball (soft at its edge)
+                float out = (hypotf(px - lx, py - ly) - R) / delta;   // how far past the lit part: 0 at its edge, 1 at the ball's lower-right rim
+                float a = out <= 0 ? 0.f : powf(std::min(1.f, out), 1.4f) * 95.f * cov;
+                row[x] = (UINT32)((BYTE)a) << 24;   // black, see-through: premultiplied, so just the alpha
+            }
+        }
+        b->UnlockBits(&bd);
+    }
+    cache[dpx] = b; return b;
+}
 static void DrawBall(Graphics& g, const RectF& r, const Color& c) {   // a round button lit from the top left: its shadow falls to the lower right, and the
-    // ball itself darkens softly inside its lower-right edge (where the light doesn't reach); the top left stays clean, no highlight
+    // ball itself is shaded inside its lower-right edge (where the light doesn't reach); the top and the left stay clean, no highlight
     const float d = r.Width, dx = d * 0.035f, dy = d * 0.05f, spread = d * 0.05f;   // in proportion to the button: a small one (Up next) gets a small shadow
     for (int k = 0; k < 5; k++) {   // the shadow on the ground: soft, a little down and to the right
         float gr = spread * (1.f - k / 5.f); SolidBrush sb(Color(17, 0, 0, 0));
         g.FillEllipse(&sb, RectF(r.X + dx - gr, r.Y + dy - gr, r.Width + 2 * gr, r.Height + 2 * gr));
     }
     SolidBrush fb(c); g.FillEllipse(&fb, r);
-    GraphicsPath ball; ball.AddEllipse(r);   // the shade: one gradient whose centre sits up and to the left, so its dark rim is wide at the lower right
-    PathGradientBrush pg(&ball);              // and next to nothing at the top left
-    pg.SetCenterPoint(PointF(r.X + r.Width * 0.3f, r.Y + r.Height * 0.27f));
-    Color cc(0, 0, 0, 0), sc(88, 0, 0, 0); INT one = 1; pg.SetCenterColor(cc); pg.SetSurroundColors(&sc, &one);
-    REAL f[3] = {0.f, 1.f, 1.f}, ps[3] = {0.f, 0.17f, 1.f}; pg.SetBlend(f, ps, 3);
-    g.FillEllipse(&pg, r);
+    if (Gdiplus::Bitmap* sh = BallShade(std::max(4, (int)lroundf(d)))) g.DrawImage(sh, r);
 }
 static void PopIconBtn(Graphics& g, int id, RectF r, const char* icon, Color c, bool enabled, float size = 15) {
     if (enabled) g_popHits.push_back({id, r});
