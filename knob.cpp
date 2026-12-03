@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.105"
+#define APP_VERSION L"1.44.106"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -8861,7 +8861,7 @@ static void PaintSettings(HDC hdc) {
                 for (int q = 0; q <= 100; q += 50) { SolidBrush db(T.t3); g.FillEllipse(&db, sl.X + sl.Width * q / 100.f - S(2), sl.Y + sl.Height + S(4), S(4), S(4)); }
                 cardEnd(r); return;
             }
-            bool seg = id != 1 && id != 17 && id != 18 && id != 19 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
+            bool seg = id != 1 && id != 6 && id != 17 && id != 18 && id != 19 && opts.size() >= 2 && opts.size() <= 3;   // two or three choices sit side by side
             float segW2 = 0;
             if (seg) { segW2 = S(6) + S(2) * (opts.size() - 1); for (auto& o : opts) segW2 += std::max(S(64), S(20) + tw(o.c_str(), &fDesc600)); if (segW2 > S(400)) seg = false; }
             float bw = S(210); { float mw = 0; for (auto& o : opts) mw = std::max(mw, tw(o.c_str(), &fDesc)); bw = std::min(S(210), std::max(S(110), mw + S(50))); bw = std::min(bw, std::max(S(110), cw * 0.5f)); }   // as wide as its longest choice, so the label keeps its room
