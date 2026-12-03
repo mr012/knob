@@ -31,6 +31,7 @@ A tiny Windows 10/11 tray app for sound and screens: one ~700 KB exe, no install
 - Media: what's playing, its player, play controls, shuffle / repeat and a draggable progress bar, with cover glows; six layouts (Standard, Big cover, Island, Vinyl, Poster, Slim)
 - Up next when a song starts on its own, and lock keys (Caps, Num, Scroll, Insert)
 - Mic on / off: shows when the mic shortcut or another app (Teams, a headset button) mutes or unmutes the microphone; chosen with the lock keys
+- Speaker card: when the speaker changes without the panel (Next speaker / Switch to shortcuts, headphones in or out), a small card shows which one plays now, with its battery if it's Bluetooth
 - Never take focus, stay hidden while something runs full screen; position, screen, timings in ms
 
 **Also**

@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.109"
+#define APP_VERSION L"1.44.110"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -4699,8 +4699,10 @@ static void BlackoutStart() {
 static void ClickOutput(int i);
 static std::map<std::wstring, DWORD> g_outArrived;   // when each output last appeared (a default that moved to a device that just connected is Windows' doing, not yours)
 static DWORD g_outPickedT = 0;   // when you last picked a speaker yourself in Knob
+static void PopDevice(const std::wstring& id);
 static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play there; gone: go back. The preferred speaker comes first
     std::set<std::wstring> now; for (auto& o : g_out) now.insert(o.id);
+    bool card = g_prevOutKnown;   // Knob's first look at start-up switches quietly
     DWORD tnow = GetTickCount();
     for (auto& o : g_out) if (g_prevOutKnown && !g_prevOutIds.count(o.id)) g_outArrived[o.id] = tnow;
     int pi = -1; for (int k = 0; k < (int)g_out.size(); k++) if (!g_prefOut.empty() && g_out[k].id == g_prefOut) pi = k;
@@ -4713,7 +4715,9 @@ static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play t
         if (!g_out[pi].isDefault && !inGroup && !yours && (arrived || tookOver)) {
             KLog(L"AUDIO", L"preferred speaker %s: %s", g_out[pi].name.c_str(), arrived ? L"connected, playing there" : L"another device took over as it connected, back to it");
             g_autoTarget.clear(); g_autoPrev.clear(); g_autoPrevMirror.clear();
+            std::wstring pid = g_out[pi].id;
             ClickOutput(pi);
+            if (card) PopDevice(pid);
         }
         g_prevOutIds.clear(); for (auto& o : g_out) g_prevOutIds.insert(o.id);
         g_prevOutKnown = true;
@@ -4729,7 +4733,7 @@ static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play t
                 for (auto& d : g_out) if (d.isDefault) g_autoPrev = d.id;
                 g_autoPrevMirror = g_mirror;
                 g_autoTarget = id;
-                for (int k = 0; k < (int)g_out.size(); k++) if (g_out[k].id == id) { ClickOutput(k); break; }
+                for (int k = 0; k < (int)g_out.size(); k++) if (g_out[k].id == id) { ClickOutput(k); if (card) PopDevice(id); break; }
             }
         }
         if (!g_autoTarget.empty() && !now.count(g_autoTarget)) {   // they disconnected
@@ -4737,6 +4741,7 @@ static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play t
                 SetDefaultDevice(g_autoPrev); LoadEndpoints(eRender, g_out);
                 for (auto& m : g_autoPrevMirror) if (now.count(m) && m != g_autoPrev) g_mirror.insert(m);   // the speakers that played together before
                 if (!g_mirror.empty()) { SaveSettings(); RestartRouter(); }
+                if (card) PopDevice(g_autoPrev);
             }
             g_autoPrevMirror.clear();
             g_autoTarget.clear(); g_autoPrev.clear();
@@ -4753,11 +4758,12 @@ static void ClickOutput(int i) {   // a click switches to that speaker alone, li
     if (had) { SaveSettings(); RestartRouter(); }
     UpdateTrayTip();
 }
+static void PopDevice(const std::wstring& id);
 static void SwitchOutput(int i) {   // shortcut "Switch to": that speaker, with the same popup as Next speaker
     if (i < 0 || i >= (int)g_out.size()) return;
     std::wstring id = g_out[i].id;
     ClickOutput(i);
-    for (int k = 0; k < (int)g_out.size(); k++) if (g_out[k].id == id) { break; }
+    PopDevice(id);
     if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 static void NextOutput() {   // shortcut: the next speaker in the list (skips Bluetooth call-quality outputs)
@@ -4765,8 +4771,9 @@ static void NextOutput() {   // shortcut: the next speaker in the list (skips Bl
     for (int k = 1; k < n; k++) {
         int i = (d + k + n) % n;
         if (IsCallEndpoint(g_out[i])) continue;
+        std::wstring id = g_out[i].id;
         ClickOutput(i);
-       
+        PopDevice(id);
         if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
         return;
     }
@@ -5593,7 +5600,7 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
 // ---------------------------------------------------------------- flyouts: media, Up next, lock keys (Settings › Flyouts)
 // Small windows that appear by themselves near the edge of a screen, never take focus, and stay hidden while
 // something runs full screen. Same surface as the panel (Solid or Glass); buttons take the cover's colour.
-enum { POP_MEDIA, POP_NEXT, POP_LOCK };
+enum { POP_MEDIA, POP_NEXT, POP_LOCK, POP_DEV };   // POP_DEV: a speaker card (the speaker changed without the panel)
 extern const char* g_crumb;
 static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change just now: it shows the volume too
 static HWND g_pop = nullptr;
@@ -5608,6 +5615,7 @@ static int g_popLockKey = 0; static bool g_popLockOn = false; static DWORD g_pop
 static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation clock (high resolution) and the 1 ms timer period it asks for
 static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); return (float)((double)(n.QuadPart - q0) / (double)f.QuadPart); }
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
+static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1;   // the speaker card: what it shows
 static Canvas g_cvPop;
 static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the cover, very blurred (and faded upwards), built once per cover
 static std::vector<std::pair<int, RectF>> g_popHits;
@@ -5616,7 +5624,7 @@ static MSess g_popNone;                  // what Try shows then
 static const wchar_t* LOCK_TXT[5][3] = {{L"Caps Lock", L"Caps Lock is on", L"Caps Lock is off"}, {L"Num Lock", L"Num Lock is on", L"Num Lock is off"},
                                        {L"Scroll Lock", L"Scroll Lock is on", L"Scroll Lock is off"}, {L"Insert", L"Overwrite mode", L"Insert mode"},
                                        {L"Mic", L"Microphone on", L"Microphone off"}};
-static int PopDur() { int d = std::max(0, std::min(2000, g_fAnimMs)); return g_popKind == POP_LOCK ? std::min(d, 200) : d; }   // a lock-key flyout only needs a quick slide
+static int PopDur() { int d = std::max(0, std::min(2000, g_fAnimMs)); return g_popKind == POP_LOCK || g_popKind == POP_DEV ? std::min(d, 200) : d; }   // a lock-key or speaker card only needs a quick slide
 static Color PopAcc() { return g_fCover && g_coverHas ? g_coverAcc : T.accent; }
 static void PalAt(float x, float t, float& r, float& g, float& b) {   // x 0..1 across the screen: the cover's colours one after another, blended, drifting slowly
     float P[4][3];
@@ -6351,6 +6359,24 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             float cx = S(44) + lw + S(13);
             cover(g, RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(POP_COVER_RAD));
             textCol(g, m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false);
+        } else if (g_popKind == POP_DEV) {   // a speaker card: its icon, its name, its battery when it reports one
+            DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
+            float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
+            Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+            std::wstring pt = g_popDevBatt >= 0 ? std::to_wstring(g_popDevBatt) + L"%" : L"";
+            float bw = pt.empty() ? 0.f : S(10) + S(17) + S(5) + TextW(g, pt.c_str(), &fSm);
+            float nw = std::min(tw - bw, TextW(g, g_popDevName.c_str(), &fLock) + S(2));
+            float x0 = tx + (tw - nw - bw) / 2;
+            { StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t1);
+              g.DrawString(g_popDevName.c_str(), -1, &fLock, RectF(x0, (H - S(20)) / 2, nw, S(20)), &sf, &b); }
+            if (!pt.empty()) {   // the panel's battery: outline, tip, fill by the percent; red at 15% or lower
+                Color bc = g_popDevBatt <= 15 ? Color(255, 226, 74, 63) : T.t2;
+                float bx0 = x0 + nw + S(10), bh = S(8), by0 = H / 2 - bh / 2, bwid = S(15);
+                Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bwid, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
+                SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bwid + S(1), H / 2 - S(1.8f), S(1.5f), S(3.6f));
+                float fw = std::max(S(1.5f), (bwid - S(3.2f)) * g_popDevBatt / 100.f); FillRound(g, bc, RectF(bx0 + S(1.6f), by0 + S(1.6f), fw, bh - S(3.2f)), S(1));
+                Text(g, pt.c_str(), &fSm, bc, RectF(bx0 + S(17) + S(5), H / 2 - S(9), S(60), S(18)));
+            }
         } else if (g_popKind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
             float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
             bool still = g_fAnimMs == 0;
@@ -6507,7 +6533,7 @@ static void PopHide() {
     g_popDir = -1; g_popT0 = GetTickCount(); PopTimer();
 }
 static void PopArm() {   // how long it stays: the setting, longer while the mouse is on it; media can stay until closed
-    int ms = g_popKind == POP_LOCK ? std::max(100, std::min(60000, g_lkStayMs)) : std::max(0, std::min(60000, g_fStayMs));
+    int ms = g_popKind == POP_LOCK || g_popKind == POP_DEV ? std::max(100, std::min(60000, g_lkStayMs)) : std::max(0, std::min(60000, g_fStayMs));   // the small cards share one time
     if (!ms && g_popKind != POP_MEDIA) ms = 2000;
     g_popHideAt = ms ? GetTickCount() + ms : 0;
 }
@@ -6560,6 +6586,12 @@ static void PopShow(int kind) {
     int w = (int)S(kind == POP_MEDIA ? 437 : 380), hh = 0;   // the media flyout is 15% longer than Up next and the lock keys
     if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(56);
+    else if (kind == POP_DEV) {   // the lock-key card's size rules: icon, then the name (and battery) centred
+        Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+        float tw = std::min(S(260), MeasureW(g_popDevName.c_str(), &fLock)) + (g_popDevBatt >= 0 ? S(10) + S(17) + S(5) + MeasureW((std::to_wstring(g_popDevBatt) + L"%").c_str(), &fSm) : 0.f);
+        tw = std::max(S(60), tw) + S(4);
+        w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
+    }
     else {
         int k = std::max(0, std::min(4, g_popLockKey));
         Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
@@ -6608,6 +6640,14 @@ static void PopLockKey(int k, bool on) {   // a lock key changed: show the old s
     if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the animation isn't stepped
     KLog(L"FLY", L"lock key %d %s", k, on ? L"on" : L"off");
     PopShow(POP_LOCK);
+}
+static void PopDevice(const std::wstring& id) {   // the speaker changed without the panel (a shortcut, headphones in or out): which one plays now
+    for (auto& o : g_out) if (o.id == id) {
+        g_popDevName = OutLabel(o); g_popDevIcon = o.icon; g_popDevBatt = o.bt ? o.battery : -1;
+        KLog(L"FLY", L"speaker card: %s", g_popDevName.c_str());
+        PopShow(POP_DEV);   // already up: new name, new size
+        return;
+    }
 }
 static void PopClick(int id) {
     MSess* m = MediaCur();
@@ -6716,7 +6756,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
     if (g_ckNow && g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
     if (why == 2 && g_popNext) PopShow(POP_NEXT);
-    if (g_popShown && g_pop) { if (!MediaCur() && g_popKind != POP_LOCK && !g_popTry) PopHide(); else PopRedraw(); }
+    if (g_popShown && g_pop) { if (!MediaCur() && g_popKind != POP_LOCK && g_popKind != POP_DEV && !g_popTry) PopHide(); else PopRedraw(); }
 }
 static void FlyoutKeysSync();   // listen to the keyboard only while a flyout that needs it is on
 
@@ -9415,7 +9455,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r);
             }
-            msCard(2, L"Stay on screen", L"How long the lock-key flyout stays, in milliseconds, apart from the other flyouts", g_lkStayMs);
+            msCard(2, L"Stay on screen", L"How long the small cards stay (lock keys, mic, speaker), in milliseconds", g_lkStayMs);
             break;
         }
         case SP_APPEAR: {
