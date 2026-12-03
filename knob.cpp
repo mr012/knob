@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.112"
+#define APP_VERSION L"1.44.113"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -9451,7 +9451,7 @@ static void PaintSettings(HDC hdc) {
         case SP_FLYOUTS: {
             snote(L"Small windows that never take focus and stay hidden during full-screen games and video.");
             {   // which flyouts show: one line, a chip each (on: filled)
-                static const wchar_t* fn[3] = {L"Media", L"Up next", L"Lock keys"}; bool on3[3] = {g_popMedia, g_popNext, g_popLock};
+                static const wchar_t* fn[3] = {L"Media", L"Up next", L"Toggles"}; bool on3[3] = {g_popMedia, g_popNext, g_popLock};
                 std::vector<float> ws; float total = 0; for (auto* k : fn) { ws.push_back(S(24) + tw(k, &fDesc)); total += ws.back(); }
                 total += S(6) * 2;
                 RectF r; auto draw = cardStart(L"Show", L"", total, -1, r); draw(r, card);
@@ -9466,10 +9466,10 @@ static void PaintSettings(HDC hdc) {
                 cardEnd(r);
             }
             {   // try them
-                float b1 = sbtnW(L"Media"), b2 = sbtnW(L"Song ends"), b3 = sbtnW(L"Lock keys");
+                float b1 = sbtnW(L"Media"), b2 = sbtnW(L"Song ends"), b3 = sbtnW(L"Toggles");
                 RectF r; auto draw = cardStart(L"Try them", L"Pressing the keys works too", b1 + b2 + b3 + S(20), -1, r); draw(r, card);
                 float bx = r.X + r.Width - S(18), cy = r.Y + r.Height / 2 - S(16);
-                bx -= b3; sbtn(SK_BUTTON, 22, RectF(bx, cy, b3, S(32)), L"Lock keys");
+                bx -= b3; sbtn(SK_BUTTON, 22, RectF(bx, cy, b3, S(32)), L"Toggles");
                 bx -= S(10) + b2; sbtn(SK_BUTTON, 21, RectF(bx, cy, b2, S(32)), L"Song ends");
                 bx -= S(10) + b1; sbtn(SK_BUTTON, 20, RectF(bx, cy, b1, S(32)), L"Media");
                 cardEnd(r);
@@ -9477,13 +9477,13 @@ static void PaintSettings(HDC hdc) {
             h4(L"Look and place");
             ddCard(10, L"Position", L"", {L"Bottom centre", L"Bottom left", L"Bottom right", L"Top centre", L"Top left", L"Top right"}, g_fPos, -1);
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
-            msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Lock keys have their own time below", g_fStayMs);
+            msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Toggles have their own time below", g_fStayMs);
             msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off makes them white", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
             ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 || g_fGlow == 4 ? 2 : 3, -1);
-            h4(L"Lock keys");
+            h4(L"Toggles");
             {   // which keys show a flyout: one chip each
                 static const wchar_t* kn[5] = {L"Caps Lock", L"Num Lock", L"Scroll Lock", L"Insert", L"Mic"};
                 std::vector<float> ws; float total = 0; for (auto* k : kn) { ws.push_back(S(24) + tw(k, &fDesc)); total += ws.back(); }
@@ -9499,7 +9499,7 @@ static void PaintSettings(HDC hdc) {
                 }
                 cardEnd(r);
             }
-            msCard(2, L"Stay on screen", L"How long the small cards stay (lock keys, mic, speaker), in milliseconds; a low battery stays at least 5 s", g_lkStayMs);
+            msCard(2, L"Stay on screen", L"How long toggles and the speaker card stay, in milliseconds; low battery stays at least 5 s", g_lkStayMs);
             break;
         }
         case SP_APPEAR: {
