@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.94"
+#define APP_VERSION L"1.44.95"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5947,9 +5947,16 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
                 Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = ctl;
-                if (square) { SolidBrush tb(tc); gg.FillRectangle(&tb, tr); SolidBrush pb(pc); gg.FillRectangle(&pb, RectF(tr.X, tr.Y, tr.Width * frac, tr.Height)); return; }
+                if (square) { SolidBrush tb(tc); gg.FillRectangle(&tb, tr); SolidBrush pb(Color(255, (BYTE)(pc.GetR() + (255 - pc.GetR()) * .5f), (BYTE)(pc.GetG() + (255 - pc.GetG()) * .5f), (BYTE)(pc.GetB() + (255 - pc.GetB()) * .5f))); gg.FillRectangle(&pb, RectF(tr.X, tr.Y, tr.Width * frac, tr.Height)); return; }
                 FillRound(gg, tc, tr, tr.Height / 2);
-                if (frac > 0) FillRound(gg, pc, RectF(tr.X, tr.Y, std::max(tr.Height, tr.Width * frac), tr.Height), tr.Height / 2);
+                if (frac > 0) {   // the part played: like the Island's, the cover's colour lightened toward white (brightest at the playhead), so it stands out from
+                    // any background, with a very faint glow of the colour around it
+                    RectF pr(tr.X, tr.Y, std::max(tr.Height, tr.Width * frac), tr.Height);
+                    auto tint = [&](float t, BYTE al) { return Color(al, (BYTE)(pc.GetR() + (255 - pc.GetR()) * t), (BYTE)(pc.GetG() + (255 - pc.GetG()) * t), (BYTE)(pc.GetB() + (255 - pc.GetB()) * t)); };
+                    for (int gl = 2; gl >= 1; gl--) { float gx = S(1.5f) * gl; FillRound(gg, Color(gl == 2 ? 14 : 26, pc.GetR(), pc.GetG(), pc.GetB()), RectF(pr.X - gx, pr.Y - gx, pr.Width + 2 * gx, pr.Height + 2 * gx), pr.Height / 2 + gx); }
+                    LinearGradientBrush lb(PointF(pr.X - 1, 0), PointF(pr.X + pr.Width + 1, 0), tint(0.3f, 255), tint(0.7f, 255));
+                    GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
+                }
                 if (g_popHot == 7 || g_popDrag == 7) { float kx = tr.X + tr.Width * frac, cy = tr.Y + tr.Height / 2; SolidBrush sh(Color(70, 0, 0, 0)); gg.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12)); SolidBrush wb(Color(255, 255, 255, 255)); gg.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12)); }
             };
             auto timesBar = [&](Graphics& gg, float x0, float x1, float cy) {   // 0:57 ———— 3:50
