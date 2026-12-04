@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.120"
+#define APP_VERSION L"1.44.121"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -118,6 +118,7 @@ static std::set<std::wstring> g_prevOutIds; static bool g_prevOutKnown = false;
 enum { UPD_NONE, UPD_AVAILABLE, UPD_DOWNLOADING, UPD_FAILED };
 static int g_updState = UPD_NONE;
 static std::wstring g_updVersion, g_updUrl, g_updStatus = L"";
+static bool g_updChecking = false;   // the footer was clicked and the answer from GitHub hasn't come yet: "Checking…" shows where the version is
 static volatile LONG g_updBusy = 0;
 static Gdiplus::RectF g_verRect, g_verClick;   // g_verClick: the name and version in the footer, a button to the About page
 static int g_capture = -1;      // shortcut row waiting for a key combo
@@ -4282,6 +4283,7 @@ static void Paint(HDC hdc) {
             if (g_updState == UPD_AVAILABLE) vt = L"Update to v" + g_updVersion;
             else if (g_updState == UPD_DOWNLOADING) vt = L"Updating\u2026";
             else if (g_updState == UPD_FAILED) vt = L"Update failed \u00B7 retry";
+            else if (g_updChecking) vt = L"Checking\u2026";
             float vw = TextW(g, vt.c_str(), g_fSmall);
             if (upd) {
                 g_verRect = RectF(nx - S(6), fy - S(17), std::max(S(130), vw + S(12)), S(35)); g_verClick = RectF();
@@ -4951,6 +4953,7 @@ static DWORD WINAPI UpdateDownloadProc(LPVOID p) {   // like G-Helper: download,
     if (err.empty()) {
         std::wstring cmd = L"\"" + file + L"\" --update";
         STARTUPINFOW si = {sizeof(si)}; PROCESS_INFORMATION pi = {};
+        AllowSetForegroundWindow(ASFW_ANY);   // this click gave us the right to come to the front: pass it on, so the new copy's panel can open in front when it starts
         if (CreateProcessW(file.c_str(), &cmd[0], nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
             return 0;   // the new copy closes us
@@ -10163,6 +10166,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_SHOW: ShowFlyout(); return 0;
     case WM_APP_VERSION: return ParseVer(APP_VERSION);
     case WM_APP_UPDINFO: {
+        g_updChecking = false;
         if (wp == 1) {
             g_updState = UPD_FAILED;
             std::wstring* e = (std::wstring*)lp;
@@ -10575,7 +10579,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_TAB: SetTab(ht.idx); return 0;
         case H_MICALL: g_panelVolT = GetTickCount(); MicToggleMute(); break;
         case H_UPDATE: StartUpdate(); break;
-        case H_VERSION: KLog(L"APP", L"footer clicked: About + update check"); g_updStatus = L"Checking\u2026"; CheckForUpdates(); OpenSettings(SP_ABOUT, false); return 0;   // the About page, and look for an update right away
+        case H_VERSION: KLog(L"APP", L"footer clicked: update check"); g_updStatus = L"Checking\u2026"; g_updChecking = true; CheckForUpdates(); InvalidateRect(h, nullptr, FALSE); return 0;   // just look for an update: \"Checking…\" in place of the version, then the version again or the red update line
         case H_DELAYCHIP: g_delayOpen = ht.idx; break;
         case H_DLMINUS: case H_DLPLUS:
             NudgeDelay(g_delayOpen, ht.h == H_DLPLUS ? 5 : -5); SaveSettings();
