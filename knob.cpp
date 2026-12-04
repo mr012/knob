@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.116"
+#define APP_VERSION L"1.44.117"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6670,7 +6670,7 @@ static void PopShow(int kind) {
         if (g_popOld->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
             for (int y = 0; y < g_cvPop.h; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, (BYTE*)g_cvPop.bits + (size_t)y * g_cvPop.w * 4, (size_t)g_cvPop.w * 4);
             g_popOld->UnlockBits(&bd);
-            g_popXf = true; g_popXfMs = std::max(160, std::min(400, g_fAnimMs)); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popXfQ0 = n.QuadPart; }
+            g_popXf = true; g_popXfMs = std::min(400, g_fAnimMs); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popXfQ0 = n.QuadPart; }
             if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }
         } else PopXfEnd();
     }
@@ -6679,7 +6679,7 @@ static void PopShow(int kind) {
     g_popWa = wa; g_popSlide = (int)S(20) * (top ? -1 : 1); g_popBottom = !top;
     if (wasShown && g_fAnimMs > 0 && (w != g_popW || hh != g_popH) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND)) {   // already up: grow or shrink to the new size
         g_popRs = true; g_popRsW0 = g_popW; g_popRsH0 = g_popH; g_popRsW1 = w; g_popRsH1 = hh;
-        g_popRsMs = std::max(160, std::min(400, g_fAnimMs)); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
+        g_popRsMs = std::min(400, g_fAnimMs);   // follows the Animation time; a slow slide still never makes a swap sluggish { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
         if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the change in size isn't stepped
     } else { g_popRs = false; g_popW = w; g_popH = hh; }
     g_popAt = PopAnchor(g_popW, g_popH);
@@ -9554,7 +9554,7 @@ static void PaintSettings(HDC hdc) {
             ddCard(10, L"Position", L"", {L"Bottom centre", L"Bottom left", L"Bottom right", L"Top centre", L"Top left", L"Top right"}, g_fPos, -1);
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Toggles have their own time below", g_fStayMs);
-            msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
+            msCard(1, L"Animation", L"How long flyouts take to move or change, in milliseconds. 0 for no motion", g_fAnimMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off makes them white", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
