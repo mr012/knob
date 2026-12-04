@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.114"
+#define APP_VERSION L"1.44.115"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5898,6 +5898,38 @@ static void PopSetRgn(RectF box, float rad) {   // the whole window is cropped t
     RECT k = {(LONG)lroundf(box.X) + in, (LONG)lroundf(box.Y) + in, (LONG)lroundf(box.X + box.Width) - in, (LONG)lroundf(box.Y + box.Height) - in}; int rr = std::max(2, (int)lroundf(rad * 2) - 2 * in);
     if (memcmp(&k, &g_popRgnK, sizeof k) != 0 || rr != g_popRgnR) { g_popRgnK = k; g_popRgnR = rr; SetWindowRgn(g_pop, CreateRoundRectRgn(k.left, k.top, k.right + 1, k.bottom + 1, rr, rr), FALSE); }
 }
+// When a flyout that's up changes what it shows (another speaker, a toggle after the speaker card), the old picture fades
+// out while the new one fades in, so the words never jump. The old picture stays put on screen while the card resizes.
+static Gdiplus::Bitmap* g_popOld = nullptr; static bool g_popXf = false; static int g_popXfMs = 300; static LONGLONG g_popXfQ0 = 0;
+static void PopXfEnd() { g_popXf = false; delete g_popOld; g_popOld = nullptr; }
+static void PopXfBlend(void* bits, int w, int h, Color bg) {   // the frame just drawn, mixed with the old picture over the same background
+    float t = std::min(1.f, QpcSince(g_popXfQ0) * 1000.f / std::max(1, g_popXfMs));
+    if (t >= 1 || !g_popOld) { PopXfEnd(); return; }
+    auto ss = [](float a, float b, float x) { float u = std::max(0.f, std::min(1.f, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+    float oldA = 1 - ss(0.f, 0.6f, t), newA = ss(0.3f, 1.f, t);   // the old fades out first, the new fades in a little after
+    int ow = (int)g_popOld->GetWidth(), oh = (int)g_popOld->GetHeight();
+    int ox = g_fPos == 1 || g_fPos == 4 ? 0 : g_fPos == 2 || g_fPos == 5 ? w - ow : (w - ow) / 2;   // where it was on screen: the card grows from the edge it sits at
+    int oy = g_fPos >= 3 ? 0 : h - oh;
+    Gdiplus::Bitmap of(w, h, PixelFormat32bppPARGB);
+    { Graphics og(&of); og.SetCompositingMode(CompositingModeSourceCopy); SolidBrush b(bg); og.FillRectangle(&b, 0, 0, w, h);
+      og.SetCompositingMode(CompositingModeSourceOver); og.DrawImage(g_popOld, ox, oy, ow, oh); }
+    BitmapData bd; Rect rc(0, 0, w, h);
+    if (of.LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &bd) != Ok) return;
+    UINT32 bgp = ((UINT32)bg.GetA() << 24) | ((UINT32)bg.GetR() << 16) | ((UINT32)bg.GetG() << 8) | bg.GetB();   // opaque, so already premultiplied
+    for (int y = 0; y < h; y++) {
+        UINT32* nr = (UINT32*)bits + (size_t)y * w; const UINT32* orow = (const UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+        for (int x = 0; x < w; x++) {
+            UINT32 n = nr[x], o = orow[x], r = 0;
+            for (int k = 0; k < 4; k++) {
+                int bc = (bgp >> (k * 8)) & 255, nc = (n >> (k * 8)) & 255, oc = (o >> (k * 8)) & 255;
+                int v = (int)lroundf(bc + (nc - bc) * newA + (oc - bc) * oldA);
+                r |= (UINT32)std::max(0, std::min(255, v)) << (k * 8);
+            }
+            nr[x] = r;
+        }
+    }
+    of.UnlockBits(&bd);
+}
 static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premultiplied, transparent outside its shape)
     int w = g_popW, h = g_popH;
     if (w <= 0 || h <= 0) return;
@@ -6430,6 +6462,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
         }
         g.ResetClip();
     }
+    if (g_popXf) PopXfBlend(bits, w, h, T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243));
     PopShapeMask((BYTE*)bits, w, h, box, rad);
     PopSetRgn(box, rad);
 }
@@ -6534,7 +6567,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
+    int ms = g_popRs || g_popXf || g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -6544,6 +6577,7 @@ static void PopEnd() {   // gone: let go of what only the flyout needed
     ShowWindow(g_pop, SW_HIDE);
     g_popShown = false; g_popDir = 0; g_popList = false; g_popHot = -1; g_popDrag = -1; g_popTry = false; g_popHover = false;
     if (g_popLv) { g_popLv = false; LevelsStop(); }
+    PopXfEnd();
     CanvasFree(g_cvPop);
 }
 static void PopHide() {
@@ -6620,6 +6654,17 @@ static void PopShow(int kind) {
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
+    if (wasShown && g_fAnimMs > 0 && !(sameKind && kind != POP_DEV) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
+        // something else takes the card's place: keep its current picture to fade out (a toggle or the media flyout updating itself doesn't)
+        delete g_popOld; g_popOld = new Gdiplus::Bitmap(g_cvPop.w, g_cvPop.h, PixelFormat32bppPARGB);
+        BitmapData bd; Rect rc(0, 0, g_cvPop.w, g_cvPop.h);
+        if (g_popOld->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+            for (int y = 0; y < g_cvPop.h; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, (BYTE*)g_cvPop.bits + (size_t)y * g_cvPop.w * 4, (size_t)g_cvPop.w * 4);
+            g_popOld->UnlockBits(&bd);
+            g_popXf = true; g_popXfMs = std::max(160, std::min(400, g_fAnimMs)); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popXfQ0 = n.QuadPart; }
+            if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }
+        } else PopXfEnd();
+    }
     g_popKind = kind;
     bool top = g_fPos >= 3;
     g_popWa = wa; g_popSlide = (int)S(20) * (top ? -1 : 1); g_popBottom = !top;
@@ -6749,8 +6794,8 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_popDir != 0 && lastTick && now - lastTick > 60 && now - lastTick < 2000) KLog(L"FLY", L"hitch: %lu ms between frames while %s", now - lastTick, g_popDir == 1 ? L"arriving" : L"leaving");
             lastTick = now;
         }
-        bool resizing = g_popRs;
-        if (resizing) PopResizeStep();
+        bool resizing = g_popRs || g_popXf;
+        if (g_popRs) PopResizeStep();
         if (g_popDir != 0) {
             float t = std::min(1.f, (now - g_popT0) / (float)std::max(1, PopDur()));
             float k = g_popDir == 1 ? 1 - powf(1 - t, 3) : 1 - t * t * t;   // arriving eases out, leaving eases in
