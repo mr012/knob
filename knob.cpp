@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.117"
+#define APP_VERSION L"1.44.118"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -176,7 +176,9 @@ static const bool g_ckShift = true;   // pixel shift: everything on the black sc
 static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), used when the colour is 8
 static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to right: three plain colours, the Windows accent, then the colour picker
 static bool g_coverOnline = true;   // look a song up online when its player gives no cover
-static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;   // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
+static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;
+static bool g_fXfOn = true; static int g_fXfMs = 300;   // a flyout that's up changing to another: resize and fade (its own switch and time)
+   // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 31;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8, Mic 16
 static bool g_fCover = true, g_fCentre = true, g_fPlayer = true;
 
@@ -393,7 +395,7 @@ static void LoadSettings() {
         g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
-        g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000);
+        g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
@@ -488,7 +490,7 @@ static void SaveSettingsImpl() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
-        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
+        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
@@ -6663,23 +6665,23 @@ static void PopShow(int kind) {
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
-    if (wasShown && g_fAnimMs > 0 && !(sameKind && kind != POP_DEV) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
+    if (wasShown && g_fXfOn && g_fXfMs > 0 && !(sameKind && kind != POP_DEV) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
         // something else takes the card's place: keep its current picture to fade out (a toggle or the media flyout updating itself doesn't)
         delete g_popOld; g_popOld = new Gdiplus::Bitmap(g_cvPop.w, g_cvPop.h, PixelFormat32bppPARGB);
         BitmapData bd; Rect rc(0, 0, g_cvPop.w, g_cvPop.h);
         if (g_popOld->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
             for (int y = 0; y < g_cvPop.h; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, (BYTE*)g_cvPop.bits + (size_t)y * g_cvPop.w * 4, (size_t)g_cvPop.w * 4);
             g_popOld->UnlockBits(&bd);
-            g_popXf = true; g_popXfMs = std::min(400, g_fAnimMs); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popXfQ0 = n.QuadPart; }
+            g_popXf = true; g_popXfMs = g_fXfMs; { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popXfQ0 = n.QuadPart; }
             if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }
         } else PopXfEnd();
     }
     g_popKind = kind;
     bool top = g_fPos >= 3;
     g_popWa = wa; g_popSlide = (int)S(20) * (top ? -1 : 1); g_popBottom = !top;
-    if (wasShown && g_fAnimMs > 0 && (w != g_popW || hh != g_popH) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND)) {   // already up: grow or shrink to the new size
+    if (wasShown && g_fXfOn && g_fXfMs > 0 && (w != g_popW || hh != g_popH) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND)) {   // already up: grow or shrink to the new size
         g_popRs = true; g_popRsW0 = g_popW; g_popRsH0 = g_popH; g_popRsW1 = w; g_popRsH1 = hh;
-        g_popRsMs = std::min(400, g_fAnimMs);   // follows the Animation time; a slow slide still never makes a swap sluggish { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
+        g_popRsMs = g_fXfMs;   // its own time in Settings › Flyouts { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
         if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the change in size isn't stepped
     } else { g_popRs = false; g_popW = w; g_popH = hh; }
     g_popAt = PopAnchor(g_popW, g_popH);
@@ -8832,7 +8834,7 @@ static void CommitRename(bool keep) {
         if (keep) {
             wchar_t b[16]; GetWindowTextW(g_edit, b, 16);
             int v = _wtoi(b);
-            if (g_editMs == 0) g_fStayMs = std::max(0, std::min(60000, v)); else if (g_editMs == 2) g_lkStayMs = std::max(100, std::min(60000, v)); else g_fAnimMs = std::max(0, std::min(2000, v));
+            if (g_editMs == 0) g_fStayMs = std::max(0, std::min(60000, v)); else if (g_editMs == 2) g_lkStayMs = std::max(100, std::min(60000, v)); else if (g_editMs == 3) g_fXfMs = std::max(0, std::min(2000, v)); else g_fAnimMs = std::max(0, std::min(2000, v));
             SaveSettings();
         }
         HWND e = g_edit; g_edit = nullptr; g_editMs = -1; DestroyWindow(e);
@@ -8908,7 +8910,7 @@ static void StartMsEdit(int id) {
     g_editMs = id;
     if (g_editFont) DeleteObject(g_editFont);
     g_editFont = CreateFontW(-(int)S(13), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-    g_edit = CreateWindowExW(0, L"EDIT", std::to_wstring(id == 0 ? g_fStayMs : id == 2 ? g_lkStayMs : g_fAnimMs).c_str(), WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL, 0, 0, 10, 10, g_set, (HMENU)1, g_inst, nullptr);
+    g_edit = CreateWindowExW(0, L"EDIT", std::to_wstring(id == 0 ? g_fStayMs : id == 2 ? g_lkStayMs : id == 3 ? g_fXfMs : g_fAnimMs).c_str(), WS_CHILD | WS_VISIBLE | ES_NUMBER | ES_AUTOHSCROLL, 0, 0, 10, 10, g_set, (HMENU)1, g_inst, nullptr);
     SendMessageW(g_edit, WM_SETFONT, (WPARAM)g_editFont, TRUE);
     SendMessageW(g_edit, EM_LIMITTEXT, 5, 0);
     g_editProc = (WNDPROC)SetWindowLongPtrW(g_edit, GWLP_WNDPROC, (LONG_PTR)EditSubclass);
@@ -9554,7 +9556,9 @@ static void PaintSettings(HDC hdc) {
             ddCard(10, L"Position", L"", {L"Bottom centre", L"Bottom left", L"Bottom right", L"Top centre", L"Top left", L"Top right"}, g_fPos, -1);
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
             msCard(0, L"Stay on screen", L"In milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it. Toggles have their own time below", g_fStayMs);
-            msCard(1, L"Animation", L"How long flyouts take to move or change, in milliseconds. 0 for no motion", g_fAnimMs);
+            msCard(1, L"Animation", L"How long they take to slide in and out, in milliseconds. 0 for no motion", g_fAnimMs);
+            switchCard(34, L"Smooth changes", L"A flyout that's up resizes and fades into the next one instead of jumping", g_fXfOn);
+            if (g_fXfOn) msCard(3, L"Change time", L"How long that takes, in milliseconds", g_fXfMs);
             switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off makes them white", g_fCover);
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
@@ -9905,6 +9909,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 22) { g_popLock = !g_popLock; g_newSeen |= 1 << 13; FlyoutKeysSync(); }
             else if (it.id == 23) { g_fCover = !g_fCover; BuildGlows(); }
             else if (it.id == 24) g_fCentre = !g_fCentre;
+            else if (it.id == 34) g_fXfOn = !g_fXfOn;
             else if (it.id == 25) g_fPlayer = !g_fPlayer;
             else if (it.id == 26) { g_rateBat = !g_rateBat; g_newSeen |= 1 << 9; RateBatApply(); }
             else if (it.id == 27) { g_offClock = !g_offClock; g_newSeen |= 1 << 7; }
