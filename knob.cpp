@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.115"
+#define APP_VERSION L"1.44.116"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2475,6 +2475,10 @@ struct Theme {
 } T;
 
 static Color WithAlpha(Color c, int a) { return Color((BYTE)a, c.GetR(), c.GetG(), c.GetB()); }
+static Color LerpColor(Color a, Color b, float k) {   // a to b, k 0..1
+    auto l = [&](int x, int y) { return (BYTE)lroundf(x + (y - x) * std::max(0.f, std::min(1.f, k))); };
+    return Color(l(a.GetA(), b.GetA()), l(a.GetR(), b.GetR()), l(a.GetG(), b.GetG()), l(a.GetB(), b.GetB()));
+}
 static Color Hex(DWORD rgb) { return Color(255, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255); }
 
 
@@ -3623,8 +3627,13 @@ static void DrawEl(Graphics& g, int index) {
         bool rowHover = hovEl && g_hover.h == H_ROW;
         float rr = S(12);
         // full-row, flat highlights (the design: selected = a light accent wash, playing = a faint one)
+        float so = e.k == E_OUT ? OutOpen(e.idx) : (sel ? 1.f : 0.f);   // a speaker's highlight and accent icon fade with its row opening or closing
         if (e.k == E_MASTER) FillRound(g, T.master, e.r, rr);
-        else if (sel) FillRound(g, T.selRow[rowHover ? 1 : 0], e.r, rr);
+        else if (e.k == E_OUT && so > 0.001f && so < 0.999f) {
+            if (rowHover) FillRound(g, WithAlpha(T.hover, (int)(T.hover.GetA() * (1 - so))), e.r, rr);
+            Color sc = T.selRow[rowHover ? 1 : 0]; FillRound(g, WithAlpha(sc, (int)(sc.GetA() * so)), e.r, rr);
+        }
+        else if (e.k == E_OUT ? so >= 0.999f : sel) FillRound(g, T.selRow[rowHover ? 1 : 0], e.r, rr);
         else if (playing) FillRound(g, WithAlpha(T.accent, 10), e.r, rr);
         else if (pickable && rowHover) FillRound(g, T.hover, e.r, rr);
 
@@ -3663,9 +3672,9 @@ static void DrawEl(Graphics& g, int index) {
                     g_animating = true; KickAnim();
                 } else if (g_calHeard.count(oid)) { detail = L"\u2713 " + std::to_wstring(g_calHeard[oid]) + L" ms"; calDetail = true; }
             }
-            FillRound(g, sel ? T.accent : T.badge, RectF(lx - S(16), cy1 - S(16), S(32), S(32)), S(10));   // rounded-square badge
-            if (devIcon >= 0 && devIcon != DI_MIC) DrawDevIcon(g, devIcon, lx, cy1, sel ? T.onAccent : T.t1);
-            else Glyph(g, lg, g_fIcon, sel ? T.onAccent : T.t1, lx, cy1);
+            FillRound(g, LerpColor(T.badge, T.accent, so), RectF(lx - S(16), cy1 - S(16), S(32), S(32)), S(10));   // rounded-square badge
+            if (devIcon >= 0 && devIcon != DI_MIC) DrawDevIcon(g, devIcon, lx, cy1, LerpColor(T.t1, T.onAccent, so));
+            else Glyph(g, lg, g_fIcon, LerpColor(T.t1, T.onAccent, so), lx, cy1);
             if (devBt) {   // Bluetooth: one clear blue circle on the corner of the icon
                 float bx = lx + S(13.5f), by = cy1 + S(13.5f), br = S(8.5f);
                 SolidBrush bb(Color(255, 31, 111, 235)); g.FillEllipse(&bb, bx - br, by - br, 2 * br, 2 * br);
