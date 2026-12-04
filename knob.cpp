@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.119"
+#define APP_VERSION L"1.44.120"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6681,7 +6681,7 @@ static void PopShow(int kind) {
     g_popWa = wa; g_popSlide = (int)S(20) * (top ? -1 : 1); g_popBottom = !top;
     if (wasShown && g_fXfOn && g_fXfMs > 0 && (w != g_popW || hh != g_popH) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND)) {   // already up: grow or shrink to the new size
         g_popRs = true; g_popRsW0 = g_popW; g_popRsH0 = g_popH; g_popRsW1 = w; g_popRsH1 = hh;
-        g_popRsMs = g_fXfMs;   // its own time in Settings › Flyouts { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }
+        g_popRsMs = g_fXfMs; { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popRsQ0 = n.QuadPart; }   // its own time in Settings › Flyouts
         if (!g_tbp) { timeBeginPeriod(1); g_tbp = true; }   // finer timer ticks so the change in size isn't stepped
     } else { g_popRs = false; g_popW = w; g_popH = hh; }
     g_popAt = PopAnchor(g_popW, g_popH);
