@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.121"
+#define APP_VERSION L"1.44.122"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -181,7 +181,7 @@ static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;
 static bool g_fXfOn = true; static int g_fXfMs = 300;   // a flyout that's up changing to another: resize and fade (its own switch and time)
    // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 31;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8, Mic 16
-static bool g_fCover = true, g_fCentre = true, g_fPlayer = true;
+static bool g_fCentre = true, g_fPlayer = true;
 
 static void ScreenOffNow(); static void PartyStart();
 static bool IsClockScreen(const RECT& rc); static void PaintClock(HWND h, HDC dc);
@@ -399,7 +399,7 @@ static void LoadSettings() {
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
-        g_fCover = gi(L"fcover", 1, 0, 1); g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
+        g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
     { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
       if (swscanf(b, L"%lf,%lf,%lld", &la, &lo, &w) == 3) { g_geoLat = la; g_geoLon = lo; g_geoWhen = w; } }
@@ -492,7 +492,7 @@ static void SaveSettingsImpl() {
         WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
-        wi(L"fcover", g_fCover); wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
+        wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
     { std::wstring n; for (auto& kv : g_night) { n += kv.first + L"=" + (kv.second.on ? L"1," : L"0,") + std::to_wstring(kv.second.str); n.push_back(0); } n.push_back(0);
@@ -5642,7 +5642,7 @@ static const wchar_t* LOCK_TXT[5][3] = {{L"Caps Lock", L"Caps Lock is on", L"Cap
                                        {L"Scroll Lock", L"Scroll Lock is on", L"Scroll Lock is off"}, {L"Insert", L"Overwrite mode", L"Insert mode"},
                                        {L"Mic", L"Microphone on", L"Microphone off"}};
 static int PopDur() { int d = std::max(0, std::min(2000, g_fAnimMs)); return g_popKind == POP_LOCK || g_popKind == POP_DEV ? std::min(d, 200) : d; }   // a lock-key or speaker card only needs a quick slide
-static Color PopAcc() { return g_fCover && g_coverHas ? g_coverAcc : T.accent; }
+static Color PopAcc() { return g_coverHas ? g_coverAcc : T.accent; }
 static void PalAt(float x, float t, float& r, float& g, float& b) {   // x 0..1 across the screen: the cover's colours one after another, blended, drifting slowly
     float P[4][3];
     if ((!g_palParty || g_partyCover) && g_coverHas && g_palHas) memcpy(P, g_pal, sizeof P);   // album cover or rainbow: the Party screen and the flyout each have their own choice
@@ -6004,6 +6004,23 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             gg.DrawString(t.c_str(), -1, ft ? ft : &fT, RectF(r.X, r.Y, r.Width, th), &sf, &b1);
             gg.DrawString(a.c_str(), -1, &fA, RectF(r.X, r.Y + th + S(1), r.Width, S(17)), &sf, &b2);
         };
+        auto coverPhoto = [&](Graphics& gg) {   // the cover itself, blurred, fills the flyout in its full colour. Dark at the left and right only a little, and softly dark along the top and the bottom (no hard cut where the picture ends there)
+            DrawFaded(gg, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), 1.f);
+            {   // an oval, wider than the flyout: its edge is close at the left and right, but not as dark as it was
+                GraphicsPath ov; ov.AddEllipse(RectF(W / 2 - W * 0.8f, H / 2 - H * 1.0f, W * 1.6f, H * 2.0f));
+                PathGradientBrush vg(&ov); vg.SetCenterPoint(PointF(W / 2, H * 0.45f)); vg.SetCenterColor(Color(0, 0, 0, 0));
+                Color sur(185, 0, 0, 0); INT one = 1; vg.SetSurroundColors(&sur, &one);
+                REAL f[4] = {0.f, 0.f, 0.5f, 1.f}, ps[4] = {0.f, 0.3f, 0.7f, 1.f}; vg.SetBlend(f, ps, 4);   // clear in the middle, darkening from a third of the way out
+                gg.FillRectangle(&vg, 0.f, 0.f, W, H);
+            }
+            {   // top and bottom: dark at the very edge, easing out smoothly toward the middle (the bottom more, so white words read)
+                LinearGradientBrush tb(PointF(0, 0), PointF(0, H), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
+                Color cs[6] = {Color(150, 0, 0, 0), Color(70, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(110, 0, 0, 0), Color(190, 0, 0, 0)};
+                REAL ps2[6] = {0.f, 0.14f, 0.34f, 0.58f, 0.82f, 1.f};
+                tb.SetInterpolationColors(cs, ps2, 6);
+                gg.FillRectangle(&tb, 0.f, 0.f, W, H);
+            }
+        };
         if (g_popKind == POP_MEDIA && m) {
             int lay = std::max(0, std::min(5, g_fLayout)); { static const char* ln[6] = {"media flyout: standard", "media flyout: big cover", "media flyout: island", "media flyout: vinyl", "media flyout: poster", "media flyout: slim"}; g_crumb = ln[lay]; }
             bool island = lay == FL_ISLAND, poster = g_fGlow == 5;   // poster: the cover photo behind, white words on it (any layout)
@@ -6014,15 +6031,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             float bx = box.X, by = box.Y, bw = box.Width, bh = box.Height;
             g_crumb = "flyout glow";
             if (poster) {   // Background: Cover photo. The cover itself, blurred, fills the flyout in its full colour; dimmed toward the edges
-                DrawFaded(g, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), 1.f);
-                {   // an oval, wider than tall over the flyout: its edge is close at the left and right (darker there), far above and below (a little)
-                    GraphicsPath ov; ov.AddEllipse(RectF(W / 2 - W * 0.72f, H / 2 - H * 1.0f, W * 1.44f, H * 2.0f));
-                    PathGradientBrush vg(&ov); vg.SetCenterPoint(PointF(W / 2, H * 0.45f)); vg.SetCenterColor(Color(0, 0, 0, 0));
-                    Color sur(235, 0, 0, 0); INT one = 1; vg.SetSurroundColors(&sur, &one);
-                    REAL f[4] = {0.f, 0.f, 0.55f, 1.f}, ps[4] = {0.f, 0.3f, 0.7f, 1.f}; vg.SetBlend(f, ps, 4);   // clear in the middle, darkening from a third of the way out
-                    g.FillRectangle(&vg, 0.f, 0.f, W, H);
-                }
-                LinearGradientBrush shade(PointF(0, 0), PointF(0, H), Color(0, 0, 0, 0), Color(100, 0, 0, 0)); g.FillRectangle(&shade, 0.f, 0.f, W, H);   // a little darker at the bottom so white words read
+                coverPhoto(g);
             } else if (g_fGlow && island) {   // the island changes size as it opens: drawn fresh, a little fainter while it's a pill (the pulse's bars stay strong in the pill too)
                 GraphicsState st = g.Save(); g.TranslateTransform(bx, by);
                 PopGlow(g, bw, bh, 0.64f + 0.36f * g_isK, 0.9f + 0.1f * g_isK);
@@ -6059,14 +6068,14 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             // Colours from the cover on: the cover's colour, on every background. On Cover photo it is made bright and clear (further from grey,
             // full strength, lifted toward white if it's still dark) so it stands out on the photo. Off: Knob's accent everywhere
             Color ctl = acc;
-            if (poster && g_fCover && g_coverHas) {
+            if (poster && g_coverHas) {
                 float r = acc.GetR() / 255.f, g2 = acc.GetG() / 255.f, b = acc.GetB() / 255.f, m = (r + g2 + b) / 3;
                 r = std::max(0.f, m + (r - m) * 1.5f); g2 = std::max(0.f, m + (g2 - m) * 1.5f); b = std::max(0.f, m + (b - m) * 1.5f);
                 float mx = std::max(0.05f, std::max(r, std::max(g2, b))); r /= mx; g2 /= mx; b /= mx;
                 float lum = 0.2126f * r + 0.7152f * g2 + 0.0722f * b, lift = lum < 0.5f ? (0.5f - lum) / (1 - lum) : 0.f;
                 r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
                 ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
-            } else if (!(g_fCover && g_coverHas)) ctl = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // colours not from the cover: white on every layout and background (near black on a light flyout), never an accent colour
+            } else if (!g_coverHas) ctl = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // colours not from the cover: white on every layout and background (near black on a light flyout), never an accent colour
             const float ctlLum = (0.2126f * ctl.GetR() + 0.7152f * ctl.GetG() + 0.0722f * ctl.GetB()) / 255.f;
             const Color ctlIcon = ctlLum > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);   // the play icon: dark on a very light colour
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
@@ -6102,7 +6111,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 if (five) ib(1, "mShuf", m->shuffle && m->canShuf, m->canShuf, 17);
                 ib(2, "mPrev", false, m->canPrev, 18);
                 { RectF pr(x, cy - pp / 2, pp, pp); g_popHits.push_back({3, pr});
-                  Color pc = Color(255, (BYTE)(ctl.GetR() + (255 - ctl.GetR()) * .14f), (BYTE)(ctl.GetG() + (255 - ctl.GetG()) * .14f), (BYTE)(ctl.GetB() + (255 - ctl.GetB()) * .14f));   // a touch lighter than the colour (less than the bar), still clearly the colour
+                  Color pc = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // the play button is white (near black on a light flyout); the colour from the cover is on the progress bar
                   if (g_popHot == 3) pc = Color(255, std::min(255, pc.GetR() + 20), std::min(255, pc.GetG() + 20), std::min(255, pc.GetB() + 20));
                   DrawBall(gg, pr, pc);   // a little roundness: like a ball, lit from the top left
                   { float pl = (0.2126f * pc.GetR() + 0.7152f * pc.GetG() + 0.0722f * pc.GetB()) / 255.f;   // the icon: white on the colour, dark only on a very light button, so it always contrasts
@@ -6397,17 +6406,19 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
+            const bool cover_photo_next = g_coverHas && g_glowFull;   // the cover photo behind it, like the media flyout's, with white words on it
+            if (cover_photo_next) coverPhoto(g);
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
-            const bool fromCover = g_fCover && g_coverHas;   // off: white (near black on a light flyout), like the media flyout's buttons
-            Color nc = fromCover ? acc : (T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34));
+            Color nc = T.dark || cover_photo_next ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // white like the media flyout's play button (near black on a light flyout)
             DrawBall(g, nx, nc);
             float nl = (0.2126f * nc.GetR() + 0.7152f * nc.GetG() + 0.0722f * nc.GetB()) / 255.f;
             Icon(g, "mNext", S(13), nl > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255), nx.X + S(11), nx.Y + S(11));
             float lw = TextW(g, L"Up next", &fLbl);
-            Text(g, L"Up next", &fLbl, T.t2, RectF(S(44), 0, lw + S(4), H));
+            Text(g, L"Up next", &fLbl, cover_photo_next ? Color(204, 255, 255, 255) : T.t2, RectF(S(44), 0, lw + S(4), H));
             float cx = S(44) + lw + S(13);
             cover(g, RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(POP_COVER_RAD));
-            textCol(g, m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false);
+            textCol(g, m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false, nullptr,
+                    cover_photo_next ? Color(255, 255, 255, 255) : Color(0, 0, 0, 0), cover_photo_next ? Color(191, 255, 255, 255) : Color(0, 0, 0, 0));
         } else if (g_popKind == POP_DEV) {   // a speaker card: its icon, its name, its battery when it reports one
             DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
             float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
@@ -9564,7 +9575,6 @@ static void PaintSettings(HDC hdc) {
             h4(L"Media");
             ddCard(14, L"Layout", g_fLayout == 2 ? L"A small pill that opens into the full player when the mouse reaches it" : g_fLayout == 3 ? L"The cover as a record, turning while the song plays" : g_fLayout == 4 ? L"Title and controls in the middle, no cover beside them" : g_fLayout == 5 ? L"One slim row: cover, title and play controls" : L"", {L"Big cover", L"Island", L"Vinyl", L"Centered", L"Slim"}, g_fLayout - 1, -1);
             ddCard(15, L"Background", L"Behind the media flyout, from the song's cover", {L"Plain", L"Rising glow", L"Pulse with the music", L"Cover photo"}, g_fGlow == 0 ? 0 : g_fGlow == 1 ? 1 : g_fGlow == 3 || g_fGlow == 4 ? 2 : 3, -1);
-            switchCard(23, L"Colours from the cover", L"Buttons and the progress bar take the cover's colour; off makes them white", g_fCover);
             msCard(0, L"Stay on screen", L"Media and Up next, in milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it", g_fStayMs);
             h4(L"Toggles");
             {   // which keys show a flyout: one chip each
@@ -9910,7 +9920,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 20) { g_popMedia = !g_popMedia; g_newSeen |= 1 << 11; FlyoutKeysSync(); }
             else if (it.id == 21) { g_popNext = !g_popNext; g_newSeen |= 1 << 12; FlyoutKeysSync(); }
             else if (it.id == 22) { g_popLock = !g_popLock; g_newSeen |= 1 << 13; FlyoutKeysSync(); }
-            else if (it.id == 23) { g_fCover = !g_fCover; BuildGlows(); }
             else if (it.id == 24) g_fCentre = !g_fCentre;
             else if (it.id == 34) g_fXfOn = !g_fXfOn;
             else if (it.id == 25) g_fPlayer = !g_fPlayer;
