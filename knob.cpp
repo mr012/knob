@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.122"
+#define APP_VERSION L"1.44.123"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6030,6 +6030,11 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             { DWORD now = GetTickCount(); if (g_popClockLast && playing) g_popClock += std::min(0.2f, (now - g_popClockLast) / 1000.f); g_popClockLast = now; }
             float bx = box.X, by = box.Y, bw = box.Width, bh = box.Height;
             g_crumb = "flyout glow";
+            // Vinyl: the record hides the left of the card, and more of it in the middle than at the top and bottom. The background (waves, glow)
+            // starts where the record's edge is at the very top and bottom, so none of it is lost behind the record
+            int gx = 0;
+            if (lay == FL_VINYL && !poster) { float cx0 = S(30), cy0 = H / 2, r0 = sqrtf(cx0 * cx0 + cy0 * cy0) + S(3); gx = (int)std::max(0.f, cx0 + sqrtf(std::max(0.f, r0 * r0 - cy0 * cy0)) - S(2)); }
+            const int gw = w - gx;
             if (poster) {   // Background: Cover photo. The cover itself, blurred, fills the flyout in its full colour; dimmed toward the edges
                 coverPhoto(g);
             } else if (g_fGlow && island) {   // the island changes size as it opens: drawn fresh, a little fainter while it's a pill (the pulse's bars stay strong in the pill too)
@@ -6037,20 +6042,20 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 PopGlow(g, bw, bh, 0.64f + 0.36f * g_isK, 0.9f + 0.1f * g_isK);
                 g.Restore(st);
             } else if (g_fGlow == 1 || g_fGlow == 2) {   // the still looks are drawn once, then copied
-                PopCacheKey k = {g_coverGen, g_fGlow, w, h, 0, !T.dark, (DWORD)PopAcc().GetValue()};
+                PopCacheKey k = {g_coverGen, g_fGlow, gw, h, 0, !T.dark, (DWORD)PopAcc().GetValue()};
                 if (!g_popGlowBmp || memcmp(&k, &g_popGlowK, sizeof k) != 0) {
-                    delete g_popGlowBmp; g_popGlowBmp = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB); g_popGlowK = k;
-                    Graphics cg(g_popGlowBmp); cg.SetSmoothingMode(SmoothingModeAntiAlias); PopGlow(cg, W, H);
+                    delete g_popGlowBmp; g_popGlowBmp = new Gdiplus::Bitmap(gw, h, PixelFormat32bppPARGB); g_popGlowK = k;
+                    Graphics cg(g_popGlowBmp); cg.SetSmoothingMode(SmoothingModeAntiAlias); PopGlow(cg, (float)gw, H);
                     {   // the glow dies out toward the left and right edges instead of ending in a hard line
-                        BitmapData bd; Rect lr(0, 0, w, h);
+                        BitmapData bd; Rect lr(0, 0, gw, h);
                         if (g_popGlowBmp->LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-                            int ramp = std::max(8, (int)(w * 0.16f));
+                            int ramp = std::max(8, (int)(gw * 0.16f));
                             for (int y = 0; y < h; y++) {
                                 UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
                                 for (int x = 0; x < ramp; x++) {
                                     float u = (x + 0.5f) / ramp, mm = u * u * (3 - 2 * u);
                                     for (int side = 0; side < 2; side++) {
-                                        UINT32& px = row[side ? w - 1 - x : x];
+                                        UINT32& px = row[side ? gw - 1 - x : x];
                                         UINT32 a = (UINT32)(((px >> 24) & 255) * mm), r = (UINT32)(((px >> 16) & 255) * mm), gg = (UINT32)(((px >> 8) & 255) * mm), b = (UINT32)((px & 255) * mm);
                                         px = (a << 24) | (r << 16) | (gg << 8) | b;
                                     }
@@ -6060,8 +6065,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                         }
                     }
                 }
-                g.DrawImage(g_popGlowBmp, Rect(0, 0, w, h), 0, 0, w, h, UnitPixel);
-            } else if (g_fGlow) PopGlow(g, W, H);
+                g.DrawImage(g_popGlowBmp, Rect(gx, 0, gw, h), 0, 0, gw, h, UnitPixel);
+            } else if (g_fGlow) { GraphicsState st2 = g.Save(); g.TranslateTransform((float)gx, 0); PopGlow(g, (float)gw, H); g.Restore(st2); }
             g_crumb = "flyout body";
             // ---- the parts every layout is made of
             Color cMain = poster ? Color(255, 255, 255, 255) : T.t1, cSub = poster ? Color(191, 255, 255, 255) : T.t2, cIcon = poster ? Color(217, 255, 255, 255) : T.t2, cDim = poster ? Color(128, 255, 255, 255) : T.t3;
