@@ -60,13 +60,13 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.123"
+#define APP_VERSION L"1.44.124"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -6881,18 +6881,25 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
+static DWORD g_seekT = 0;   // when the position last jumped inside the same song (a seek): the pause/play blip that comes with it isn't news
+static int g_flipTo = 0; static std::wstring g_flipId;   // a play/pause change that is waiting a moment to prove it's real
 static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     g_crumb = "MediaApply";
     if (m->newCover) { delete g_cover; g_coverGen++; g_cover = m->cover; m->cover = nullptr; CoverColours(); BuildGlows(); }
     int why = m->why;
-    std::wstring prevId; int prevSt = -1;
-    if (MSess* pc = MediaCur()) { prevId = pc->aumid; prevSt = pc->status; }
+    std::wstring prevId, prevTitle; int prevSt = -1; INT64 prevPos = 0;
+    if (MSess* pc = MediaCur()) { prevId = pc->aumid; prevSt = pc->status; prevTitle = pc->title; prevPos = MediaPos(*pc); }
     g_ms.s = std::move(m->s); g_ms.cur = m->cur;
     delete m->cover; delete m;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
         if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
-        if (flip && g_popMedia && !g_visible && GetTickCount() > 5000) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
+        if (nc->aumid == prevId && nc->title == prevTitle && nc->end > 0 && llabs(MediaPos(*nc) - prevPos) > 30000000LL) g_seekT = GetTickCount();   // the position jumped by more than 3 s: someone moved in the song
+        if (flip && g_popMedia && !g_visible && GetTickCount() > 5000) {
+            // a seek makes a player blink paused and playing again within a moment: wait a little and show it only if it really stayed that way
+            g_flipTo = nc->status; g_flipId = nc->aumid; SetTimer(g_hwnd, TIMER_MEDIAFLIP, 600, nullptr);
+        }
+        if (g_flipTo && (nc->aumid != g_flipId || nc->status != g_flipTo)) { g_flipTo = 0; KillTimer(g_hwnd, TIMER_MEDIAFLIP); }   // it went back (a blip) or another player took over
     }
     if (g_ckNow) for (HWND bw : g_blackWnds) if (GetWindowLongPtrW(bw, GWLP_USERDATA) & 1) InvalidateRect(bw, nullptr, FALSE);   // the clock screen shows what's playing
     if (g_ckNow && g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE);
@@ -10426,6 +10433,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) ScreenOffNow();
             return 0;
         } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
+        } else if (wp == TIMER_MEDIAFLIP) {
+            KillTimer(h, TIMER_MEDIAFLIP);
+            MSess* c = MediaCur();
+            if (g_flipTo && c && c->aumid == g_flipId && c->status == g_flipTo && !g_visible && GetTickCount() - g_seekT > 4000 && GetTickCount() - g_mediaCmdTick > 1500) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
+            g_flipTo = 0; return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
