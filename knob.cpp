@@ -60,13 +60,13 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.128"
+#define APP_VERSION L"1.44.129"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_NIGHT = 14, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -136,10 +136,6 @@ static CRITICAL_SECTION g_bcs;               // guards the display worker's requ
 static std::map<std::wstring, std::pair<int, int>> g_lastMon;       // monitor name -> last brightness / contrast
 static std::map<std::wstring, int> g_delay;                         // output id -> sync delay (ms)
 static bool g_restoreAllNext = false;                               // after resume: treat every monitor as reconnected
-struct NightCfg { bool on = false; int str = 40; };
-static std::map<std::wstring, NightCfg> g_night;   // monitor name -> night light
-static int g_nightAuto = 0;                        // 0 whenever it's switched on, 1 evenings only (7 pm - 7 am)
-static double g_geoLat = 999, g_geoLon = 999; static long long g_geoWhen = 0;   // rough location for "Sunset to sunrise" (2 decimals)
 static int g_newSeen = 0;   // "NEW" tags in Settings: a bit per setting, cleared once you've used it
 // Turn off displays, the clock on the black screen, Party screen, refresh rate on battery
 static const int OFF_MIN[7] = {0, 5, 10, 15, 30, 60, 120};
@@ -383,7 +379,6 @@ static void LoadSettings() {
     g_themeMode = std::max(0, std::min(2, (int)GetPrivateProfileIntW(L"main", L"theme", 0, g_iniPath.c_str())));
     g_openOn = std::max(0, std::min(1, (int)GetPrivateProfileIntW(L"main", L"openon", 0, g_iniPath.c_str())));
     g_autoSwitch = GetPrivateProfileIntW(L"main", L"autoswitch", 1, g_iniPath.c_str()) != 0;
-    g_nightAuto = std::min(2, (int)GetPrivateProfileIntW(L"main", L"nightauto", 0, g_iniPath.c_str()));
     g_newSeen = (int)GetPrivateProfileIntW(L"main", L"newseen", 0, g_iniPath.c_str());
     {
         auto gi = [&](const wchar_t* k, int d, int lo, int hi) { return std::max(lo, std::min(hi, (int)GetPrivateProfileIntW(L"main", k, d, g_iniPath.c_str()))); };
@@ -401,8 +396,6 @@ static void LoadSettings() {
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
-    { wchar_t b[64]; GetPrivateProfileStringW(L"main", L"geo", L"", b, 64, g_iniPath.c_str()); double la, lo; long long w;
-      if (swscanf(b, L"%lf,%lf,%lld", &la, &lo, &w) == 3) { g_geoLat = la; g_geoLon = lo; g_geoWhen = w; } }
     { wchar_t cb[512] = {}; GetPrivateProfileStringW(L"main", L"calldev", L"", cb, 512, g_iniPath.c_str()); g_callDev = cb; }
     { wchar_t cb[512] = {}; GetPrivateProfileStringW(L"main", L"prefout", L"", cb, 512, g_iniPath.c_str()); g_prefOut = cb; GetPrivateProfileStringW(L"main", L"prefoutname", L"", cb, 512, g_iniPath.c_str()); g_prefOutName = cb; }
     {   // sections stored as key=value lists
@@ -415,8 +408,6 @@ static void LoadSettings() {
             }
         };
         readSection(L"delay", [](const std::wstring& k, const std::wstring& v) { g_delay[k] = _wtoi(v.c_str()); });
-        readSection(L"nightlight", [](const std::wstring& k, const std::wstring& v) {
-            int on = 0, st = 40; if (swscanf(v.c_str(), L"%d,%d", &on, &st) >= 1) g_night[k] = {on != 0, std::max(0, std::min(100, st))}; });
         readSection(L"ddcworked", [](const std::wstring& k, const std::wstring&) { g_ddcWorked.insert(k); });
         readSection(L"ddcsendonly", [](const std::wstring& k, const std::wstring&) { g_sendOnly.insert(k); });
         readSection(L"lastdisplay", [](const std::wstring& k, const std::wstring& v) {
@@ -481,7 +472,6 @@ static void SaveSettingsImpl() {
     WritePrivateProfileStringW(L"main", L"theme", std::to_wstring(g_themeMode).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"openon", std::to_wstring(g_openOn).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"autoswitch", g_autoSwitch ? L"1" : L"0", g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"nightauto", std::to_wstring(g_nightAuto).c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"newseen", std::to_wstring(g_newSeen).c_str(), g_iniPath.c_str());
     {
         auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
@@ -494,9 +484,6 @@ static void SaveSettingsImpl() {
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
-    if (g_geoLat < 900) { wchar_t b[64]; swprintf(b, 64, L"%.2f,%.2f,%lld", g_geoLat, g_geoLon, g_geoWhen); WritePrivateProfileStringW(L"main", L"geo", b, g_iniPath.c_str()); }
-    { std::wstring n; for (auto& kv : g_night) { n += kv.first + L"=" + (kv.second.on ? L"1," : L"0,") + std::to_wstring(kv.second.str); n.push_back(0); } n.push_back(0);
-      WritePrivateProfileSectionW(L"nightlight", n.c_str(), g_iniPath.c_str()); }
     WritePrivateProfileStringW(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"prefout", g_prefOut.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"prefoutname", g_prefOutName.c_str(), g_iniPath.c_str());
     WritePrivateProfileStringW(L"main", L"keepawake", g_keepAwake ? L"1" : L"0", g_iniPath.c_str());
@@ -2338,75 +2325,7 @@ static void SetDisplayMode(int idx, int dupOf) {   // dupOf -1 = extend, else sh
         SetDisplayConfig((UINT32)oldP.size(), oldP.data(), (UINT32)oldM.size(), oldM.data(), SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES | SDC_SAVE_TO_DATABASE);
 }
 
-// night light: a warm tint through the screen's gamma ramp; strength 0-100
-static std::set<std::wstring> g_gammaSet;          // GDI sources Knob has tinted (put back on exit)
-// "Sunset to sunrise": where you are comes from your internet address (looked up once a week, only with that schedule on)
 static bool HttpGet(const std::wstring& url, std::string& out, const std::wstring& saveTo, DWORD* status, int timeoutMs, const wchar_t* agent = nullptr);
-static DWORD WINAPI GeoProc(void*) {
-    std::string js;
-    if (HttpGet(L"https://ipapi.co/json/", js, L"", nullptr, 0)) {
-        auto num = [&](const char* k) { size_t p = js.find(std::string("\"") + k + "\""); if (p == std::string::npos) return 999.0; p = js.find(':', p); return p == std::string::npos ? 999.0 : atof(js.c_str() + p + 1); };
-        double la = num("latitude"), lo = num("longitude");
-        if (la > -90 && la < 90 && lo > -180 && lo < 180) {   // handed to the main thread, which owns these values
-            double* v = new double[2]{la, lo};
-            if (!PostMessageW(g_hwnd, WM_APP + 31, 0, (LPARAM)v)) delete[] v;
-        }
-    }
-    return 0;
-}
-static void GeoRefresh() {
-    static DWORD last = 0;
-    if (g_nightAuto != 2 || (g_geoLat < 900 && time(nullptr) - g_geoWhen < 7 * 86400)) return;
-    if (last && GetTickCount() - last < 3600 * 1000) return;   // at most once an hour when it fails
-    last = GetTickCount();
-    HANDLE t = CreateThread(nullptr, 0, GeoProc, nullptr, 0, nullptr); if (t) CloseHandle(t);
-}
-static int SunMinutes(bool rise) {   // local minutes after midnight of sunrise or sunset today; -1 none (polar day/night)
-    SYSTEMTIME st; GetLocalTime(&st);
-    static const int cum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
-    int N = cum[st.wMonth - 1] + st.wDay + ((st.wMonth > 2 && st.wYear % 4 == 0) ? 1 : 0);
-    const double D = 3.14159265358979 / 180;
-    double lngH = g_geoLon / 15, t = N + ((rise ? 6 : 18) - lngH) / 24, M = 0.9856 * t - 3.289;
-    double L = fmod(M + 1.916 * sin(M * D) + 0.020 * sin(2 * M * D) + 282.634 + 720, 360.0);
-    double RA = fmod(atan(0.91764 * tan(L * D)) / D + 720, 360.0);
-    RA += floor(L / 90) * 90 - floor(RA / 90) * 90; RA /= 15;
-    double sinDec = 0.39782 * sin(L * D), cosDec = cos(asin(sinDec));
-    double cosH = (cos(90.833 * D) - sinDec * sin(g_geoLat * D)) / (cosDec * cos(g_geoLat * D));
-    if (cosH > 1 || cosH < -1) return -1;
-    double H = (rise ? 360 - acos(cosH) / D : acos(cosH) / D) / 15;
-    double UT = fmod(H + RA - 0.06571 * t - 6.622 - lngH + 48, 24.0);
-    SYSTEMTIME u; GetSystemTime(&u);
-    FILETIME fl, fu; SystemTimeToFileTime(&st, &fl); SystemTimeToFileTime(&u, &fu);
-    ULARGE_INTEGER ql, qu; ql.LowPart = fl.dwLowDateTime; ql.HighPart = fl.dwHighDateTime; qu.LowPart = fu.dwLowDateTime; qu.HighPart = fu.dwHighDateTime;
-    double off = ((long long)ql.QuadPart - (long long)qu.QuadPart) / 600000000.0;   // minutes ahead of UTC
-    return (int)fmod(UT * 60 + off + 2880, 1440.0);
-}
-static bool NightActive(const std::wstring& name) {
-    auto it = g_night.find(name); if (it == g_night.end() || !it->second.on || it->second.str <= 0) return false;
-    SYSTEMTIME t; GetLocalTime(&t); int now = t.wHour * 60 + t.wMinute;
-    if (g_nightAuto == 2 && g_geoLat < 900) {   // sunset to sunrise
-        int rise = SunMinutes(true), set = SunMinutes(false);
-        if (rise >= 0 && set >= 0) return set > rise ? (now >= set || now < rise) : (now >= set && now < rise);
-    }
-    if (g_nightAuto >= 1) return t.wHour >= 19 || t.wHour < 7;   // evenings (and sunset to sunrise until the location is known)
-    return true;
-}
-static bool SetGamma(const std::wstring& gdi, int str) {
-    HDC dc = CreateDCW(L"DISPLAY", gdi.c_str(), nullptr, nullptr);
-    if (!dc) return false;
-    bool ok = false;
-    for (float k : {1.f, 0.6f, 0.35f}) {   // Windows refuses ramps too far from normal: back off until it takes
-        float s = str / 100.f * k;
-        float mul[3] = {1.f, 1.f - 0.28f * s, 1.f - 0.62f * s};
-        WORD ramp[3][256];
-        for (int c = 0; c < 3; c++) for (int i = 0; i < 256; i++) ramp[c][i] = (WORD)std::min(65535.f, i * 257 * mul[c]);
-        if (SetDeviceGammaRamp(dc, ramp)) { ok = true; break; }
-        if (str == 0) break;
-    }
-    DeleteDC(dc);
-    if (ok) { if (str > 0) g_gammaSet.insert(gdi); else g_gammaSet.erase(gdi); }
-    return ok;
-}
 // Night light is Windows' own (as HDR is): Knob turns it on and off exactly as Quick Settings does, through the setting Windows keeps for it,
 // and Windows applies it, keeps it after sleep and runs its schedule. Strength and schedule are set in Windows' Night light settings.
 // (It's for all screens together, as in Windows.)
@@ -2432,15 +2351,6 @@ static bool WinNightSet(bool on) {
     KLog(L"NIGHT", L"Windows' night light %s: %s", on ? L"on" : L"off", ok ? L"set" : L"FAILED");
     return ok;
 }
-static void ApplyNight() {   // (Knob no longer tints screens itself: one left from an older version is put back to normal)
-    std::set<std::wstring> done;
-    for (auto& m : g_mons) {
-        if (m.cloneOf >= 0 || done.count(m.gdi)) continue;
-        done.insert(m.gdi);
-        if (g_gammaSet.count(m.gdi) || g_night.count(m.name)) SetGamma(m.gdi, 0);
-    }
-}
-static void ResetGamma() { auto all = g_gammaSet; for (auto& gdi : all) SetGamma(gdi, 0); }
 
 // dim further: a dark, click-through layer over one screen, below what the monitor itself can do
 static std::map<std::wstring, int> g_dim;           // monitor name -> 0-80 % darker (not saved)
@@ -2583,7 +2493,7 @@ enum : wchar_t {
 };
 
 // ---------------------------------------------------------------- layout model
-enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_MONNL, E_NOTE, E_DTOP, E_MONOFF };
+enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
 enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
@@ -2934,7 +2844,7 @@ static Hit HitTest(float x, float y) {
         } else if (e.k == E_MONOFF) {
             if (InRect(OffExt(e), x, y)) h.h = H_OFFEXT;
             else if (InRect(OffDup(e), x, y)) h.h = H_OFFDUP;
-        } else if (e.k == E_MONB || e.k == E_MONC || e.k == E_MONDIM || e.k == E_MONNL) {
+        } else if (e.k == E_MONB || e.k == E_MONC || e.k == E_MONDIM) {
             RectF sl = CtlSlider(e, SliderCy(e)); sl.X -= S(10); sl.Width += S(20);
             const MonUI& hm = g_mons[e.idx];
             if (e.k == E_MONB && !hm.ok && hm.canTry) {
@@ -2942,7 +2852,7 @@ static Hit HitTest(float x, float y) {
                 if (mine && g_tryPhase == 2) { if (InRect(DdcYes(e), x, y)) h.h = H_DDCYES; else if (InRect(DdcNo(e), x, y)) h.h = H_DDCNO; }
                 else if (!mine || g_tryPhase == 0) { if (hm.state != ST_CHECKING && InRect(DdcLink(e), x, y)) h.h = H_DDCTRY; }
             }
-            else if (InRect(sl, x, y) && (hm.ok || e.k == E_MONNL || e.k == E_MONDIM)) h.h = H_SLIDER;
+            else if (InRect(sl, x, y) && (hm.ok || e.k == E_MONDIM)) h.h = H_SLIDER;
         } else if (e.k == E_MONO) {
             if (InRect(OrientBtn(e), x, y)) h.h = H_DROPDOWN;
             else if (HasInputs(e.idx) && InRect(InputBtn(e), x, y)) h.h = H_INPUTDD;
@@ -2970,7 +2880,6 @@ static float ElValue(const El& e) {
     case E_MASTER: { int d = DefaultOut(); return d >= 0 ? g_out[d].level : 0; }
     case E_MONB: return g_mons[e.idx].pct / 100.f;
     case E_MONDIM: { auto it = g_dim.find(g_mons[e.idx].name); return it == g_dim.end() ? 0.f : it->second / 80.f; }
-    case E_MONNL: { auto it = g_night.find(g_mons[e.idx].name); return it == g_night.end() ? 0.4f : it->second.str / 100.f; }
     case E_MONC: return g_mons[e.idx].con / 100.f;
     default: return 0;
     }
@@ -3017,7 +2926,6 @@ static void SetElValue(const El& e, float v) {
                    if (p > 0 && g_dim.count(g_mons[e.idx].name)) { g_dim.erase(g_mons[e.idx].name); ApplyDim(); }   // brighter again: no extra dimming
                    break; }
     case E_MONDIM: { g_dim[g_mons[e.idx].name] = (int)lround(v * 80); ApplyDim(); break; }
-    case E_MONNL: { auto& n = g_night[g_mons[e.idx].name]; n.str = (int)lround(v * 100); ApplyNight(); break; }
     case E_MONC: { int p = (int)lround(v * 100); if (p != g_mons[e.idx].con) { g_mons[e.idx].con = p; MonSet(e.idx, 1, p); } break; }
     default: break;
     }
@@ -3859,10 +3767,9 @@ static void DrawEl(Graphics& g, int index) {
     float icx = e.r.X + S(6) + S(16);
     if (e.k == E_MONC) Icon(g, "contrast", S(18), T.t1, icx, cy);
     else if (e.k == E_MONDIM) Icon(g, "sunLow", S(18), T.t1, icx, cy);              // dim further
-    else if (e.k == E_MONNL) Icon(g, "moon", S(18), Color(255, 255, 154, 60), icx, cy);   // night light strength, warm
     else Icon(g, "sun", S(18), T.t1, icx, cy);
     RectF sl = CtlSlider(e, cy);
-    if (e.k == E_MONDIM || e.k == E_MONNL) {   // Knob's own controls: always available
+    if (e.k == E_MONDIM) {   // Knob's own control: always available
         float v = ElValue(e);
         int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
         DrawSlider(g, sl, v, false, st);
@@ -4237,7 +4144,7 @@ static void Paint(HDC hdc) {
             if (g_els[i].k != E_MONHEAD) continue;
             int mi = g_els[i].idx; if (mi < 0 || mi >= (int)g_mons.size() || WinNight() != 1) continue;
             float bottom = g_els[i].r.Y + g_els[i].r.Height;
-            for (auto& e2 : g_els) if (e2.idx == mi && (e2.k == E_MONB || e2.k == E_MONC || e2.k == E_MONDIM || e2.k == E_MONNL || e2.k == E_MONO)) bottom = std::max(bottom, e2.r.Y + e2.r.Height);
+            for (auto& e2 : g_els) if (e2.idx == mi && (e2.k == E_MONB || e2.k == E_MONC || e2.k == E_MONDIM || e2.k == E_MONO)) bottom = std::max(bottom, e2.r.Y + e2.r.Height);
             FillRound(g, Color(18, 255, 138, 42), RectF(g_els[i].r.X, g_els[i].r.Y - S(4), g_els[i].r.Width, bottom + S(2) - g_els[i].r.Y + S(4)), S(10));
         }
         for (int i = 0; i < (int)g_els.size(); i++) DrawEl(g, i);
@@ -6093,8 +6000,6 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
                 ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
             } else if (!g_coverHas) ctl = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // colours not from the cover: white on every layout and background (near black on a light flyout), never an accent colour
-            const float ctlLum = (0.2126f * ctl.GetR() + 0.7152f * ctl.GetG() + 0.0722f * ctl.GetB()) / 255.f;
-            const Color ctlIcon = ctlLum > 0.72f ? Color(255, 17, 17, 17) : Color(255, 255, 255, 255);   // the play icon: dark on a very light colour
             auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
                 g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
                 Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = ctl;
@@ -8729,7 +8634,7 @@ static void FlyoutLockNow() {
 // ---------------------------------------------------------------- settings window
 enum { SP_GENERAL, SP_SOUND, SP_DISPLAY, SP_FLYOUTS, SP_APPEAR, SP_ABOUT, SP_COUNT };
 static const wchar_t* SP_NAMES[SP_COUNT] = {L"General", L"Sound", L"Display", L"Flyouts", L"Appearance", L"About"};
-enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_NLSL, SK_PICSL, SK_STEPSL, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FLYCHIP };
+enum SKind { SK_NAV, SK_SWITCH, SK_LINK, SK_BUTTON, SK_STYLE, SK_SWATCH, SK_HK, SK_STEP, SK_PAPPLY, SK_PUPDATE, SK_PRENAME, SK_PDELETE, SK_PNEW, SK_DELAY, SK_RESETHK, SK_ACCMODE, SK_COLOR, SK_THEME, SK_DDBTN, SK_DDOPT, SK_HKDEL, SK_HKADD, SK_RTSRC, SK_RTDST, SK_RTDELAY, SK_PICSL, SK_STEPSL, SK_ARR, SK_ARRVIEW, SK_CHIP, SK_MS, SK_FLYCHIP };
 static int g_sddOpen = -1;
 static float g_sddScroll = 0, g_sddMax = 0;   // an open list taller than the window scrolls on its own
 static RectF g_sddRect;
@@ -8751,7 +8656,6 @@ static HBRUSH g_editBrush;
 static int g_setPage = SP_GENERAL, g_editProfile = -1, g_sDragDelay = -1, g_sDragColor = 0;   // 1 hue, 2 intensity
 static int g_sDragStep = 0;   // the size or brightness slider being dragged (its card id)
 static bool g_sDragPic = false;   // the picture brightness slider being dragged
-static int g_sDragNl = -1;   // night light strength slider being dragged (screen index)
 static int g_setW = 0, g_setH = 0;
 static float g_setScroll = 0, g_setContentH = 0;
 static std::vector<SItem> g_sItems;
@@ -9788,14 +9692,6 @@ static void SettingsStepAt(float x) {   // size and brightness: the slider snaps
         return;
     }
 }
-static void SettingsNlAt(float x) {   // night light strength slider in Settings › Display
-    for (auto& it : g_sItems) if (it.kind == SK_NLSL && it.id == g_sDragNl && g_sDragNl < (int)g_mons.size()) {
-        RectF sl(it.r.X + S(10), it.r.Y, it.r.Width - S(20), it.r.Height);
-        g_night[g_mons[g_sDragNl].name].str = (int)lround(std::max(0.f, std::min(1.f, (x - sl.X) / sl.Width)) * 100);
-        ApplyNight(); SettingsChanged();
-        return;
-    }
-}
 static void SettingsDelayAt(float x) {
     for (auto& it : g_sItems) if (it.kind == SK_DELAY && it.id == g_sDragDelay) {
         RectF sl(it.r.X + S(10), it.r.Y, it.r.Width - S(20), it.r.Height);
@@ -9835,7 +9731,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
         if (g_sDragDelay >= 0) { SettingsDelayAt(x); return 0; }
         if (g_sDragColor) { SettingsColorAt(x); return 0; }
-        if (g_sDragNl >= 0) { SettingsNlAt(x); return 0; }
         if (g_sDragPic) { SettingsPicAt(x); return 0; }
         if (g_sDragStep) { SettingsStepAt(x); return 0; }
         if (g_arrDrag) {   // the other screen follows the mouse, snapping to the main screen's nearest side
@@ -9904,7 +9799,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 if (HkParamKind(a) == 2 && !g_prof.empty()) s2.param = g_prof[0].name;
                 g_sc.push_back(s2); g_capture = (int)g_sc.size() - 1; UnregisterHotkeys(); SaveSettings();
             }
-            if (dd == 5) { g_nightAuto = std::min(2, k); SaveSettings(); GeoRefresh(); ApplyNight(); }
             if (dd >= 10 && dd <= 15 && dd != 12 && dd != 13) { int* v[6] = {&g_fPos, &g_fScreen, nullptr, nullptr, &g_fLayout, &g_fGlow}; *v[dd - 10] = dd == 14 ? k + 1 : dd == 15 ? (k == 2 ? 3 : k >= 3 ? 5 : k) : k; /* (Background: Plain, Rising glow, Pulse, Cover photo) */ if (g_popShown) PopEnd(); SaveSettings(); }
             if (dd == 16) { g_offDelay = std::max(0, std::min(6, k)); g_newSeen |= 1 << 6; SaveSettings(); }
             if (dd == 17 || dd == 18) {
@@ -10038,7 +9932,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case SK_DELAY: g_sDragDelay = it.id; SetCapture(h); SettingsDelayAt(x); return 0;
         case SK_HKDEL: if (it.id < (int)g_sc.size()) { UnregisterHotkeys(); g_sc.erase(g_sc.begin() + it.id); g_capture = -1; RegisterHotkeys(); SaveSettings(); } break;
         case SK_HKADD: g_sddOpen = g_sddOpen == 4 ? -1 : 4; InvalidateRect(h, nullptr, FALSE); return 0;
-        case SK_NLSL: g_sDragNl = it.id; SetCapture(h); SettingsNlAt(x); return 0;
         case SK_PICSL: g_sDragPic = true; SetCapture(h); SettingsPicAt(x); return 0;
         case SK_STEPSL: g_sDragStep = it.id; SetCapture(h); SettingsStepAt(x); return 0;
         case SK_ARR: {   // pick up the other screen
@@ -10078,7 +9971,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         if (g_sDragDelay >= 0) { g_sDragDelay = -1; ReleaseCapture(); SaveSettings(); RestartRouter(); SettingsChanged(); }
         if (g_sDragColor) { g_sDragColor = 0; ReleaseCapture(); SaveSettings(); UpdateTrayIcon(); SettingsChanged(); }
-        if (g_sDragNl >= 0) { g_sDragNl = -1; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragPic) { g_sDragPic = false; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_sDragStep) { g_sDragStep = 0; ReleaseCapture(); SaveSettings(); SettingsChanged(); }
         if (g_arrDrag) { g_arrDrag = false; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE); }
@@ -10316,9 +10208,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_HOTKEY: if (wp >= 100 && (int)wp < 100 + (int)g_sc.size()) RunHotkey(g_sc[wp - 100].act, g_sc[wp - 100].param); return 0;
     case WM_APP_AUDIOCHANGED: SetTimer(h, TIMER_AUDIODEBOUNCE, 200, nullptr); return 0;
-    case WM_APP + 31:   // location for sunset to sunrise arrived
-        if (double* v = (double*)lp) { g_geoLat = v[0]; g_geoLon = v[1]; g_geoWhen = (long long)time(nullptr); delete[] v; }
-        SaveSettings(); ApplyNight(); return 0;
     case WM_APP_MONITORS: {
         if (!g_demo) CountScreens();
         MonMsg* m = (MonMsg*)lp;
@@ -10363,7 +10252,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (g_mons[i].hasCon && it->second.second >= 0 && it->second.second != g_mons[i].con) { g_mons[i].con = it->second.second; MonSet(i, 1, it->second.second); }
                 }
             }
-            if (m->fromEnum) { g_restoreAllNext = false; ApplyNight(); ApplyDim(); }
+            if (m->fromEnum) { g_restoreAllNext = false; ApplyDim(); }
             if (g_ddOpen >= (int)g_mons.size()) g_ddOpen = -1;
             if (g_visible) InvalidateRect(h, nullptr, FALSE);
         }
@@ -10378,7 +10267,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (g_set) InvalidateRect(g_set, nullptr, FALSE);
             return 0;
         }
-        if (wp == TIMER_NIGHT) { GeoRefresh(); ApplyNight(); return 0; }
         if (wp == TIMER_DELAYAPPLY) { KillTimer(h, TIMER_DELAYAPPLY); RestartRouter(); return 0; }
         if (wp == TIMER_FADE) {
             if (g_visible) InvalidateRect(h, nullptr, FALSE);
@@ -10669,7 +10557,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONUP:
         if (g_dragEl >= 0) {
-            if (g_dragEl < (int)g_els.size() && g_els[g_dragEl].k == E_MONNL) SaveSettings();
             g_dragEl = -1; ReleaseCapture(); InvalidateRect(h, nullptr, FALSE);
         }
         return 0;
@@ -10760,10 +10647,6 @@ static bool InstallOrUpdate() {
         if ((int)v == ParseVer(APP_VERSION)) { PostMessageW(running, WM_APP_SHOW, 0, 0); return true; }   // same version: just open it
         PostMessageW(running, WM_APP_QUIT, 0, 0);   // older Knob: let it save and close
         WaitForExit(running);
-    }
-    if (HWND old = FindWindowW(L"LiteMixFlyout", nullptr)) {   // the app's previous name
-        PostMessageW(old, WM_CLOSE, 0, 0);
-        WaitForExit(old);
     }
     if (!installed && GetFileAttributesW(inst.c_str()) != INVALID_FILE_ATTRIBUTES && FileVerPacked(inst) > ParseVer(APP_VERSION)) {   // an old Knob.exe started by hand: run the newer installed one instead of replacing it with this
         if ((INT_PTR)ShellExecuteW(nullptr, L"open", inst.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32) return true;
@@ -10994,7 +10877,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     }
     SetTimer(g_hwnd, TIMER_UPDCHECK, 15000, nullptr);   // first check 15 s after start
     SetTimer(g_hwnd, TIMER_OFFAT, 15000, nullptr);      // Turn off displays after no activity: looked at every 15 seconds, only when set
-    SetTimer(g_hwnd, TIMER_NIGHT, 60000, nullptr);      // night light: follow the evening schedule, and come back if Windows resets it
     SetTimer(g_hwnd, TIMER_TRAYPIN, 3000, nullptr);
     if (cmd && wcsstr(cmd, L"--show")) PostMessageW(g_hwnd, WM_APP_SHOW, 0, 0);   // just installed / updated: show it
 
@@ -11011,7 +10893,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     }
     StopRouter();
     g_appExtra.clear(); RestartAppRouters();   // stop every app copy
-    ResetGamma(); g_dim.clear(); ApplyDim();     // screens back to normal colour, no dark layer
+    g_dim.clear(); ApplyDim();     // no dark layer left
     UnregisterHotkeys();
     CloseIdentify();
     Shell_NotifyIconW(NIM_DELETE, &g_nid);
