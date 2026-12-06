@@ -60,12 +60,15 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.133"
+#define APP_VERSION L"1.44.134"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
-enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE };
+enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE,
+       WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
+       WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
+       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -1640,7 +1643,7 @@ static DWORD WINAPI CalibrateProc(LPVOID p) {
         int worst = 0; std::wstring worstId, worstName;   // most negative delay = slowest speaker
         for (int k = 0; k < (int)ts->size(); k++) {
             if (g_calCancel) { res->status = L"Stopped"; res->delays.clear(); ok = 0; break; }
-            if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 33, k, 0);   // the panel shows which speaker is chirping
+            if (g_hwnd) PostMessageW(g_hwnd, WM_APP_CALCHIRP, k, 0);   // the panel shows which speaker is chirping
             CalTarget& t = (*ts)[k];
             double off = 0; int r = CalRound(outDev, micDev, k, chirp, chirpQ, off);
             if (r == 0) {
@@ -1656,7 +1659,7 @@ static DWORD WINAPI CalibrateProc(LPVOID p) {
                 off = got.size() == 1 ? got[0] : got.size() == 2 ? (got[0] + got[1]) / 2 : got[1];
                 int nd = (int)lround(t.delayMs - off);   // to the millisecond
                 if (g_calRefineRun) { if (abs(nd - t.delayMs) > 40) nd = t.delayMs; }   // the check pass only trims; a big jump means this reading was off
-                if (g_hwnd && !g_calRefineRun) PostMessageW(g_hwnd, WM_APP + 34, k, (LPARAM)(INT_PTR)lround(fabs(off)));   // the check pass leaves the list showing the first measurement
+                if (g_hwnd && !g_calRefineRun) PostMessageW(g_hwnd, WM_APP_CALHEARD, k, (LPARAM)(INT_PTR)lround(fabs(off)));   // the check pass leaves the list showing the first measurement
                 if (nd < worst) { worst = nd; worstId = t.id; worstName = t.name; }
                 if (nd < -10 && g_calPass == 1) notes += t.name + L" couldn't be lined up fully. ";
                 nd = g_calApps ? std::max(-2000, std::min(2000, nd)) : std::max(0, std::min(2000, nd));   // app copies: keep "faster than main" too
@@ -2143,7 +2146,7 @@ static void WorkerProbe() {   // asks every external monitor what it supports an
         if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, u8, n - 1, &w, nullptr); CloseHandle(h); }
         free(u8);
     }
-    if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 40, 0, 0);
+    if (g_hwnd) PostMessageW(g_hwnd, WM_APP_DDCREPORT, 0, 0);
 }
 static DWORD WINAPI BrightProc(LPVOID) {
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -2213,7 +2216,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
             bool a = SetVCPFeature(p, 0x10, 20) != 0;
             Sleep(1500);
             bool b = SetVCPFeature(p, 0x10, 80) != 0;
-            if (g_hwnd) PostMessageW(g_hwnd, WM_APP + 21, (WPARAM)tryIdx, (a || b) ? 1 : 0);
+            if (g_hwnd) PostMessageW(g_hwnd, WM_APP_DDCTRY, (WPARAM)tryIdx, (a || b) ? 1 : 0);
         }
         if (InterlockedExchange(&g_bProbeReq, 0)) WorkerProbe();
         if (rd && !en && !rc) { WorkerRead(); WorkerPost(false); }
@@ -5385,7 +5388,7 @@ static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a 
     if (b) {
         EnterCriticalSection(&g_mcs); g_onlineKey = j->key; LeaveCriticalSection(&g_mcs);
         OnlineCoverMsg* m = new OnlineCoverMsg{j->key, b};
-        if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP + 41, 0, (LPARAM)m)) { delete b; delete m; }
+        if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP_COVERONLINE, 0, (LPARAM)m)) { delete b; delete m; }
     }
     delete j; return 0;
 }
@@ -8743,7 +8746,6 @@ static float SegPos(int which, int target) {   // eases towards the selected opt
     return p;
 }   // open Settings dropdown: 1 call device, 2 during calls
 struct SItem { int kind; int id; RectF r; };
-enum { WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21 };
 
 static HWND g_edit;
 static WNDPROC g_editProc;
@@ -10209,15 +10211,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_set) InvalidateRect(g_set, nullptr, FALSE);
         return 0;
     }
-    case WM_APP + 33: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
-    case WM_APP + 34: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_APP + 40: {
+    case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
+    case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP_DDCREPORT: {
         g_dispStatus = L"";
         std::wstring f = DdcFile(L"ddc-report.txt");
         ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
         return 0;
     }
-    case WM_APP + 41: {   // an online cover arrived: used only if that song is still the one shown and the player gave none
+    case WM_APP_COVERONLINE: {   // an online cover arrived: used only if that song is still the one shown and the player gave none
         OnlineCoverMsg* m = (OnlineCoverMsg*)lp;
         MSess* c = MediaCur();
         bool same = c && m && m->key.compare(0, c->aumid.size() + 1 + c->title.size() + 1, c->aumid + L"|" + c->title + L"|") == 0;   // the same player and title (the artist can arrive a moment later)
