@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.142"
+#define APP_VERSION L"1.44.143"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_VCHIDE = 25, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -6662,6 +6662,7 @@ static void PopResizeStep() {
     g_popAt = PopAnchor(g_popW, g_popH);
     g_popCur = POINT{g_popAt.x, g_popAt.y + (int)lroundf(g_popSlide * (1 - g_popFade)) - g_popLift};
 }
+static void VolCardULW();
 static void PopULW() {
     if (!g_cvPop.dib || !g_pop) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvPop.dib);
@@ -6669,6 +6670,7 @@ static void PopULW() {
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_popFade))), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_pop, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    VolCardULW();
 }
 static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the media flyout's bar: the colour lightened toward white (brightest at the end), with a faint glow
     if (f <= 0) return;
@@ -6708,7 +6710,17 @@ static int LevelCardW() {
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
 static HWND g_vc = nullptr; static Canvas g_cvVc;
-static void VolCardHide() { if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); if (g_hwnd) KillTimer(g_hwnd, TIMER_VCHIDE); }
+static bool g_vcOn = false; static POINT g_vcOff = {};   // the card is up; where it sits from the media flyout's corner
+static void VolCardHide() { g_vcOn = false; if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); }
+static void VolCardULW() {   // the card follows the media flyout: same slide, same fade, so the two come and go as one
+    if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
+    HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
+    POINT dst = {g_popCur.x + g_vcOff.x, g_popCur.y + g_vcOff.y}, src = {0, 0}; SIZE sz = {g_cvVc.w, g_cvVc.h};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_popFade))), AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    if (!IsWindowVisible(g_vc)) SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
 static void LevelBesideShow();
 static void VolCardShow() {
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
@@ -6724,28 +6736,21 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         if (!g_vc) return;
     }
     int w = LevelCardW(), h = (int)S(48);
-    POINT at = PopAnchor(g_popW, g_popH); at.y -= g_popLift;   // where the media flyout rests
-    int x = at.x + (g_popW - w) / 2, y = g_fPos >= 3 ? at.y + g_popH + (int)S(8) : at.y - h - (int)S(8);
+    g_vcOff = {(g_popW - w) / 2, g_fPos >= 3 ? g_popH + (int)S(8) : -h - (int)S(8)};   // centred over the media flyout (under it when flyouts sit at the top)
     HDC sdc = GetDC(nullptr);
     void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvVc, sdc, w, h, &bits);
-    if (dib) {
-        {
-            Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
-            Graphics g(&canvas);
-            g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
-            g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
-            g.SetCompositingMode(CompositingModeSourceOver);
-            FillRound(g, T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the same card as the speaker and toggle cards
-            DrawLevelCard(g, (float)w, (float)h);
-        }
-        HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
-        POINT dst = {x, y}, src = {0, 0}; SIZE sz = {w, h}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
-        SelectObject(mdc, old); DeleteDC(mdc);
-    }
     ReleaseDC(nullptr, sdc);
-    SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    SetTimer(g_hwnd, TIMER_VCHIDE, (UINT)std::max(800, std::min(60000, g_lkStayMs)), nullptr);
+    if (!dib) return;
+    {
+        Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+        Graphics g(&canvas);
+        g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
+        g.SetCompositingMode(CompositingModeSourceOver);
+        FillRound(g, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the media flyout's own background
+        DrawLevelCard(g, (float)w, (float)h);
+    }
+    g_vcOn = true; VolCardULW();
 }
 static void PopRedraw() {   // the flyout's picture changed
     if (!g_pop || !g_popShown) return;
@@ -10690,8 +10695,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             MSess* c = MediaCur();
             if (g_flipTo && c && c->aumid == g_flipId && c->status == g_flipTo && !g_visible && GetTickCount() - g_seekT > 4000 && GetTickCount() - g_mediaCmdTick > 1500) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
             g_flipTo = 0; return 0;
-        } else if (wp == TIMER_VCHIDE) { VolCardHide(); return 0;
-        } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; PopShow(POP_MEDIA); return 0; }
+        } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardHide(); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
             KillTimer(h, TIMER_DDCRECHECK);
