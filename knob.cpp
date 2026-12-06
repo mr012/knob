@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.148"
+#define APP_VERSION L"1.44.149"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3783,13 +3783,32 @@ static void DrawEl(Graphics& g, int index) {
             }
         }
         if (e.k == E_OUT && OutOpen(e.idx) < 0.02f) return;   // nothing plays here: no volume or mute
-        GraphicsState cs0 = g.Save(); g.SetClip(RectF(e.r.X, e.r.Y + S(32), e.r.Width, std::max(0.f, e.r.Height - S(32))), CombineModeIntersect);   // while a row opens or closes, its controls show only inside it
-        RectF mr = CtlMute(e, cy2);
-        DrawIconBtn(g, mr, muteG, muted ? T.t3 : T.t1, hovEl && g_hover.h == H_MUTE);
-        int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
-        float v = ElValue(e);
-        DrawSlider(g, CtlSlider(e, cy2), v, muted, st);
-        DrawValue(g, CtlVal(e, cy2), (int)lround(v * 100));
+        // A speaker row opening or closing: the controls line stays where it sits in the open row (only drifting a few px) and the
+        // row's edge uncovers or covers it, so it never rides up over the name. It fades in over the last part of opening and out over the
+        // first part of closing, so a half-open row never shows half a slider.
+        float op = e.k == E_OUT ? OutOpen(e.idx) : 1.f;
+        float fa = std::max(0.f, std::min(1.f, (op - 0.4f) / 0.55f)); fa = fa * fa * (3 - 2 * fa);
+        if (fa <= 0.01f) return;
+        float cyC = e.k == E_OUT ? e.r.Y + S(ROWH) - S(23) - (1 - op) * S(6) : cy2;
+        GraphicsState cs0 = g.Save(); g.SetClip(RectF(e.r.X, e.r.Y + S(32), e.r.Width, std::max(0.f, e.r.Height - S(32))), CombineModeIntersect);   // only inside the row
+        auto controls = [&](Graphics& gc) {
+            RectF mr = CtlMute(e, cyC);
+            DrawIconBtn(gc, mr, muteG, muted ? T.t3 : T.t1, hovEl && g_hover.h == H_MUTE);
+            int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
+            float v = ElValue(e);
+            DrawSlider(gc, CtlSlider(e, cyC), v, muted, st);
+            DrawValue(gc, CtlVal(e, cyC), (int)lround(v * 100));
+        };
+        if (fa >= 0.99f) controls(g);
+        else {   // drawn aside, then laid on with the fade
+            int bw = (int)ceilf(e.r.Width) + 2, bh = (int)ceilf(S(ROWH)) + 2;
+            Gdiplus::Bitmap layer(bw, bh, PixelFormat32bppPARGB);
+            { Graphics gl(&layer); gl.SetSmoothingMode(SmoothingModeAntiAlias); gl.SetPixelOffsetMode(g.GetPixelOffsetMode()); gl.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+              gl.TranslateTransform(-floorf(e.r.X), -floorf(e.r.Y)); controls(gl); }
+            ColorMatrix cm = {{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,fa,0},{0,0,0,0,1}}};
+            ImageAttributes ia; ia.SetColorMatrix(&cm);
+            g.DrawImage(&layer, RectF(floorf(e.r.X), floorf(e.r.Y), (REAL)bw, (REAL)bh), 0, 0, (REAL)bw, (REAL)bh, UnitPixel, &ia);
+        }
         g.Restore(cs0);
         return;
     }
