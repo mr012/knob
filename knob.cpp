@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.143"
+#define APP_VERSION L"1.44.144"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -5685,6 +5685,7 @@ static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation 
 static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); return (float)((double)(n.QuadPart - q0) / (double)f.QuadPart); }
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
 static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1; static bool g_popDevWarn = false;   // the speaker card: what it shows (warn: the low-battery card)
+static float g_lvlShown = 0;   // the bar as drawn: it glides to g_popLvlPct
 static bool g_popLvlBri = false, g_popLvlMute = false; static int g_popLvlPct = 0; static std::wstring g_popLvlName;   // the level card: brightness or volume, the level, muted; which screen (only when there are several)
 static Canvas g_cvPop;
 static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the cover, very blurred (and faded upwards), built once per cover
@@ -6692,7 +6693,7 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
         g.DrawString(g_popLvlName.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
         cy = H / 2 + S(7);
     }
-    float th = S(3), v = std::max(0, std::min(100, g_popLvlPct)) / 100.f;
+    float th = S(4), v = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f;
     RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
     FillRound(g, T.track, tr, th / 2);
     if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
@@ -6724,7 +6725,9 @@ static void VolCardULW() {   // the card follows the media flyout: same slide, s
 static void LevelBesideShow();
 static void VolCardShow() {
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
+    bool up = g_vcOn && !g_popLvlBri;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
+    if (!up) g_lvlShown = (float)g_popLvlPct; else if (fabsf(g_lvlShown - g_popLvlPct) > 0.3f) SetTimer(g_hwnd, TIMER_LVLANIM, 15, nullptr);
     LevelBesideShow();
 }
 static void LevelBesideShow() {   // the level card (volume or brightness, as set) beside the media flyout
@@ -6894,8 +6897,15 @@ static void PopShow(int kind) {
     PopTimer();
     PopRedraw();
 }
+static bool LevelCardUp() { return g_vcOn || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
+static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
+    if (!wasUp) { g_lvlShown = (float)g_popLvlPct; return; }
+    if (fabsf(g_lvlShown - g_popLvlPct) > 0.3f) SetTimer(g_hwnd, TIMER_LVLANIM, 15, nullptr);
+}
 static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {   // the level card: refreshed in place while it's up
+    bool up = LevelCardUp() && g_popLvlBri == bri;
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
+    LevelGlide(up);
     if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { LevelBesideShow(); return; }   // the media flyout is up: it stays, the card goes with it
     PopShow(POP_LVL);
 }
@@ -10695,6 +10705,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             MSess* c = MediaCur();
             if (g_flipTo && c && c->aumid == g_flipId && c->status == g_flipTo && !g_visible && GetTickCount() - g_seekT > 4000 && GetTickCount() - g_mediaCmdTick > 1500) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
             g_flipTo = 0; return 0;
+        } else if (wp == TIMER_LVLANIM) {   // the level bar glides: a quick ease-out, about 120 ms
+            float d = g_popLvlPct - g_lvlShown;
+            if (fabsf(d) < 0.3f || !LevelCardUp()) { g_lvlShown = (float)g_popLvlPct; KillTimer(h, TIMER_LVLANIM); }
+            else g_lvlShown += d * 0.3f;
+            if (g_vcOn) LevelBesideShow(); else if (g_popShown && g_popKind == POP_LVL) PopRedraw();
+            return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardHide(); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
