@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.137"
+#define APP_VERSION L"1.44.138"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -96,18 +96,18 @@ static int SI();
 
 // global shortcuts
 // a short, fixed list of actions (no macros). None has keys until the user picks some.
-// The list in Settings is in this order; "Switch to" and "Apply profile" name a speaker or profile and can be added more than once.
+// The list in Settings is in this order; "Switch to", "Switch input" and "Apply profile" name a speaker, a screen's input or a profile and can be added more than once.
 enum HkAction { HK_OPEN, HK_TABSOUND, HK_TABAPPS, HK_TABDISPLAY, HK_SWITCHTO, HK_NEXTOUT, HK_VOLUP, HK_VOLDOWN, HK_MUTE, HK_MIC, HK_APPMUTE,
-                HK_BRIUP, HK_BRIDOWN, HK_APPLYPROF, HK_SCREENOFF, HK_SYNC, HK_PARTY, HK_COUNT };
+                HK_BRIUP, HK_BRIDOWN, HK_INPUT, HK_APPLYPROF, HK_SCREENOFF, HK_SYNC, HK_PARTY, HK_COUNT };
 struct HotKey { UINT mods; UINT vk; bool ok; };
 struct Shortcut { int act; std::wstring param; HotKey k; };
 static std::vector<Shortcut> g_sc;   // one row each in Settings; nothing is set until the user adds it
 static const wchar_t* HK_NAMES[HK_COUNT] = {L"Open or close Knob", L"Open on Sound", L"Open on Apps", L"Open on Display", L"Switch to", L"Next speaker",
     L"Volume up", L"Volume down", L"Mute or unmute", L"Mute microphone", L"Mute the app in front", L"Brightness up", L"Brightness down",
-    L"Apply profile", L"Turn off displays", L"Run Auto sync", L"Show party screen"};
+    L"Switch input", L"Apply profile", L"Turn off displays", L"Run Auto sync", L"Show party screen"};
 static const wchar_t* HK_KEYS[HK_COUNT] = {L"open", L"tabsound", L"tabapps", L"tabdisplay", L"switchto", L"nextout", L"volup", L"voldown", L"mute", L"mic",
-    L"appmute", L"briup", L"bridown", L"applyprof", L"screenoff", L"sync", L"party"};
-static int HkParamKind(int a) { return a == HK_SWITCHTO ? 1 : a == HK_APPLYPROF ? 2 : 0; }   // 1 a speaker, 2 a profile
+    L"appmute", L"briup", L"bridown", L"input", L"applyprof", L"screenoff", L"sync", L"party"};
+static int HkParamKind(int a) { return a == HK_SWITCHTO ? 1 : a == HK_APPLYPROF ? 2 : a == HK_INPUT ? 3 : 0; }   // 1 a speaker, 2 a profile, 3 a monitor and one of its inputs ("name|code")
 static bool g_noSave = false, g_restartAfterExit = false;
 static int g_themeMode = 0;          // 0 follow Windows, 1 light, 2 dark
 static int g_openOn = 0;             // where the panel opens: 0 main display (like Windows' own flyouts), 1 the screen with the mouse
@@ -2300,6 +2300,20 @@ static std::wstring InputName(int code, const std::vector<int>& all) {
     default: { wchar_t b[24]; swprintf(b, 24, L"Input %02X", code); return b; }
     }
 }
+static std::vector<std::pair<std::wstring, std::wstring>> HkInputOpts() {   // "Switch input": every screen's inputs as (label, param "name|code")
+    std::vector<std::pair<std::wstring, std::wstring>> o;
+    for (auto& m : g_mons) for (int c : m.inputs) {
+        wchar_t hx[8]; swprintf(hx, 8, L"%02X", c);
+        o.push_back({m.name + L" \u00B7 " + InputName(c, m.inputs), m.name + L"|" + hx});
+    }
+    return o;
+}
+static std::wstring HkInputLabel(const std::wstring& param) {   // the saved choice, readable even while that screen isn't connected
+    size_t b = param.rfind(L'|'); if (b == std::wstring::npos) return param;
+    int c = (int)wcstol(param.c_str() + b + 1, nullptr, 16);
+    for (auto& m : g_mons) if (m.name == param.substr(0, b)) return m.name + L" \u00B7 " + InputName(c, m.inputs);
+    return param.substr(0, b) + L" \u00B7 " + InputName(c, {});
+}
 static void SetOrientation(int idx, int orient) {
     if (idx < 0 || idx >= (int)g_mons.size()) return;
     DEVMODEW dm = {}; dm.dmSize = sizeof(dm);
@@ -4446,6 +4460,15 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
         }
         if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
         PopBrightnessShortcut();
+        break;
+    }
+    case HK_INPUT: {   // that screen to that input; a screen not answering over DDC/CI is left alone, quietly
+        size_t b = param.rfind(L'|'); if (b == std::wstring::npos) break;
+        std::wstring nm = param.substr(0, b); int code = (int)wcstol(param.c_str() + b + 1, nullptr, 16);
+        for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == nm) {
+            if (g_mons[i].ok && code > 0) { KLog(L"DDC", L"shortcut: %s to input %02X", nm.c_str(), code); SetMonitorInput(i, code); if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE); }
+            break;
+        }
         break;
     }
     case HK_SWITCHTO: for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].name == param || OutLabel(g_out[i]) == param) { SwitchOutput(i); break; } break;
@@ -9351,8 +9374,9 @@ static void PaintSettings(HDC hdc) {
                 std::vector<std::wstring> popts; int pcur = -1;
                 if (pk == 1) for (auto& o : g_out) { popts.push_back(OutLabel(o)); if (OutLabel(o) == sc.param || o.name == sc.param) pcur = (int)popts.size() - 1; }
                 if (pk == 2) for (auto& p : g_prof) { popts.push_back(p.name); if (p.name == sc.param) pcur = (int)popts.size() - 1; }
-                float pw = 0; std::wstring plabel = pcur >= 0 ? popts[pcur] : (sc.param.empty() ? L"Pick one" : sc.param);
-                if (pk) pw = std::min(S(120), S(10) + tw(plabel.c_str(), &fDesc) + S(30));
+                if (pk == 3) for (auto& o : HkInputOpts()) { popts.push_back(o.first); if (o.second == sc.param) pcur = (int)popts.size() - 1; }
+                float pw = 0; std::wstring plabel = pcur >= 0 ? popts[pcur] : (sc.param.empty() ? L"Pick one" : pk == 3 ? HkInputLabel(sc.param) : sc.param);
+                if (pk) pw = std::min(S(pk == 3 ? 180 : 120), S(10) + tw(plabel.c_str(), &fDesc) + S(30));
                 float rightW = (pk ? pw + S(10) : 0) + S(150) + S(10) + S(32);
                 RectF r; auto draw = cardStart(HK_NAMES[sc.act], warn, rightW, -1, r, 52, T.accent); draw(r, card);
                 float bx = r.X + r.Width - S(18) - S(32);
@@ -9366,7 +9390,7 @@ static void PaintSettings(HDC hdc) {
                 if (pk) { bx -= S(10) + pw; ddButton(1000 + i, RectF(bx, c.Y, pw, S(32)), plabel, popts, pcur); }
                 cardEnd(r);
             }
-            {   // + Add a shortcut: the actions without a row yet ("Switch to" and "Apply profile" can be added again)
+            {   // + Add a shortcut: the actions without a row yet ("Switch to", "Switch input" and "Apply profile" can be added again)
                 g_hkAddMap.clear();
                 std::vector<std::wstring> opts;
                 for (int a = 0; a < HK_COUNT; a++) {
@@ -10040,6 +10064,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 int a = g_hkAddMap[k]; Shortcut s2{a, L"", {0, 0, false}};
                 if (HkParamKind(a) == 1) { int di = DefaultOut(); if (!g_out.empty()) s2.param = OutLabel(g_out[di >= 0 ? di : 0]); }
                 if (HkParamKind(a) == 2 && !g_prof.empty()) s2.param = g_prof[0].name;
+                if (HkParamKind(a) == 3) { auto io = HkInputOpts(); if (!io.empty()) s2.param = io[0].second; }
                 g_sc.push_back(s2); g_capture = (int)g_sc.size() - 1; UnregisterHotkeys(); SaveSettings();
             }
             if (dd >= 10 && dd <= 15 && dd != 12 && dd != 13) { int* v[6] = {&g_fPos, &g_fScreen, nullptr, nullptr, &g_fLayout, &g_fGlow}; *v[dd - 10] = dd == 14 ? k + 1 : dd == 15 ? (k == 2 ? 3 : k >= 3 ? 5 : k) : k; /* (Background: Plain, Rising glow, Pulse, Cover photo) */ if (g_popShown) PopEnd(); SaveSettings(); }
@@ -10068,6 +10093,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 Shortcut& s2 = g_sc[dd - 1000];
                 if (HkParamKind(s2.act) == 1 && k < (int)g_out.size()) s2.param = OutLabel(g_out[k]);
                 if (HkParamKind(s2.act) == 2 && k < (int)g_prof.size()) s2.param = g_prof[k].name;
+                if (HkParamKind(s2.act) == 3) { auto io = HkInputOpts(); if (k < (int)io.size()) s2.param = io[k].second; }
                 SaveSettings();
             }
             g_sddOpen = -1; InvalidateRect(h, nullptr, FALSE); return 0;
