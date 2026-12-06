@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.145"
+#define APP_VERSION L"1.44.146"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6682,13 +6682,13 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
     LinearGradientBrush lb(PointF(pr.X - 1, 0), PointF(pr.X + pr.Width + 1, 0), tint(0.3f, 255), tint(0.7f, 255));
     GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
 }
-static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: icon, the bar, the number (Mute when muted); also the card beside the media flyout
-    const float pad = S(16), gap = S(14);   // the same gap on both sides of the bar
-    if (g_popLvlBri) Icon(g, "sun", S(18), T.t2, pad + S(10), H / 2);
-    else Glyph(g, g_popLvlMute ? G_MUTE : G_VOLUME, g_fIcon, T.t2, pad + S(10), H / 2);
-    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel);
-    float num = std::max(TextW(g, L"100", &fNum), TextW(g, L"Mute", &fNum)) + S(2);
-    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - num - gap - bx);
+static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: an icon that follows the level, and the bar; also the card beside the media flyout
+    const float pad = S(16), gap = S(14);
+    int lv = std::max(0, std::min(100, g_popLvlPct));
+    if (g_popLvlBri) Icon(g, lv < 50 ? "sunLow" : "sun", S(18), T.t2, pad + S(10), H / 2);
+    else Glyph(g, g_popLvlMute ? G_MUTE : lv == 0 ? 0xE992 : lv < 34 ? 0xE993 : lv < 67 ? 0xE994 : 0xE995, g_fIcon, T.t2, pad + S(10), H / 2);   // the speaker with 0 to 3 waves, like Windows'
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - bx);
     float cy = H / 2;
     if (!g_popLvlName.empty()) {   // which screen, small, over the bar
         StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
@@ -6700,14 +6700,6 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     g_lvlBar = tr;
     FillRound(g, T.track, tr, th / 2);
     if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
-    if (g_lvlDrag || g_lvlHot) {   // the knob, like the media flyout's progress bar
-        float kx = tr.X + tr.Width * (g_popLvlMute ? 0 : v); SolidBrush sh(Color(70, 0, 0, 0)); g.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12));
-        SolidBrush wb(Color(255, 255, 255, 255)); g.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12));
-    }
-    StringFormat sf; sf.SetAlignment(StringAlignmentNear); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-    std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
-    SolidBrush b(T.t2);
-    g.DrawString(t.c_str(), -1, &fNum, RectF(bx + bw + gap - S(1), 0, num + S(4), H), &sf, &b);
 }
 static void VolCardRedraw();
 static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that level at once
@@ -6727,10 +6719,9 @@ static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that
     }
 }
 static int LevelCardW() {
-    Font fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-    float bar = std::max(S(160), g_popLvlName.empty() ? 0.f : std::min(S(240), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));
-    float num = std::max(MeasureW(L"100", &fNum), MeasureW(L"Mute", &fNum)) + S(2);
-    return (int)(S(16) + S(20) + S(14) + bar + S(14) + num + S(16));
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+    float bar = std::max(S(200), g_popLvlName.empty() ? 0.f : std::min(S(260), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));
+    return (int)(S(16) + S(20) + S(14) + bar + S(16));
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
@@ -6960,6 +6951,7 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
 static void PopVolumeChanged(bool own) {   // the volume moved outside the panel (a key, a Knob shortcut, the tray wheel, Windows' slider): the volume card
     DWORD now = GetTickCount();
     if (g_panelVolT && now - g_panelVolT < 1200) return;   // it was Knob's own panel that moved it
+    if (g_lvlDrag) return;   // the card's own bar is being dragged: Windows' answer lags behind the mouse
     own = own || (g_volOwnT && now - g_volOwnT < 1200);
     MSess* ms = MediaCur();
     if (g_popMedia && ms && ms->status == 4) {   // a song is playing: the media flyout, and the volume card with it
@@ -10626,6 +10618,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (ii < 0) return 0;
         bool moved = g_mons[ii].pct != b; g_mons[ii].pct = b;
         if (g_visible) { InvalidateRect(h, nullptr, FALSE); return 0; }   // the panel shows it itself
+        if (g_lvlDrag) return 0;
         if (GetTickCount() - g_briOwnT < 2000 || !(g_popMedia || g_osdReplace)) return 0;   // Knob set it (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
         KLog(L"FLY", L"brightness changed -> brightness card");
