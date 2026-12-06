@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.141"
+#define APP_VERSION L"1.44.142"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_VCHIDE = 25, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -5670,6 +5670,7 @@ static void CoverColours() {   // the cover's colours: an accent for buttons and
 enum { POP_MEDIA, POP_NEXT, POP_LOCK, POP_DEV, POP_LVL };   // POP_DEV: a speaker card (the speaker changed without the panel); POP_LVL: the volume or brightness card
 extern const char* g_crumb;
 static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc);
+static void DrawLevelCard(Graphics& g, float W, float H);
 static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change just now: it shows the volume too
 static HWND g_pop = nullptr;
 static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1 arriving, -1 leaving, 0 resting
@@ -6133,29 +6134,17 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 r += (1 - r) * lift; g2 += (1 - g2) * lift; b += (1 - b) * lift;
                 ctl = Color(255, (BYTE)(r * 255), (BYTE)(g2 * 255), (BYTE)(b * 255));
             } else if (!g_coverHas) ctl = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // colours not from the cover: white on every layout and background (near black on a light flyout), never an accent colour
-            int volDi = DefaultOut();
-            bool volNow = g_popVolT0 && GetTickCount() - g_popVolT0 <= 2200 && volDi >= 0;   // just after a volume change while a song plays: the bar shows the volume for a moment
-            float volF = volNow ? (g_out[volDi].mute ? 0.f : std::max(0.f, std::min(1.f, g_out[volDi].level))) : 0.f;
-            auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played (or the volume), and the knob when the mouse is on it
-                float fr = volNow ? volF : frac;
-                if (!volNow) g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
+            auto bar = [&](Graphics& gg, RectF tr, bool square) {   // the track, the part played, and the knob when the mouse is on it
+                float fr = frac;
+                g_popHits.push_back({7, RectF(tr.X - S(4), tr.Y - S(6), tr.Width + S(8), tr.Height + S(12))});
                 Color tc = poster ? Color(64, 255, 255, 255) : T.track, pc = ctl;
                 if (square) { SolidBrush tb(tc); gg.FillRectangle(&tb, tr); SolidBrush pb(Color(255, (BYTE)(pc.GetR() + (255 - pc.GetR()) * .5f), (BYTE)(pc.GetG() + (255 - pc.GetG()) * .5f), (BYTE)(pc.GetB() + (255 - pc.GetB()) * .5f))); gg.FillRectangle(&pb, RectF(tr.X, tr.Y, tr.Width * fr, tr.Height)); return; }
                 FillRound(gg, tc, tr, tr.Height / 2);
                 PopBarFill(gg, tr, fr, pc);   // like the Island's: the cover's colour lightened toward white, so it stands out from any background
-                if (volNow) return;
                 if (g_popHot == 7 || g_popDrag == 7) { float kx = tr.X + tr.Width * frac, cy = tr.Y + tr.Height / 2; SolidBrush sh(Color(70, 0, 0, 0)); gg.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12)); SolidBrush wb(Color(255, 255, 255, 255)); gg.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12)); }
             };
-            auto timesBar = [&](Graphics& gg, float x0, float x1, float cy) {   // 0:57 ———— 3:50   (just after a volume change: speaker ———— 40)
+            auto timesBar = [&](Graphics& gg, float x0, float x1, float cy) {   // 0:57 ———— 3:50
                 float tw0 = TextW(gg, L"00:00", &fTime);
-                if (volNow) {
-                    bool mu = g_out[volDi].mute != 0;
-                    Glyph(gg, mu ? G_MUTE : G_VOLUME, g_fIconS, cIcon, x0 + S(8), cy);
-                    std::wstring t = mu ? L"Mute" : std::to_wstring((int)lround(g_out[volDi].level * 100));
-                    Text(gg, t.c_str(), &fTime, cSub, RectF(x1 - tw0, cy - S(8), tw0, S(16)), StringAlignmentFar);
-                    bar(gg, RectF(x0 + tw0 + S(8), cy - S(1.5f), x1 - x0 - 2 * (tw0 + S(8)), S(3)), false);
-                    return;
-                }
                 std::wstring a0 = Mmss(pos), a1 = Mmss(m->end);
                 Text(gg, a0.c_str(), &fTime, cDim, RectF(x0, cy - S(8), tw0, S(16)));
                 Text(gg, a1.c_str(), &fTime, cDim, RectF(x1 - tw0, cy - S(8), tw0, S(16)), StringAlignmentFar);
@@ -6327,7 +6316,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 { float cw = appChip(g, right, S(18), true, true); if (cw > 0) right -= cw + S(8); }   // the app; a click moves to the next player
                 right = volPill(g, right, S(22));
                 textCol(g, m->title, m->artist, RectF(S(60), S(10), right - S(60), S(38)), false);
-                if (m->end > 0 || volNow) bar(g, RectF(0, H - S(3), W, S(3)), true);
+                if (m->end > 0) bar(g, RectF(0, H - S(3), W, S(3)), true);
             } else if (island) {
                 float k = g_isK, restA = std::max(0.f, std::min(1.f, 1 - k / 0.35f)), openA = std::max(0.f, std::min(1.f, (k - 0.4f) / 0.5f));
                 bool fromBottom = g_fPos < 3;
@@ -6480,26 +6469,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             cover(g, RectF(cx, (H - S(32)) / 2, S(32), S(32)), S(POP_COVER_RAD));
             textCol(g, m->title, m->artist, RectF(cx + S(42), (H - S(37)) / 2, W - cx - S(42) - S(16), S(40)), false, nullptr,
                     cover_photo_next ? Color(255, 255, 255, 255) : Color(0, 0, 0, 0), cover_photo_next ? Color(191, 255, 255, 255) : Color(0, 0, 0, 0));
-        } else if (g_popKind == POP_LVL) {   // the volume or brightness card: icon, the bar, the number (Muted when muted)
-            if (g_popLvlBri) Icon(g, "sun", S(18), T.t2, S(14) + S(10), H / 2);
-            else Glyph(g, g_popLvlMute ? G_MUTE : G_VOLUME, g_fIcon, T.t2, S(14) + S(10), H / 2);
-            Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel);
-            float num = std::max(TextW(g, L"100", &fNum), TextW(g, L"Mute", &fNum)) + S(2);
-            float bx = S(14) + S(20) + S(13), bxr = W - S(18) - num - S(12), bw = std::max(S(20), bxr - bx);
-            float cy = H / 2;
-            if (!g_popLvlName.empty()) {   // which screen, small, over the bar
-                StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
-                g.DrawString(g_popLvlName.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
-                cy = H / 2 + S(7);
-            }
-            float th = S(3), v = std::max(0, std::min(100, g_popLvlPct)) / 100.f;
-            RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
-            FillRound(g, T.track, tr, th / 2);
-            if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
-            StringFormat sf; sf.SetAlignment(StringAlignmentFar); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-            std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
-            SolidBrush b(T.t2);
-            g.DrawString(t.c_str(), -1, &fNum, RectF(W - S(18) - num - S(2), 0, num + S(2), H), &sf, &b);
+        } else if (g_popKind == POP_LVL) {   // the volume or brightness card
+            DrawLevelCard(g, W, H);
         } else if (g_popKind == POP_DEV) {   // a speaker card: its icon, its name, its battery when it reports one
             DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
             float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
@@ -6707,6 +6678,75 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
     LinearGradientBrush lb(PointF(pr.X - 1, 0), PointF(pr.X + pr.Width + 1, 0), tint(0.3f, 255), tint(0.7f, 255));
     GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
 }
+static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: icon, the bar, the number (Mute when muted); also the card beside the media flyout
+    if (g_popLvlBri) Icon(g, "sun", S(18), T.t2, S(14) + S(10), H / 2);
+    else Glyph(g, g_popLvlMute ? G_MUTE : G_VOLUME, g_fIcon, T.t2, S(14) + S(10), H / 2);
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel);
+    float num = std::max(TextW(g, L"100", &fNum), TextW(g, L"Mute", &fNum)) + S(2);
+    float bx = S(14) + S(20) + S(13), bxr = W - S(18) - num - S(12), bw = std::max(S(20), bxr - bx);
+    float cy = H / 2;
+    if (!g_popLvlName.empty()) {   // which screen, small, over the bar
+        StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
+        g.DrawString(g_popLvlName.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
+        cy = H / 2 + S(7);
+    }
+    float th = S(3), v = std::max(0, std::min(100, g_popLvlPct)) / 100.f;
+    RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
+    FillRound(g, T.track, tr, th / 2);
+    if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
+    StringFormat sf; sf.SetAlignment(StringAlignmentFar); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
+    std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
+    SolidBrush b(T.t2);
+    g.DrawString(t.c_str(), -1, &fNum, RectF(W - S(18) - num - S(2), 0, num + S(2), H), &sf, &b);
+}
+static int LevelCardW() {
+    Font fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+    float bar = std::max(S(160), g_popLvlName.empty() ? 0.f : std::min(S(240), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));
+    float num = std::max(MeasureW(L"100", &fNum), MeasureW(L"Mute", &fNum)) + S(2);
+    return (int)(S(14) + S(20) + S(13) + bar + S(12) + num + S(18));
+}
+// The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
+// (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
+static HWND g_vc = nullptr; static Canvas g_cvVc;
+static void VolCardHide() { if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); if (g_hwnd) KillTimer(g_hwnd, TIMER_VCHIDE); }
+static void LevelBesideShow();
+static void VolCardShow() {
+    int di = DefaultOut(); if (di < 0 || !g_pop) return;
+    g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
+    LevelBesideShow();
+}
+static void LevelBesideShow() {   // the level card (volume or brightness, as set) beside the media flyout
+    if (!g_pop) return;
+    if (!g_vc) {
+        static bool reg = false;
+        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = g_inst; wc.lpszClassName = L"KnobVolCard"; RegisterClassW(&wc); reg = true; }
+        g_vc = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"KnobVolCard", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
+        if (!g_vc) return;
+    }
+    int w = LevelCardW(), h = (int)S(48);
+    POINT at = PopAnchor(g_popW, g_popH); at.y -= g_popLift;   // where the media flyout rests
+    int x = at.x + (g_popW - w) / 2, y = g_fPos >= 3 ? at.y + g_popH + (int)S(8) : at.y - h - (int)S(8);
+    HDC sdc = GetDC(nullptr);
+    void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvVc, sdc, w, h, &bits);
+    if (dib) {
+        {
+            Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+            Graphics g(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+            g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
+            g.SetCompositingMode(CompositingModeSourceOver);
+            FillRound(g, T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the same card as the speaker and toggle cards
+            DrawLevelCard(g, (float)w, (float)h);
+        }
+        HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
+        POINT dst = {x, y}, src = {0, 0}; SIZE sz = {w, h}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+        SelectObject(mdc, old); DeleteDC(mdc);
+    }
+    ReleaseDC(nullptr, sdc);
+    SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetTimer(g_hwnd, TIMER_VCHIDE, (UINT)std::max(800, std::min(60000, g_lkStayMs)), nullptr);
+}
 static void PopRedraw() {   // the flyout's picture changed
     if (!g_pop || !g_popShown) return;
     HDC dc = GetDC(g_pop); PopRender(dc); ReleaseDC(g_pop, dc);
@@ -6722,8 +6762,9 @@ static void PopTimer() {
     int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
+static void VolCardHide();
 static void PopEnd() {   // gone: let go of what only the flyout needed
-    KillTimer(g_pop, 1);
+    KillTimer(g_pop, 1); VolCardHide();
     if (g_tbp) { timeEndPeriod(1); g_tbp = false; }
     KLog(L"FLY", L"gone kind=%d", g_popKind);
     ShowWindow(g_pop, SW_HIDE);
@@ -6794,10 +6835,7 @@ static void PopShow(int kind) {
     if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(56);
     else if (kind == POP_LVL) {   // icon, the bar (with the screen's name over it when there are several), the number
-        Font fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-        float bar = std::max(S(160), g_popLvlName.empty() ? 0.f : std::min(S(240), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));
-        float num = std::max(MeasureW(L"100", &fNum), MeasureW(L"Mute", &fNum)) + S(2);
-        w = (int)(S(14) + S(20) + S(13) + bar + S(12) + num + S(18)); hh = (int)S(48);
+        w = LevelCardW(); hh = (int)S(48);
     }
     else if (kind == POP_DEV) {   // the lock-key card's size rules: icon, then the name (and battery) centred
         Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
@@ -6853,6 +6891,7 @@ static void PopShow(int kind) {
 }
 static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {   // the level card: refreshed in place while it's up
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
+    if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { LevelBesideShow(); return; }   // the media flyout is up: it stays, the card goes with it
     PopShow(POP_LVL);
 }
 static void PopVolumeChanged(bool own) {   // the volume moved outside the panel (a key, a Knob shortcut, the tray wheel, Windows' slider): the volume card
@@ -6860,9 +6899,10 @@ static void PopVolumeChanged(bool own) {   // the volume moved outside the panel
     if (g_panelVolT && now - g_panelVolT < 1200) return;   // it was Knob's own panel that moved it
     own = own || (g_volOwnT && now - g_volOwnT < 1200);
     MSess* ms = MediaCur();
-    if (g_popMedia && ms && ms->status == 4) {   // a song is playing: the media flyout, its bar showing the volume for a moment
-        KLog(L"FLY", L"volume changed -> media flyout");
-        g_popVolT0 = now; PopShow(POP_MEDIA);
+    if (g_popMedia && ms && ms->status == 4) {   // a song is playing: the media flyout, and the volume card with it
+        KLog(L"FLY", L"volume changed -> media flyout and volume card");
+        PopShow(POP_MEDIA);
+        if (g_popShown && g_popKind == POP_MEDIA) VolCardShow();
         return;
     }
     if (!own && !g_popMedia && !g_osdReplace) {   // keys and Windows' slider: with the media flyout on, or in place of Windows' bar (Knob's own shortcuts always show it, like the speaker card)
@@ -6910,9 +6950,17 @@ static void BriWatchStop() {
     if (g_briSink) { g_briSink->Release(); g_briSink = nullptr; }
     if (g_briSvc) { g_briSvc->Release(); g_briSvc = nullptr; }
 }
+static HPOWERNOTIFY g_briPn = nullptr; static DWORD g_briPnT = 0;   // Windows' own "current screen brightness" setting: it changes with the laptop's keys too
+static const GUID kBriNow = {0x8ffee2c6, 0x2d01, 0x46be, {0xad, 0xb9, 0x39, 0x8a, 0xdd, 0xc5, 0xb4, 0xff}};   // GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
 static void BriWatchSync() {
     static bool failed = false;
-    bool want = (g_popMedia || g_osdReplace) && !g_demo && !failed && std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
+    bool anyInt = std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
+    bool wantPn = (g_popMedia || g_osdReplace) && !g_demo && anyInt && g_hwnd;
+    if (wantPn && !g_briPn) {   // tells this window at once (with the current level, which is ignored) and then on every change
+        g_briPnT = GetTickCount(); g_briPn = RegisterPowerSettingNotification(g_hwnd, &kBriNow, DEVICE_NOTIFY_WINDOW_HANDLE);
+        LogLine(L"APP", g_briPn ? L"brightness keys: watching Windows' brightness setting" : L"brightness keys: Windows' brightness setting FAILED");
+    } else if (!wantPn && g_briPn) { UnregisterPowerSettingNotification(g_briPn); g_briPn = nullptr; }
+    bool want = (g_popMedia || g_osdReplace) && !g_demo && !failed && anyInt;
     if (want == (g_briSvc != nullptr)) return;
     if (!want) { BriWatchStop(); return; }
     IWbemLocator* loc = nullptr; IUnsecuredApartment* ua = nullptr; IUnknown* stubUnk = nullptr;
@@ -6927,7 +6975,7 @@ static void BriWatchSync() {
         hr = g_briSvc->ExecNotificationQueryAsync(wql, q, 0, nullptr, g_briStub);
         SysFreeString(wql); SysFreeString(q);
     }
-    if (FAILED(hr)) { KLog(L"FLY", L"brightness keys: couldn't listen (0x%08lx)", (unsigned long)hr); failed = true; BriWatchStop(); }
+    if (FAILED(hr)) { KLog(L"FLY", L"brightness keys: WMI event FAILED (0x%08lx)", (unsigned long)hr); failed = true; BriWatchStop(); }
     else KLog(L"FLY", L"brightness keys: listening");
 }
 static void PopLockKey(int k, bool on) {   // a lock key changed: show the old state turning into the new one
@@ -7029,10 +7077,9 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PopPlace(false, k);
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
-        if (g_popVolT0 && now - g_popVolT0 > 2200) { g_popVolT0 = 0; if (g_popKind == POP_MEDIA) PopRedraw(); }   // the volume moment is over: the song's progress again
         if (g_popBottom && g_popDir != -1 && g_popVolT0 && now - g_popVolT0 <= 2200 && PopOsdLift() > 0) g_popOsdSeen = true;   // looked for only in the moments after a volume change, the only time it matters   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
-        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA || (g_popKind == POP_LVL && g_osdReplace)) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
+        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_osdReplace && (g_popKind == POP_MEDIA || g_popKind == POP_LVL)) EnumWindows(OsdHideEnum, 0); } }   // Windows' bar: only with "Replace Windows' bar" on   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
         if (resizing || g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
@@ -10643,6 +10690,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             MSess* c = MediaCur();
             if (g_flipTo && c && c->aumid == g_flipId && c->status == g_flipTo && !g_visible && GetTickCount() - g_seekT > 4000 && GetTickCount() - g_mediaCmdTick > 1500) { g_popVolT0 = 0; PopShow(POP_MEDIA); }
             g_flipTo = 0; return 0;
+        } else if (wp == TIMER_VCHIDE) { VolCardHide(); return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
@@ -10898,6 +10946,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_POWERBROADCAST:
         if (wp == PBT_APMRESUMEAUTOMATIC) { g_restoreAllNext = true; DdcRearm(h); BrightRequest(true, false); PostMessageW(h, WM_APP_AUDIOCHANGED, 0, 0); }
         if (wp == PBT_APMPOWERSTATUSCHANGE) RateBatApply();   // plugged in or unplugged
+        if (wp == PBT_POWERSETTINGCHANGE && lp) {   // the laptop screen's brightness (its keys, Windows' slider): the same as the WMI event
+            auto* ps = (POWERBROADCAST_SETTING*)lp;
+            if (IsEqualGUID(ps->PowerSetting, kBriNow) && ps->DataLength >= sizeof(DWORD) && GetTickCount() - g_briPnT > 1500)
+                PostMessageW(h, WM_APP_BRIKEY, (WPARAM)*(DWORD*)ps->Data, 0);
+        }
         return TRUE;
     case WM_DESTROY:
         BlackoutEnd(true); StopMicRouters(); CalMuteOthers(false);
