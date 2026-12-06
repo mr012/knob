@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.136"
+#define APP_VERSION L"1.44.137"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -173,6 +173,7 @@ static bool g_partyCover = true, g_palParty = false;   // Party: the looks in th
 static bool g_rateBat = false;          // the laptop screen drops to 60 Hz on battery and goes back to its highest on power
 // flyouts (Settings › Flyouts): off until you switch them on, so they never double up with another flyout app
 static bool g_popMedia = false, g_popNext = false, g_popLock = false;
+static bool g_osdReplace = false;   // Windows' own volume / brightness bar is hidden while it shows; Knob's cards show instead
 static const bool g_ckShift = true;   // pixel shift: everything on the black screen creeps a few pixels over the hour, even at a fixed position
 static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), used when the colour is 8
 static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to right: three plain colours, the Windows accent, then the colour picker
@@ -394,7 +395,7 @@ static void LoadSettings() {
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
-        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
+        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_osdReplace = gi(L"osdreplace", 0, 0, 1) != 0; g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
@@ -551,7 +552,7 @@ static void SaveSettingsImpl() {
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"diaglog", g_diagLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
-        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
+        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"osdreplace", g_osdReplace);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
@@ -6573,6 +6574,44 @@ static BOOL CALLBACK OsdHideEnum(HWND w, LPARAM) {   // Windows' own volume / br
     ShowWindow(w, SW_HIDE);
     return TRUE;
 }
+// Replace Windows' bar: when the shell shows its volume / brightness bar, it's hidden again at once (an event, no scanning).
+// Nothing is changed for good: the bars Knob hid are given back when the switch goes off or Knob closes.
+static HWINEVENTHOOK g_osdHook[2] = {}; static DWORD g_osdPid = 0; static std::set<HWND> g_osdHidden;
+static bool IsWinOsd(HWND w) {   // the same recognition as OsdHideEnum, on the screen the bar is on
+    if (!IsWindowVisible(w)) return false;
+    wchar_t cls[64] = {}; GetClassNameW(w, cls, 64);
+    if (wcscmp(cls, L"XamlExplorerHostIslandWindow") != 0) return false;
+    RECT r; if (!GetWindowRect(w, &r)) return false;
+    int ww = r.right - r.left, hh = r.bottom - r.top;
+    if (ww < 150 || ww > 800 || hh < 30 || hh > 300) return false;
+    MONITORINFO mi = {sizeof(mi)}; if (!GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mi)) return false;
+    RECT wa = mi.rcWork;
+    return !(r.bottom < wa.top + (wa.bottom - wa.top) / 2 || r.top > wa.bottom + (int)S(80));   // lower half of its screen
+}
+static void CALLBACK OsdEventProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG, DWORD, DWORD) {
+    if (!w || obj != OBJID_WINDOW || !g_osdReplace) return;
+    DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return;
+    if (!IsWinOsd(w)) return;
+    ShowWindow(w, SW_HIDE); g_osdHidden.insert(w);
+    KLog(L"FLY", L"Windows' bar hidden");
+}
+static void OsdWatchSync() {
+    DWORD pid = 0; GetWindowThreadProcessId(GetShellWindow(), &pid);
+    bool want = g_osdReplace && pid;
+    if (g_osdHook[0] && (!want || pid != g_osdPid)) {   // off, or Explorer restarted
+        for (auto& hk : g_osdHook) if (hk) { UnhookWinEvent(hk); hk = nullptr; }
+        for (HWND w : g_osdHidden) if (IsWindow(w) && !IsWindowVisible(w)) {   // given back: shown again only where the shell keeps it cloaked, so nothing flashes
+            DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked));
+            if (cloaked) ShowWindow(w, SW_SHOWNA);
+        }
+        g_osdHidden.clear();
+    }
+    if (!want || g_osdHook[0]) return;
+    g_osdPid = pid;
+    g_osdHook[0] = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OsdEventProc, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_osdHook[1] = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OsdEventProc, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    KLog(L"FLY", L"replacing Windows' bar: %s", g_osdHook[0] ? L"watching" : L"couldn't watch");
+}
 static BOOL CALLBACK PopOtherEnum(HWND w, LPARAM l) {   // another tool's own indicator (G-Helper's mute, keyboard light and colour popups): always-on-top, visible, its window
     if (w == g_pop || !IsWindowVisible(w) || !(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) return TRUE;
     DWORD pid = 0; GetWindowThreadProcessId(w, &pid); if (!pid) return TRUE;
@@ -6784,7 +6823,7 @@ static void PopVolumeChanged(bool own) {   // the volume moved outside the panel
         if (g_popMedia && MediaCur()) { g_popVolT0 = now; PopShow(POP_MEDIA); }
         return;
     }
-    if (!own && !g_popMedia) {   // keys and Windows' slider: only with the media flyout on (Knob's own shortcuts always show it, like the speaker card)
+    if (!own && !g_popMedia && !g_osdReplace) {   // keys and Windows' slider: with the media flyout on, or in place of Windows' bar (Knob's own shortcuts always show it, like the speaker card)
         KLog(L"FLY", L"volume changed, no card: media flyout off");
         return;
     }
@@ -6799,7 +6838,7 @@ static void PopBrightnessShortcut() {   // Knob's brightness shortcut: the card,
     PopLevel(true, g_mons[pick].pct, false, g_mons.size() < 2 ? L"" : n > 1 ? L"All screens" : g_mons[pick].name);
 }
 // The laptop's own brightness keys: Windows announces the panel's new level (WMI WmiMonitorBrightnessEvent).
-// Subscribed only while the Media flyout is on and there is a built-in screen; nothing runs in between.
+// Subscribed only while the Media flyout is on (or Windows' bar is replaced) and there is a built-in screen; nothing runs in between.
 struct BriSink : IWbemObjectSink {
     LONG ref = 1;
     virtual ~BriSink() {}
@@ -6831,7 +6870,7 @@ static void BriWatchStop() {
 }
 static void BriWatchSync() {
     static bool failed = false;
-    bool want = g_popMedia && !g_demo && !failed && std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
+    bool want = (g_popMedia || g_osdReplace) && !g_demo && !failed && std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
     if (want == (g_briSvc != nullptr)) return;
     if (!want) { BriWatchStop(); return; }
     IWbemLocator* loc = nullptr; IUnsecuredApartment* ua = nullptr; IUnknown* stubUnk = nullptr;
@@ -8788,11 +8827,12 @@ static bool ArrApply() {   // the middle of the shared edge lines up exactly; th
 // Raw input with INPUTSINK only listens (the key still does its normal job), and only while a flyout that needs it is on.
 static bool g_rawOn = false;
 static int g_lockPending = -1; static bool g_lockKnown[4] = {}; static bool g_lockLast[4] = {};
-static void BriWatchSync();
+static void BriWatchSync(); static void OsdWatchSync();
 static void FlyoutKeysSync() {
     BriWatchSync();
     if (g_popMedia || g_popNext) MediaStart();
-    bool want = g_popMedia || g_popLock;
+    OsdWatchSync();
+    bool want = g_popMedia || g_popLock || g_osdReplace;
     if (want == g_rawOn || !g_hwnd) return;
     RAWINPUTDEVICE rid = {0x01, 0x06, want ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, want ? g_hwnd : nullptr};
     if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) g_rawOn = want;
@@ -8800,7 +8840,8 @@ static void FlyoutKeysSync() {
 static void FlyoutKey(USHORT vk) {
     if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) {   // a volume key: the level is still moving, so show the flyout a moment later (also covers drivers that don't announce the change)
         KLog(L"FLY", L"volume key %u heard (media flyout %s, player %s, panel %s)", (unsigned)vk, g_popMedia ? L"on" : L"off", MediaCur() ? L"known" : L"none", g_visible ? L"open" : L"closed");
-        if (g_popMedia) { MediaStart(); SetTimer(g_hwnd, TIMER_VOLKEY, 90, nullptr); }
+        if (g_popMedia) MediaStart();
+        if (g_popMedia || g_osdReplace) SetTimer(g_hwnd, TIMER_VOLKEY, 90, nullptr);
         return;
     }
     if (vk >= VK_MEDIA_NEXT_TRACK && vk <= VK_MEDIA_PLAY_PAUSE && g_popMedia) {
@@ -9694,6 +9735,7 @@ static void PaintSettings(HDC hdc) {
                 bx -= S(10) + b1; sbtn(SK_BUTTON, 20, RectF(bx, cy, b1, S(32)), L"Media");
                 cardEnd(r);
             }
+            switchCard(47, L"Replace Windows' volume and brightness bar", L"Knob's own volume and brightness cards show instead", g_osdReplace);
             h4(L"Position and motion");
             ddCard(10, L"Position", L"", {L"Bottom centre", L"Bottom left", L"Bottom right", L"Top centre", L"Top left", L"Top right"}, g_fPos, -1);
             ddCard(11, L"Screen", L"", {L"Main screen", L"Screen with the mouse", L"Screen with the active window"}, g_fScreen, -1);
@@ -10054,6 +10096,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else if (it.id == 43) g_picSmall = !g_picSmall;
             else if (it.id == 44) g_ckDrift = g_ckDrift ? 0 : 1;
             else if (it.id == 31) g_partyClose = g_partyClose ? 0 : 1; else if (it.id == 45) g_crashLog = !g_crashLog; else if (it.id == 46) g_diagLog = !g_diagLog;
+            else if (it.id == 47) { g_osdReplace = !g_osdReplace; FlyoutKeysSync(); }
             SaveSettings();
             break;
         case SK_LINK:
@@ -10277,7 +10320,7 @@ static void OpenSettings(int page, bool newProfile) {
 
 // ---------------------------------------------------------------- window proc
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg == WM_TASKBARCREATED && WM_TASKBARCREATED) { TrayAdd(); UpdateTrayTip(); return 0; }
+    if (msg == WM_TASKBARCREATED && WM_TASKBARCREATED) { TrayAdd(); UpdateTrayTip(); OsdWatchSync(); return 0; }
     switch (msg) {
     case WM_APP_TRAY: {
         UINT ev = LOWORD(lp);
@@ -10416,7 +10459,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (ii < 0) return 0;
         bool moved = g_mons[ii].pct != b; g_mons[ii].pct = b;
         if (g_visible) { InvalidateRect(h, nullptr, FALSE); return 0; }   // the panel shows it itself
-        if (GetTickCount() - g_briOwnT < 2000 || !g_popMedia) return 0;   // Knob set it (a shortcut shows its own card)
+        if (GetTickCount() - g_briOwnT < 2000 || !(g_popMedia || g_osdReplace)) return 0;   // Knob set it (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
         KLog(L"FLY", L"brightness changed -> brightness card");
         PopLevel(true, b, false, g_mons.size() > 1 ? g_mons[ii].name : L"");
@@ -11108,7 +11151,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
         CalMuteOthers(false);   // everyone's sound back
     }
     StopRouter();
-    g_appExtra.clear(); BriWatchStop(); StopAppRoutersNow(); StopMicRouters();   // stop every app and mic copy (here and now: Knob is closing)
+    g_appExtra.clear(); BriWatchStop(); g_osdReplace = false; OsdWatchSync(); StopAppRoutersNow(); StopMicRouters();   // stop every app and mic copy (here and now: Knob is closing)
     g_dim.clear(); ApplyDim();     // no dark layer left
     UnregisterHotkeys();
     CloseIdentify();
