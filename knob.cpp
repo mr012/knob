@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.124"
+#define APP_VERSION L"1.44.125"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7481,7 +7481,7 @@ static void PartyStart() {
 }
 
 // ---------------------------------------------------------------- Turn off displays: the timer, and the clock on the black screen
-static void ScreenOffNow() { KillTimer(g_hwnd, TIMER_OFFAT); HideFlyout(); SetTimer(g_hwnd, TIMER_SCREENOFF, 500, nullptr); }   // after the click settles
+static void ScreenOffNow() { HideFlyout(); SetTimer(g_hwnd, TIMER_SCREENOFF, 500, nullptr); }   // after the click settles
 static bool IsClockScreen(const RECT& rc) {   // does this screen show the clock on the black screen?
     if (!g_offClock) return false;
     if (g_clockScr == L"*") return true;
@@ -10430,7 +10430,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             int mins = OFF_MIN[std::max(0, std::min(6, g_offDelay))];
             if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy()) return 0;   // not set, already off, a party, or a full-screen video / game
             LASTINPUTINFO li = {sizeof(li)};
-            if (GetLastInputInfo(&li) && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) ScreenOffNow();
+            static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
+            if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
             return 0;
         } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); { g_popVolT0 = GetTickCount(); MediaRefresh(); if (MediaCur()) PopShow(POP_MEDIA); else KLog(L"FLY", L"volume key: no player to show"); } return 0;
         } else if (wp == TIMER_MEDIAFLIP) {
