@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.146"
+#define APP_VERSION L"1.44.147"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -5677,6 +5677,7 @@ static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1
 static DWORD g_popT0 = 0, g_popHideAt = 0;
 static int g_popLift = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
+static float g_vcLift = 0;   // the media flyout rises by this to make room for the level card under it
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
 static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false, g_popChipCycles = false;
 static int g_popHot = -1, g_popDrag = -1; static float g_popSeek = 0;   // g_popDrag 7: dragging the progress bar
@@ -6662,7 +6663,7 @@ static void PopResizeStep() {
     g_popW = (int)lroundf(g_popRsW0 + (g_popRsW1 - g_popRsW0) * e); g_popH = (int)lroundf(g_popRsH0 + (g_popRsH1 - g_popRsH0) * e);
     if (t >= 1) { g_popW = g_popRsW1; g_popH = g_popRsH1; g_popRs = false; }
     g_popAt = PopAnchor(g_popW, g_popH);
-    g_popCur = POINT{g_popAt.x, g_popAt.y + (int)lroundf(g_popSlide * (1 - g_popFade)) - g_popLift};
+    g_popCur = POINT{g_popAt.x, g_popAt.y + (int)lroundf(g_popSlide * (1 - g_popFade)) - g_popLift - (int)lroundf(g_vcLift)};
 }
 static void VolCardULW();
 static void PopULW() {
@@ -6726,13 +6727,31 @@ static int LevelCardW() {
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
 static HWND g_vc = nullptr; static Canvas g_cvVc;
-static bool g_vcOn = false; static POINT g_vcOff = {};   // the card is up; where it sits from the media flyout's corner
-static void VolCardHide() { g_vcOn = false; g_lvlDrag = g_lvlHot = false; if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); }
+// The card has its own slide and fade, a moment after the media flyout's on the way in and a moment before it on the way out.
+static bool g_vcOn = false; static int g_vcDir = 0; static DWORD g_vcT0 = 0; static float g_vcK = 0;   // up; arriving 1 / leaving -1; when its slide starts; 0..1 of the way in
+static float g_vcLift0 = 0, g_vcLiftTo = 0; static DWORD g_vcLiftT0 = 0;   // the media flyout's rise, gliding when the card comes or goes under a flyout that's already up
+static const int VC_DELAY = 70;   // the small gap between the two
+static int VcDur() { return std::max(0, std::min(400, g_fAnimMs)); }
+static void PopPlace(bool atRest, float k);
+static void VolCardHide() {   // at once (the media flyout is gone or replaced)
+    g_vcOn = false; g_vcDir = 0; g_vcK = 0; g_lvlDrag = g_lvlHot = false; g_vcLift = g_vcLift0 = g_vcLiftTo = 0;
+    if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE);
+    if (g_hwnd) KillTimer(g_hwnd, TIMER_VCANIM);
+}
+static void VolCardLeave(bool keepLift) {   // slides out; the media flyout drops back down unless it's leaving too
+    if (!g_vcOn) return;
+    float d = (float)std::max(1, VcDur());
+    g_vcDir = -1; g_vcT0 = GetTickCount() - (DWORD)lroundf(d * (1 - cbrtf(std::max(0.f, std::min(1.f, g_vcK)))));   // from where it is now
+    if (!keepLift) { g_vcLift0 = g_vcLift; g_vcLiftTo = 0; g_vcLiftT0 = GetTickCount(); }
+    SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr);
+}
 static void VolCardULW() {   // the card follows the media flyout: same slide, same fade, so the two come and go as one
     if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
-    POINT dst = {g_popCur.x + g_vcOff.x, g_popCur.y + g_vcOff.y}, src = {0, 0}; SIZE sz = {g_cvVc.w, g_cvVc.h};
-    BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_popFade))), AC_SRC_ALPHA};
+    int w = g_cvVc.w, h = g_cvVc.h, gap = (int)S(8);
+    int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h : g_popAt.y - g_popLift + g_popH + gap;   // under the media flyout: in its usual place at the bottom (the flyout rises), or below it at the top
+    POINT dst = {g_popAt.x + (g_popW - w) / 2, restY + (int)lroundf(g_popSlide * (1 - g_vcK))}, src = {0, 0}; SIZE sz = {w, h};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_vcK))), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
     if (!IsWindowVisible(g_vc)) SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -6778,7 +6797,6 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         if (!g_vc) return;
     }
     int w = LevelCardW(), h = (int)S(48);
-    g_vcOff = {(g_popW - w) / 2, g_fPos >= 3 ? g_popH + (int)S(8) : -h - (int)S(8)};   // centred over the media flyout (under it when flyouts sit at the top)
     HDC sdc = GetDC(nullptr);
     void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvVc, sdc, w, h, &bits);
     ReleaseDC(nullptr, sdc);
@@ -6792,7 +6810,36 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         FillRound(g, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the media flyout's own background
         DrawLevelCard(g, (float)w, (float)h);
     }
-    g_vcOn = true; VolCardULW();
+    if (!g_vcOn || g_vcDir == -1) {   // arriving: a moment after the media flyout when that is arriving too
+        DWORD now = GetTickCount(); float d = (float)std::max(1, VcDur());
+        bool fresh = !g_vcOn;
+        g_vcOn = true; g_vcDir = 1;
+        if (fresh) { g_vcK = 0; g_vcT0 = now + (g_popDir == 1 ? VC_DELAY : 0); }
+        else g_vcT0 = now - (DWORD)lroundf(d * (1 - cbrtf(std::max(0.f, 1 - g_vcK))));   // it was leaving: turn back from where it is
+        float lift = g_popBottom ? (float)(h + (int)S(8)) : 0.f;
+        if (g_popDir == 1 && now - g_popT0 < 40) { g_vcLift = g_vcLift0 = g_vcLiftTo = lift; PopPlace(false, g_popFade); }   // both are just arriving: the flyout comes in at its raised spot
+        else if (g_vcLiftTo != lift) { g_vcLift0 = g_vcLift; g_vcLiftTo = lift; g_vcLiftT0 = now; }   // the flyout is up: it glides up while the card comes in under it
+        SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr);
+    }
+    VolCardULW();
+}
+static void VolCardTick() {
+    DWORD now = GetTickCount(); float d = (float)std::max(1, VcDur()); bool busy = false;
+    if (g_vcDir != 0) {
+        int el = (int)(now - g_vcT0); float t = el <= 0 ? 0.f : std::min(1.f, el / d);
+        if (VcDur() == 0) t = 1;
+        if (g_vcDir == 1) { g_vcK = 1 - powf(1 - t, 3); if (t >= 1) g_vcDir = 0; }   // arriving eases out, leaving eases in, like the flyout
+        else { g_vcK = 1 - t * t * t; if (t >= 1) { g_vcDir = 0; g_vcOn = false; g_vcK = 0; if (g_vc) ShowWindow(g_vc, SW_HIDE); } }
+        busy = busy || g_vcDir != 0;
+    }
+    if (g_vcLift != g_vcLiftTo) {
+        float t = VcDur() == 0 ? 1.f : std::min(1.f, (now - g_vcLiftT0) / d);
+        g_vcLift = g_vcLift0 + (g_vcLiftTo - g_vcLift0) * (1 - powf(1 - t, 3)); if (t >= 1) g_vcLift = g_vcLiftTo;
+        if (g_popShown && g_popDir == 0) PopPlace(true, 1);
+        busy = true;
+    }
+    if (g_vcOn) VolCardULW();
+    if (!busy) KillTimer(g_hwnd, TIMER_VCANIM);
 }
 static void PopRedraw() {   // the flyout's picture changed
     if (!g_pop || !g_popShown) return;
@@ -6801,7 +6848,7 @@ static void PopRedraw() {   // the flyout's picture changed
 }
 static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
     int dx = 0, dy = (int)lroundf(g_popSlide * (1 - k));
-    g_popCur = POINT{g_popAt.x + dx, g_popAt.y + dy - g_popLift}; g_popFade = k;
+    g_popCur = POINT{g_popAt.x + dx, g_popAt.y + dy - g_popLift - (int)lroundf(g_vcLift)}; g_popFade = k;
         SetWindowPos(g_pop, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
@@ -6869,6 +6916,7 @@ static void PopShow(int kind) {
     }
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
+    if (kind != POP_MEDIA && g_vcOn) VolCardHide();   // another card takes the media flyout's place: the card under it goes with it
     PopApplyStyle();
     HMONITOR hm;
     if (g_fScreen == 1) { POINT pt; GetCursorPos(&pt); hm = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST); }
@@ -7133,7 +7181,10 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
         if (g_popBottom && g_popDir != -1 && g_popVolT0 && now - g_popVolT0 <= 2200 && PopOsdLift() > 0) g_popOsdSeen = true;   // looked for only in the moments after a volume change, the only time it matters   // only noted (one volume indicator is enough); the flyout itself never moves up or down
-        if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
+        if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) {
+            if (g_vcOn && g_vcDir != -1 && !g_lvlDrag) { VolCardLeave(true); g_popHideAt = now + VC_DELAY; return 0; }   // the card under it goes first, then the flyout
+            PopHide(); return 0;
+        }
         { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_osdReplace && (g_popKind == POP_MEDIA || g_popKind == POP_LVL)) EnumWindows(OsdHideEnum, 0); } }   // Windows' bar: only with "Replace Windows' bar" on   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
         if (resizing || g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
@@ -10763,7 +10814,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             else g_lvlShown += d * 0.3f;
             if (g_vcOn) LevelBesideShow(); else if (g_popShown && g_popKind == POP_LVL) PopRedraw();
             return 0;
-        } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardHide(); PopShow(POP_MEDIA); return 0; }
+        } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardLeave(false); PopShow(POP_MEDIA); return 0; }
+        else if (wp == TIMER_VCANIM) { VolCardTick(); return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
             KillTimer(h, TIMER_DDCRECHECK);
