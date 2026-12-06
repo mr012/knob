@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.127"
+#define APP_VERSION L"1.44.128"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5326,8 +5326,10 @@ static bool SongLike(const MSess& c) {
     std::wstring t = L" " + c.title + L" "; for (auto& ch : t) ch = (wchar_t)towlower(ch);
     for (size_t a = t.find(L"remix"); a != std::wstring::npos; a = t.find(L"remix")) t.replace(a, 5, L"rmx");   // a remix is still one song (its own cover)
     for (const wchar_t* w : {L"mix", L"radio", L" live ", L"(live", L"[live", L"live)", L"livestream", L"playlist", L"beats to", L"compilation", L"full album", L"jukebox", L"nonstop", L"non-stop", L"non stop",
-                             L"mashup", L"podcast", L"episode", L"slowed", L"reverb", L"sped up", L"8d", L"nightcore", L"lounge", L"chillout"})
+                             L"mashup", L"podcast", L"episode", L"slowed", L"reverb", L"sped up", L"nightcore", L"lounge", L"chillout"})
         if (t.find(w) != std::wstring::npos) return false;
+    for (size_t a = t.find(L"8d"); a != std::wstring::npos; a = t.find(L"8d", a + 1))   // "8D audio", but not "18d" or "8daysofsummer"
+        if (!iswalnum(t[a - 1]) && (a + 2 >= t.size() || !iswalnum(t[a + 2]))) return false;
     return true;
 }
 static Gdiplus::Bitmap* OnlineSongCover(std::wstring title, std::wstring channel) {   // the album cover of exactly this song, or nothing
@@ -5348,18 +5350,26 @@ static Gdiplus::Bitmap* OnlineSongCover(std::wstring title, std::wstring channel
         std::string term = UrlEnc(gu.first + L" " + gu.second), js; DWORD code = 0;
         std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=8&term=" + std::wstring(term.begin(), term.end());
         if (!HttpGet(url, js, L"", &code, 4000)) { KLog(L"COVER", L"song lookup \"%s\": no answer (HTTP %lu)", gu.first.c_str(), (unsigned long)code); continue; }
-        size_t at = 0;
-        while ((at = js.find("\"wrapperType\"", at)) != std::string::npos) {   // each result in turn
-            size_t nx = js.find("\"wrapperType\"", at + 13); std::string one = js.substr(at, nx == std::string::npos ? std::string::npos : nx - at); at += 13;
-            std::string song = Norm(JsonStr(one, "trackName")), who = Norm(JsonStr(one, "artistName")), art = JsonStr(one, "artworkUrl100");
-            if (art.empty() || song.empty() || who.size() < 2) continue;
-            bool songOk = song == want || (want.size() >= 4 && song.find(want) == 0) || (song.size() >= 4 && want.find(song) == 0);   // the same song ("Ashke" = "Ashke"), not just a similar word
-            std::string who1 = who.substr(0, std::min<size_t>(who.size(), 12));   // a result's artist can list several: its first name is enough
-            bool whoOk = (nChan.size() >= 3 && (nChan.find(who1) != std::string::npos || who.find(nChan) != std::string::npos)) || nFull.find(who1) != std::string::npos || Norm(U8(gu.second)).find(who1) != std::string::npos;
-            if (!songOk || !whoOk) continue;
-            size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
-            std::string img; DWORD c2 = 0;
-            if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &c2, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) { KLog(L"COVER", L"song lookup: \"%hs\" by %hs, its album cover", JsonStr(one, "trackName").c_str(), JsonStr(one, "artistName").c_str()); return b; }
+        std::string wantLow; for (char ch : U8(gu.first)) wantLow += (char)tolower((unsigned char)ch);
+        auto wordPrefix = [](const std::string& longer, const std::string& shorter) {   // "kol aa (from x)" starts with "kol aa", and a word ends there
+            if (shorter.size() < 4 || longer.size() <= shorter.size() || longer.compare(0, shorter.size(), shorter) != 0) return false;
+            return !isalnum((unsigned char)longer[shorter.size()]);
+        };
+        for (int pass = 0; pass < 2; pass++) {   // first only an exact song name; then, only if nothing matched exactly, a name that starts the other at a word's end
+            size_t at = 0;
+            while ((at = js.find("\"wrapperType\"", at)) != std::string::npos) {   // each result in turn
+                size_t nx = js.find("\"wrapperType\"", at + 13); std::string one = js.substr(at, nx == std::string::npos ? std::string::npos : nx - at); at += 13;
+                std::string rawSong = JsonStr(one, "trackName"), song = Norm(rawSong), who = Norm(JsonStr(one, "artistName")), art = JsonStr(one, "artworkUrl100");
+                if (art.empty() || song.empty() || who.size() < 2) continue;
+                std::string songLow; for (char ch : rawSong) songLow += (char)tolower((unsigned char)ch);
+                bool songOk = pass == 0 ? song == want : (wordPrefix(songLow, wantLow) || wordPrefix(wantLow, songLow));
+                std::string who1 = who.substr(0, std::min<size_t>(who.size(), 12));   // a result's artist can list several: its first name is enough
+                bool whoOk = (nChan.size() >= 3 && (nChan.find(who1) != std::string::npos || who.find(nChan) != std::string::npos)) || nFull.find(who1) != std::string::npos || Norm(U8(gu.second)).find(who1) != std::string::npos;
+                if (!songOk || !whoOk) continue;
+                size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
+                std::string img; DWORD c2 = 0;
+                if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &c2, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) { KLog(L"COVER", L"song lookup: \"%hs\" by %hs, its album cover", rawSong.c_str(), JsonStr(one, "artistName").c_str()); return b; }
+            }
         }
     }
     KLog(L"COVER", L"song lookup \"%s\": no exact match, the thumbnail stays", title.c_str());
