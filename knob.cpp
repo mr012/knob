@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.129"
+#define APP_VERSION L"1.44.130"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -701,37 +701,20 @@ static void Classify(Endpoint& e, bool capture, UINT ff, const std::wstring& pat
     if (bt) virt = false;
     bool headset = ff == 3 || ff == 5;
     e.bt = bt;
-    std::wstring name = nm, conn = ifc;
+    std::wstring name = nm;   // only for the earbuds check: a generic name ("Headphones") gives way to the device's own
     if (IsGenericName(nm) && !ifc.empty() && !IsCodecName(ifc)) name = bt ? CleanBtName(ifc) : ifc;
     if (capture) {
         e.icon = (bt || headset) ? DI_HEADPHONES : DI_MIC;
-        if (bt) conn = L"Bluetooth";
-        else if (usb) conn = L"USB";
-        else if (virt) { conn = L"Virtual"; e.icon = DI_VIRTUAL; }
-        else if (ff == 4 || IsGenericName(nm)) {   // built-in or jack
-            if (headset) { name = L"Headset microphone"; conn = codec ? L"3.5 mm jack" : L""; }
-            else if (codec || path.size() <= 1) { if (IsLaptop() || ToLower(nm).find(L"array") != std::wstring::npos) name = IsLaptop() ? L"Laptop microphone" : L"Microphone"; conn = L"Built-in"; }
-            else conn = IsCodecName(ifc) ? L"" : conn;
-        }
-    } else if (ff == 9) { e.icon = DI_DISPLAY; conn = L"HDMI / DP"; if (IsGenericName(nm) || IsCodecName(nm)) name = ifc.empty() ? L"Display audio" : ifc; }
-    else if (ff == 0) { e.icon = DI_DISPLAY; conn = L"Wireless display"; }
-    else if (virt) { e.icon = DI_VIRTUAL; conn = L"Virtual"; }
-    else if (bt) { e.icon = (LooksLikeEarbuds(name) ? DI_EARBUDS : headset ? DI_HEADPHONES : DI_SPEAKER); conn = ff == 5 ? L"Bluetooth \u00B7 calls" : L"Bluetooth"; }
-    else if (usb) { e.icon = headset ? (LooksLikeEarbuds(name) ? DI_EARBUDS : DI_HEADPHONES) : DI_USB; conn = L"USB"; }
-    else if (headset) {   // only call it a jack when it's really the built-in sound chip
-        e.icon = LooksLikeEarbuds(name) ? DI_EARBUDS : DI_HEADPHONES;
-        conn = codec ? L"3.5 mm jack" : L"";
-        if (codec && (IsCodecName(name) || IsGenericName(name))) name = L"Headphones";
+        if (!bt && !usb && virt) e.icon = DI_VIRTUAL;
     }
-    else if (ff == 8) { e.icon = DI_SPEAKER; conn = L"Optical"; }
-    else if (ff == 2) { e.icon = DI_SPEAKER; conn = L"Line out"; }
-    else if ((ff == 1 || IsGenericName(nm)) && (codec || path.size() <= 1)) {
-        if (IsLaptop()) { e.icon = DI_LAPTOP; name = L"Laptop speakers"; conn = L"Built-in"; }
-        else { e.icon = DI_SPEAKER; name = L"Speakers"; conn = codec ? L"Built-in" : L""; }
-    }
-    else conn = IsCodecName(ifc) ? L"" : conn;   // unknown: no label rather than a wrong one
+    else if (ff == 9 || ff == 0) e.icon = DI_DISPLAY;   // HDMI / DP, wireless display
+    else if (virt) e.icon = DI_VIRTUAL;
+    else if (bt) e.icon = LooksLikeEarbuds(name) ? DI_EARBUDS : headset ? DI_HEADPHONES : DI_SPEAKER;
+    else if (usb) e.icon = headset ? (LooksLikeEarbuds(name) ? DI_EARBUDS : DI_HEADPHONES) : DI_USB;
+    else if (headset) e.icon = LooksLikeEarbuds(name) ? DI_EARBUDS : DI_HEADPHONES;
+    else if (ff == 8 || ff == 2) e.icon = DI_SPEAKER;   // optical, line out
+    else if ((ff == 1 || IsGenericName(nm)) && (codec || path.size() <= 1)) e.icon = IsLaptop() ? DI_LAPTOP : DI_SPEAKER;   // built-in
     // names stay exactly as Windows shows them ("Speakers" + "Realtek(R) Audio"); only the icon comes from the checks above
-    (void)name; (void)conn;
     // the device's own name first ("realme Brick Speaker"), Windows' type name ("Speakers") second
     if (!ifc.empty() && ToLower(ifc) != ToLower(nm)) { e.name = ifc; e.detail = nm; }
     else { e.name = nm; e.detail = L""; }
@@ -5542,7 +5525,7 @@ static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change
 static HWND g_pop = nullptr;
 static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1 arriving, -1 leaving, 0 resting
 static DWORD g_popT0 = 0, g_popHideAt = 0;
-static int g_popLift = 0, g_popLiftTo = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
+static int g_popLift = 0; static bool g_popOsdSeen = false; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
 static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false, g_popChipCycles = false;
@@ -6514,7 +6497,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popXf || g_popDir != 0 || g_popLift != g_popLiftTo || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
+    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void PopEnd() {   // gone: let go of what only the flyout needed
@@ -6623,7 +6606,7 @@ static void PopShow(int kind) {
     g_popAt = PopAnchor(g_popW, g_popH);
     int x = g_popAt.x, y = g_popAt.y;
     if (!wasShown) { g_isK = 0; g_isLast = 0; }
-    if (!wasShown) { g_popLift = g_popLiftTo = 0; g_popOsdSeen = false; if (g_popBottom) g_popLift = g_popLiftTo = PopFixedLift(); }   // already there when the flyout opens: just sit above it
+    if (!wasShown) { g_popLift = 0; g_popOsdSeen = false; if (g_popBottom) g_popLift = PopFixedLift(); }   // already there when the flyout opens: just sit above it
     if (!sameKind) { g_popList = false; g_popHot = -1; }
     { float rad; RectF box = PopBox(rad); PopSetRgn(box, rad); }   // the shape is in place before the window shows or changes size: Glass drew its blur square (or in the last flyout's shape) until the first paint
     KLog(L"FLY", L"show kind=%d %s size=%dx%d at=%d,%d lift=%d pos=%d screen=%d work=%ld..%ld dpi=%u", kind, wasShown ? (sameKind ? L"refresh" : L"swap") : L"new", w, hh, x, y, g_popLift, g_fPos, g_fScreen, wa.top, wa.bottom, dx);
@@ -6749,7 +6732,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PopPlace(false, k);
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
-        if (g_popBottom && g_popDir != -1 && PopOsdLift() > 0) g_popOsdSeen = true;   // only noted (one volume indicator is enough); the flyout itself never moves up or down
+        if (g_popBottom && g_popDir != -1 && g_popVolT0 && now - g_popVolT0 <= 2200 && PopOsdLift() > 0) g_popOsdSeen = true;   // looked for only in the moments after a volume change, the only time it matters   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) { PopHide(); return 0; }
         { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_popKind == POP_MEDIA) EnumWindows(OsdHideEnum, 0); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
