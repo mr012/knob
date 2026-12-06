@@ -60,12 +60,12 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.132"
+#define APP_VERSION L"1.44.133"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
-enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA };
+enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE };
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -964,6 +964,9 @@ static void AppOutputResetAll() { if (AppRouteReady()) ((PFN_ClearAll)ApcfVtbl()
 struct AppExtra { DWORD pid = 0; std::wstring primary; std::vector<std::wstring> ids; };
 static std::map<std::wstring, AppExtra> g_appExtra;   // app key -> speakers it also plays on
 static void RestartAppRouters();
+static void RestartMicRouters();
+static void RestartRouter();
+static void StartAutoSync();
 static std::vector<std::wstring> AppRoutes(const AppGroup& a);   // every speaker an app plays on (empty = with everything else)
 static void LoadApps(bool all = false) {   // all = include apps Windows marks idle (only for the mute-the-app-in-front shortcut)
     FreeApps();
@@ -1286,13 +1289,13 @@ static int DelayFor(const std::wstring& id) {   // how far a speaker is held bac
     for (auto& o : g_out) if (o.id == id && o.isDefault) return 0;
     auto it = g_delay.find(id); return it == g_delay.end() ? 0 : it->second;
 }
-static void RestartAppRouters() {
-    if (g_demo) return;
+static void StopAppRoutersNow() {   // waits here: only for quitting
     for (auto* r : g_appRouters) InterlockedExchange(&r->stop, 1);
     for (auto* r : g_appRouters) JoinRouter(r);
-    if (!g_appRouters.empty()) Sleep(150);
     g_appRouters.clear();
-    if (!ProcLoopbackOk()) return;
+}
+static void StartAppRouters() {
+    if (g_demo || !ProcLoopbackOk()) return;
     int di = DefaultOut();
     for (auto& kv : g_appExtra) {
         AppExtra& x = kv.second;
@@ -1312,7 +1315,6 @@ static void RestartAppRouters() {
         g_appRouters.push_back(r);
     }
 }
-static void RestartMirror();
 // ---- a microphone played on speakers (Settings › Sound › Inputs): what it hears comes out there, lined up like everything else
 static std::map<std::wstring, std::vector<std::wstring>> g_micRoutes;   // mic id -> speakers
 static std::vector<RouterCtx*> g_micRouters;
@@ -1321,8 +1323,7 @@ static void StopMicRouters() {
     for (auto* r : g_micRouters) JoinRouter(r);
     g_micRouters.clear();
 }
-static void RestartMicRouters() {
-    StopMicRouters();
+static void StartMicRouters() {
     if (g_demo) return;
     for (auto& kv : g_micRoutes) {
         if (kv.second.empty()) continue;
@@ -1334,7 +1335,6 @@ static void RestartMicRouters() {
         g_micRouters.push_back(r);
     }
 }
-static void RestartRouter() { RestartMirror(); RestartAppRouters(); RestartMicRouters(); }
 static std::vector<std::wstring> AppRoutes(const AppGroup& a) {
     std::vector<std::wstring> r;
     auto it = g_appExtra.find(a.key);
@@ -1401,10 +1401,8 @@ static void OneSpeaker() {   // back to a single speaker: every app and Windows 
     RestartRouter();
     UpdateTrayTip();
 }
-static void RestartMirror() {
+static void StartMirror() {
     if (g_demo) return;
-    if (g_calibrating) { g_routerPending = true; return; }   // auto sync is using the router; restart when it finishes
-    StopRouter();
     int di = DefaultOut();
     if (di < 0) return;
     std::vector<RouterTarget> targets;
@@ -1416,6 +1414,47 @@ static void RestartMirror() {
     g_router->thread = CreateThread(nullptr, 0, RouterProc, g_router, 0, nullptr);
     if (g_router->thread) SetThreadPriority(g_router->thread, THREAD_PRIORITY_TIME_CRITICAL);
 }
+// Restarting the copies of the sound: the old ones are told to stop at once, and the waiting for them to let go of the speakers (up to
+// 5 s, then a moment for Windows) happens on a short-lived thread, not in the panel. When they're gone the new ones start. A restart
+// asked for meanwhile is folded into the next one.
+enum { RP_MIRROR = 1, RP_APPS = 2, RP_MICS = 4 };
+static int g_wantParts = 0; static bool g_reaping = false, g_calAfterReap = false;
+struct ReapJob { std::vector<RouterCtx*> v; int parts; };
+static DWORD WINAPI ReapProc(LPVOID p) {
+    ReapJob* j = (ReapJob*)p;
+    for (auto* r : j->v) JoinRouter(r);
+    if (!j->v.empty()) Sleep(150);   // Windows needs a moment to free the speakers' streams before they're opened again
+    if (!PostMessageW(g_hwnd, WM_APP_ROUTERSFREE, (WPARAM)j->parts, 0)) {}
+    delete j; return 0;
+}
+static void BeginReap() {
+    ReapJob* j = new ReapJob; j->parts = g_wantParts; g_wantParts = 0;
+    auto take = [&](RouterCtx* r) { InterlockedExchange(&r->stop, 1); j->v.push_back(r); };
+    if ((j->parts & RP_MIRROR) && g_router) { take(g_router); g_router = nullptr; }
+    if (j->parts & RP_APPS) { for (auto* r : g_appRouters) take(r); g_appRouters.clear(); }
+    if (j->parts & RP_MICS) { for (auto* r : g_micRouters) take(r); g_micRouters.clear(); }
+    g_reaping = true;
+    HANDLE t = CreateThread(nullptr, 0, ReapProc, j, 0, nullptr);
+    if (t) CloseHandle(t); else ReapProc(j);   // (no thread: wait here, as before)
+}
+static void RestartParts(int parts) {
+    if (g_demo) return;
+    if ((parts & RP_MIRROR) && g_calibrating) { g_routerPending = true; parts &= ~RP_MIRROR; }   // auto sync is using the main copy; it restarts when that finishes
+    if (!parts) return;
+    g_wantParts |= parts;
+    if (!g_reaping) BeginReap();
+}
+static void RoutersFree(int parts) {   // the old copies are gone: start the new ones
+    g_reaping = false;
+    if (parts & RP_MIRROR) { if (g_calibrating) g_routerPending = true; else StartMirror(); }
+    if (parts & RP_APPS) StartAppRouters();
+    if (parts & RP_MICS) StartMicRouters();
+    if (g_wantParts) BeginReap();
+    else if (g_calAfterReap) { g_calAfterReap = false; StartAutoSync(); }
+}
+static void RestartAppRouters() { RestartParts(RP_APPS); }
+static void RestartMicRouters() { RestartParts(RP_MICS); }
+static void RestartRouter() { RestartParts(RP_MIRROR | RP_APPS | RP_MICS); }
 
 // ---------------------------------------------------------------- auto sync (measure each copy with the microphone)
 // Two chirps go out through the main output. During the first every copy is silent; during the second only
@@ -1572,6 +1611,7 @@ static int CalAnalyze(const std::vector<float>& rec, const std::vector<float>& c
 static DWORD WINAPI CalibrateProc(LPVOID p) {
     std::vector<CalTarget>* ts = (std::vector<CalTarget>*)p;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (g_calApps) Sleep(300);   // the measuring copy just started: let it get going (this wait used to hold up the panel)
     CalResult* res = new CalResult;
     IMMDeviceEnumerator* en = nullptr; IMMDevice *outDev = nullptr, *micDev = nullptr;
     std::vector<float> chirp = CalChirp(), chirpQ = CalChirp(true);
@@ -1675,6 +1715,7 @@ static void CalMuteOthers(bool on) {
 }
 static void StartAutoSync() {
     if (g_calibrating) return;
+    if (g_reaping) { g_calAfterReap = true; return; }   // old copies of the sound are still letting go of the speakers: start right after
     if (!g_calChained) { g_calPass = 0; g_calRefineRun = false; }   // a fresh run; only the follow-up passes Knob starts itself keep their state
     g_calChained = false;
     int di = DefaultOut();
@@ -1700,7 +1741,6 @@ static void StartAutoSync() {
         g_router->targets = all;
         g_router->thread = CreateThread(nullptr, 0, RouterProc, g_router, 0, nullptr);
         if (g_router->thread) SetThreadPriority(g_router->thread, THREAD_PRIORITY_TIME_CRITICAL);
-        Sleep(300);
     }
     auto* ts = new std::vector<CalTarget>;
     for (auto& t : all) {
@@ -10193,6 +10233,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_DDCTRY:
         if (g_tryPhase == 1) { g_tryPhase = lp ? 2 : 3; if (g_visible) InvalidateRect(h, nullptr, FALSE); }
         return 0;
+    case WM_APP_ROUTERSFREE: RoutersFree((int)wp); return 0;   // old copies of the sound are gone: the new ones start
     case WM_APP_CALDONE: {
         CalResult* r = (CalResult*)lp;
         InterlockedExchange(&g_calibrating, 0);
@@ -10414,7 +10455,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RestartRouter();
             g_calChained = true;
             StartAutoSync();   // second run with the new main output, or the check pass after a sync
-            if (!g_calibrating) CalMuteOthers(false);   // it couldn't start: give everyone's sound back
+            if (!g_calibrating && !g_calAfterReap) CalMuteOthers(false);   // it couldn't start: give everyone's sound back (not when it starts in a moment)
             if (g_set) InvalidateRect(g_set, nullptr, FALSE);
             return 0;
         } else if (wp == TIMER_TRAYPIN) {
@@ -10950,7 +10991,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
         CalMuteOthers(false);   // everyone's sound back
     }
     StopRouter();
-    g_appExtra.clear(); RestartAppRouters();   // stop every app copy
+    g_appExtra.clear(); StopAppRoutersNow(); StopMicRouters();   // stop every app and mic copy (here and now: Knob is closing)
     g_dim.clear(); ApplyDim();     // no dark layer left
     UnregisterHotkeys();
     CloseIdentify();
