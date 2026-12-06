@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.144"
+#define APP_VERSION L"1.44.145"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5686,6 +5686,7 @@ static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequen
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
 static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1; static bool g_popDevWarn = false;   // the speaker card: what it shows (warn: the low-battery card)
 static float g_lvlShown = 0;   // the bar as drawn: it glides to g_popLvlPct
+static RectF g_lvlBar; static bool g_lvlDrag = false, g_lvlHot = false;   // the bar can be clicked or dragged
 static bool g_popLvlBri = false, g_popLvlMute = false; static int g_popLvlPct = 0; static std::wstring g_popLvlName;   // the level card: brightness or volume, the level, muted; which screen (only when there are several)
 static Canvas g_cvPop;
 static Gdiplus::Bitmap* g_glowFull = nullptr, *g_glowRise = nullptr;   // the cover, very blurred (and faded upwards), built once per cover
@@ -6682,11 +6683,12 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
     GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
 }
 static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: icon, the bar, the number (Mute when muted); also the card beside the media flyout
-    if (g_popLvlBri) Icon(g, "sun", S(18), T.t2, S(14) + S(10), H / 2);
-    else Glyph(g, g_popLvlMute ? G_MUTE : G_VOLUME, g_fIcon, T.t2, S(14) + S(10), H / 2);
+    const float pad = S(16), gap = S(14);   // the same gap on both sides of the bar
+    if (g_popLvlBri) Icon(g, "sun", S(18), T.t2, pad + S(10), H / 2);
+    else Glyph(g, g_popLvlMute ? G_MUTE : G_VOLUME, g_fIcon, T.t2, pad + S(10), H / 2);
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel);
     float num = std::max(TextW(g, L"100", &fNum), TextW(g, L"Mute", &fNum)) + S(2);
-    float bx = S(14) + S(20) + S(13), bxr = W - S(18) - num - S(12), bw = std::max(S(20), bxr - bx);
+    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - num - gap - bx);
     float cy = H / 2;
     if (!g_popLvlName.empty()) {   // which screen, small, over the bar
         StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
@@ -6695,24 +6697,46 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     }
     float th = S(4), v = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f;
     RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
+    g_lvlBar = tr;
     FillRound(g, T.track, tr, th / 2);
     if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
-    StringFormat sf; sf.SetAlignment(StringAlignmentFar); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
+    if (g_lvlDrag || g_lvlHot) {   // the knob, like the media flyout's progress bar
+        float kx = tr.X + tr.Width * (g_popLvlMute ? 0 : v); SolidBrush sh(Color(70, 0, 0, 0)); g.FillEllipse(&sh, kx - S(6), cy - S(5), S(12), S(12));
+        SolidBrush wb(Color(255, 255, 255, 255)); g.FillEllipse(&wb, kx - S(6), cy - S(6), S(12), S(12));
+    }
+    StringFormat sf; sf.SetAlignment(StringAlignmentNear); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
     std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
     SolidBrush b(T.t2);
-    g.DrawString(t.c_str(), -1, &fNum, RectF(W - S(18) - num - S(2), 0, num + S(2), H), &sf, &b);
+    g.DrawString(t.c_str(), -1, &fNum, RectF(bx + bw + gap - S(1), 0, num + S(4), H), &sf, &b);
+}
+static void VolCardRedraw();
+static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that level at once
+    float f = std::max(0.f, std::min(1.f, (x - g_lvlBar.X) / std::max(1.f, g_lvlBar.Width)));
+    int pct = (int)lround(f * 100);
+    g_popLvlPct = pct; g_lvlShown = (float)pct;
+    if (!g_popLvlBri) {
+        int di = DefaultOut(); if (di < 0) return;
+        if (g_out[di].mute && g_out[di].vol) { g_out[di].vol->SetMute(FALSE, nullptr); g_out[di].mute = FALSE; }
+        g_popLvlMute = false; g_volOwnT = GetTickCount();
+        SetEndpointLevel(g_out[di], f); UpdateTrayTip();
+    } else {
+        bool all = g_popLvlName.empty() || g_popLvlName == L"All screens";
+        for (int i = 0; i < (int)g_mons.size(); i++)
+            if (g_mons[i].ok && (all || g_mons[i].name == g_popLvlName)) { g_mons[i].pct = pct; MonSet(i, 0, pct); }
+        if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
+    }
 }
 static int LevelCardW() {
     Font fNum(g_famSemi, S(13.5f), FontStyleRegular, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
     float bar = std::max(S(160), g_popLvlName.empty() ? 0.f : std::min(S(240), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));
     float num = std::max(MeasureW(L"100", &fNum), MeasureW(L"Mute", &fNum)) + S(2);
-    return (int)(S(14) + S(20) + S(13) + bar + S(12) + num + S(18));
+    return (int)(S(16) + S(20) + S(14) + bar + S(14) + num + S(16));
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
 static HWND g_vc = nullptr; static Canvas g_cvVc;
 static bool g_vcOn = false; static POINT g_vcOff = {};   // the card is up; where it sits from the media flyout's corner
-static void VolCardHide() { g_vcOn = false; if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); }
+static void VolCardHide() { g_vcOn = false; g_lvlDrag = g_lvlHot = false; if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE); }
 static void VolCardULW() {   // the card follows the media flyout: same slide, same fade, so the two come and go as one
     if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
@@ -6723,6 +6747,30 @@ static void VolCardULW() {   // the card follows the media flyout: same slide, s
     if (!IsWindowVisible(g_vc)) SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 static void LevelBesideShow();
+static void VolCardRedraw() { if (g_vcOn) LevelBesideShow(); }
+static LRESULT CALLBACK VcProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   // the card beside the media flyout: its bar can be clicked or dragged; the mouse on it keeps the flyout up
+    float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
+    RectF hit(g_lvlBar.X - S(6), g_lvlBar.Y - S(12), g_lvlBar.Width + S(12), g_lvlBar.Height + S(24));
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_MOUSEMOVE: {
+        if (!g_popHover) { g_popHover = true; TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, h, 0}; TrackMouseEvent(&tme); }
+        if (g_lvlDrag) { LevelSetFrom(x); VolCardRedraw(); return 0; }
+        bool hot = InRect(hit, x, y); if (hot != g_lvlHot) { g_lvlHot = hot; VolCardRedraw(); }
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_popHover = false; g_lvlHot = false;
+        if (g_popHideAt) g_popHideAt = std::max(g_popHideAt, GetTickCount() + 1200);
+        VolCardRedraw(); return 0;
+    case WM_LBUTTONDOWN:
+        if (InRect(hit, x, y)) { g_lvlDrag = true; SetCapture(h); KillTimer(g_hwnd, TIMER_LVLANIM); LevelSetFrom(x); VolCardRedraw(); }
+        return 0;
+    case WM_LBUTTONUP: if (g_lvlDrag) { g_lvlDrag = false; ReleaseCapture(); VolCardRedraw(); } return 0;
+    case WM_CAPTURECHANGED: if (g_lvlDrag && (HWND)lp != h) g_lvlDrag = false; return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
 static void VolCardShow() {
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
     bool up = g_vcOn && !g_popLvlBri;
@@ -6734,8 +6782,8 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
     if (!g_pop) return;
     if (!g_vc) {
         static bool reg = false;
-        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = g_inst; wc.lpszClassName = L"KnobVolCard"; RegisterClassW(&wc); reg = true; }
-        g_vc = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"KnobVolCard", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
+        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = VcProc; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hInstance = g_inst; wc.lpszClassName = L"KnobVolCard"; RegisterClassW(&wc); reg = true; }
+        g_vc = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobVolCard", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
         if (!g_vc) return;
     }
     int w = LevelCardW(), h = (int)S(48);
@@ -7106,17 +7154,27 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             for (auto& ht : g_popHits) if (ht.first == 7) { RectF r = ht.second; g_popSeek = std::max(0.f, std::min(1.f, (x - r.X - S(4)) / (r.Width - S(8)))); }
             PopRedraw(); return 0;
         }
+        if (g_popKind == POP_LVL) {   // the level card's bar: click or drag
+            if (g_lvlDrag) { LevelSetFrom(x); PopRedraw(); return 0; }
+            bool hot = InRect(RectF(g_lvlBar.X - S(6), g_lvlBar.Y - S(12), g_lvlBar.Width + S(12), g_lvlBar.Height + S(24)), x, y);
+            if (hot != g_lvlHot) { g_lvlHot = hot; PopRedraw(); }
+            return 0;
+        }
         int hot = -1; for (auto& ht : g_popHits) if (InRect(ht.second, x, y)) hot = ht.first;
         if (hot != g_popHot) { g_popHot = hot; PopRedraw(); }
         return 0;
     }
     case WM_MOUSELEAVE:
-        g_popHover = false; g_popHot = -1;
+        g_popHover = false; g_popHot = -1; if (!g_vcOn) g_lvlHot = false;
         if (g_popHideAt) g_popHideAt = std::max(g_popHideAt, GetTickCount() + 1200);   // a moment more after the mouse leaves
         PopTimer(); PopRedraw();
         return 0;
     case WM_LBUTTONDOWN: {
         float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
+        if (g_popKind == POP_LVL) {
+            if (InRect(RectF(g_lvlBar.X - S(6), g_lvlBar.Y - S(12), g_lvlBar.Width + S(12), g_lvlBar.Height + S(24)), x, y)) { g_lvlDrag = true; SetCapture(h); KillTimer(g_hwnd, TIMER_LVLANIM); LevelSetFrom(x); PopRedraw(); }
+            return 0;
+        }
         int hit = -1; for (auto& ht : g_popHits) if (InRect(ht.second, x, y)) hit = ht.first;
         if (hit == 7) {   // drag the progress bar to move in the song
             for (auto& ht : g_popHits) if (ht.first == 7) { RectF r = ht.second; g_popSeek = std::max(0.f, std::min(1.f, (x - r.X - S(4)) / (r.Width - S(8)))); }
@@ -7127,6 +7185,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_LBUTTONUP:
+        if (g_lvlDrag && g_popKind == POP_LVL) { g_lvlDrag = false; ReleaseCapture(); PopRedraw(); return 0; }
         if (g_popDrag == 7) {
             g_popDrag = -1; ReleaseCapture();
             if (MSess* m = MediaCur()) {
@@ -7137,7 +7196,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PopRedraw();
         }
         return 0;
-    case WM_CAPTURECHANGED: if (g_popDrag >= 0 && (HWND)lp != h) g_popDrag = -1; return 0;
+    case WM_CAPTURECHANGED: if (g_popDrag >= 0 && (HWND)lp != h) g_popDrag = -1; if (g_lvlDrag && !g_vcOn && (HWND)lp != h) g_lvlDrag = false; return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
