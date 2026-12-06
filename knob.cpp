@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.126"
+#define APP_VERSION L"1.44.127"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6897,7 +6897,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
         if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
         if (nc->aumid == prevId && nc->title == prevTitle && nc->end > 0 && llabs(MediaPos(*nc) - prevPos) > 30000000LL) g_seekT = GetTickCount();   // the position jumped by more than 3 s: someone moved in the song
-        if (flip && g_popMedia && !g_visible && GetTickCount() > 5000) {
+        if (flip && g_popMedia && !g_visible && GetTickCount() - g_startTick > 5000) {   // (not in Knob's first seconds)
             // a seek makes a player blink paused and playing again within a moment: wait a little and show it only if it really stayed that way
             g_flipTo = nc->status; g_flipId = nc->aumid; SetTimer(g_hwnd, TIMER_MEDIAFLIP, 600, nullptr);
         }
@@ -10296,7 +10296,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         {   // the main speaker's volume or mute really changed (not just a refresh): the media flyout shows it, before anything else is updated
             static int lastSig = -1; int di = DefaultOut();
             int sig = di < 0 ? -1 : (int)lround(g_out[di].level * 100) * 2 + (g_out[di].mute ? 1 : 0);
-            if (lastSig >= 0 && sig >= 0 && sig != lastSig && GetTickCount() > 5000) PopVolumeChanged();
+            if (lastSig >= 0 && sig >= 0 && sig != lastSig && GetTickCount() - g_startTick > 5000) PopVolumeChanged();   // (not in Knob's first seconds)
             lastSig = sig;
         }
         RefreshEndpointLevels(g_in);
