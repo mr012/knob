@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.139"
+#define APP_VERSION L"1.44.140"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6467,8 +6467,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
-            const bool cover_photo_next = g_coverHas && g_glowFull;   // the cover photo behind it, like the media flyout's, with white words on it
-            if (cover_photo_next) coverPhoto(g);
+            if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), T.dark ? .22f : .18f);   // the cover, blurred and faint: there, but quiet behind the words
+            const bool cover_photo_next = false;   // the words keep the flyout's own colours
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
             Color nc = T.dark || cover_photo_next ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // white like the media flyout's play button (near black on a light flyout)
             DrawBall(g, nx, nc);
