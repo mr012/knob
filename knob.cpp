@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.125"
+#define APP_VERSION L"1.44.126"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1391,6 +1391,7 @@ static std::wstring g_calStatus;
 static bool g_calShow = false;   // the panel's Auto sync card: ask, then measuring, then the result
 static bool g_calAsk = false;    // showing "Pause music and keep the room quiet" before it starts
 static volatile LONG g_calCancel = 0;
+static HANDLE g_calThread = nullptr;   // the Auto sync thread, kept so quitting can wait for it (it uses the router)
 static int g_calK = 0;           // which speaker is chirping now
 static std::vector<std::wstring> g_calIds, g_calNames;
 static std::map<std::wstring, int> g_calHeard;   // speaker -> what the microphone measured (ms), this run
@@ -1674,8 +1675,9 @@ static void StartAutoSync() {
     g_calIds.clear(); g_calNames.clear(); g_calK = 0; if (!g_calPass) g_calHeard.clear();
     for (auto& t : *ts) { g_calIds.push_back(t.id); g_calNames.push_back(t.name); }
     CalMuteOthers(true);
+    if (g_calThread) { CloseHandle(g_calThread); g_calThread = nullptr; }   // (the last run's, long finished)
     HANDLE h = CreateThread(nullptr, 0, CalibrateProc, ts, 0, nullptr);
-    if (h) CloseHandle(h); else { delete ts; InterlockedExchange(&g_calibrating, 0); g_calStatus = L"Couldn't start"; CalMuteOthers(false); }
+    if (h) g_calThread = h; else { delete ts; InterlockedExchange(&g_calibrating, 0); g_calStatus = L"Couldn't start"; CalMuteOthers(false); }
 }
 
 // ---------------------------------------------------------------- display worker (DDC/CI + WMI + orientation)
@@ -10992,6 +10994,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     SaveSettings();
     RunFlagEnd();
     if (g_mediaThread) { PostThreadMessageW(g_mediaTid, MC_QUIT, 0, 0); WaitForSingleObject(g_mediaThread, 2000); CloseHandle(g_mediaThread); g_mediaThread = nullptr; }
+    if (g_calThread) {   // Auto sync still running: tell it to stop and wait for it before the router it's using goes away
+        if (g_calibrating) InterlockedExchange(&g_calCancel, 1);
+        WaitForSingleObject(g_calThread, 4000); CloseHandle(g_calThread); g_calThread = nullptr;
+        CalMuteOthers(false);   // everyone's sound back
+    }
     StopRouter();
     g_appExtra.clear(); RestartAppRouters();   // stop every app copy
     ResetGamma(); g_dim.clear(); ApplyDim();     // screens back to normal colour, no dark layer
