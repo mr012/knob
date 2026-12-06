@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.131"
+#define APP_VERSION L"1.44.132"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -465,64 +465,132 @@ static void LoadSettings() {
 static void SaveSettingsImpl();
 static void RunFlagEnd();
 static void SaveSettings() { SaveSettingsImpl(); if (g_clockPrev) InvalidateRect(g_clockPrev, nullptr, FALSE); }
+// settings.ini in memory, for writing it in one go. Same format and encoding Windows' profile functions use (ANSI, or UTF-16 if the
+// file starts with its mark), so the loader reads it unchanged
+struct IniDoc {
+    struct Ent { std::wstring k, v; bool eq; };
+    std::vector<std::pair<std::wstring, std::vector<Ent>>> secs;
+    bool utf16 = false;
+    std::vector<Ent>& Sec(const std::wstring& n) {
+        for (auto& s2 : secs) if (!_wcsicmp(s2.first.c_str(), n.c_str())) return s2.second;
+        secs.push_back({n, {}}); return secs.back().second;
+    }
+    void Load(const std::wstring& path) {
+        HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return;
+        LARGE_INTEGER sz = {}; GetFileSizeEx(f, &sz); std::string raw((size_t)std::min<LONGLONG>(sz.QuadPart, 8 << 20), '\0');
+        DWORD rd = 0; if (!raw.empty()) ReadFile(f, &raw[0], (DWORD)raw.size(), &rd, nullptr); CloseHandle(f); raw.resize(rd);
+        std::wstring t;
+        if (raw.size() >= 2 && (BYTE)raw[0] == 0xFF && (BYTE)raw[1] == 0xFE) { utf16 = true; t.assign((const wchar_t*)(raw.data() + 2), (raw.size() - 2) / 2); }
+        else if (!raw.empty()) { int n = MultiByteToWideChar(CP_ACP, 0, raw.data(), (int)raw.size(), nullptr, 0); t.resize(n); MultiByteToWideChar(CP_ACP, 0, raw.data(), (int)raw.size(), &t[0], n); }
+        std::vector<Ent>* cur = &Sec(L"");
+        size_t a = 0;
+        while (a < t.size()) {
+            size_t b = t.find(L'\n', a); if (b == std::wstring::npos) b = t.size();
+            std::wstring line = t.substr(a, b - a); a = b + 1;
+            if (!line.empty() && line.back() == L'\r') line.pop_back();
+            size_t s0 = line.find_first_not_of(L" \t"); if (s0 == std::wstring::npos) continue;
+            if (line[s0] == L'[') { size_t e = line.find(L']', s0); cur = &Sec(line.substr(s0 + 1, e == std::wstring::npos ? std::wstring::npos : e - s0 - 1)); continue; }
+            size_t eq = line.find(L'=');
+            if (eq == std::wstring::npos || line[s0] == L';') { cur->push_back({line, L"", false}); continue; }
+            std::wstring k = line.substr(0, eq); while (!k.empty() && (k.back() == L' ' || k.back() == L'\t')) k.pop_back(); k.erase(0, k.find_first_not_of(L" \t"));
+            cur->push_back({k, line.substr(eq + 1), true});
+        }
+    }
+    void Set(const std::wstring& sec, const std::wstring& k, const std::wstring& v) {
+        auto& es = Sec(sec);
+        for (auto& e : es) if (e.eq && !_wcsicmp(e.k.c_str(), k.c_str())) { e.v = v; return; }
+        es.push_back({k, v, true});
+    }
+    void SetSection(const std::wstring& sec, const wchar_t* raw) {   // like WritePrivateProfileSectionW: "k=v\0k=v\0\0" replaces the whole section
+        auto& es = Sec(sec); es.clear();
+        for (const wchar_t* q = raw; q && *q; q += wcslen(q) + 1) {
+            std::wstring line = q; size_t eq = line.find(L'=');
+            if (eq == std::wstring::npos) es.push_back({line, L"", false}); else es.push_back({line.substr(0, eq), line.substr(eq + 1), true});
+        }
+    }
+    void Save(const std::wstring& path) {
+        std::wstring t;
+        for (auto& s2 : secs) {
+            if (s2.first.empty() && s2.second.empty()) continue;
+            if (!s2.first.empty()) t += L"[" + s2.first + L"]\r\n";
+            for (auto& e : s2.second) t += e.eq ? e.k + L"=" + e.v + L"\r\n" : e.k + L"\r\n";
+        }
+        std::string out;
+        if (utf16) { out = "\xFF\xFE"; out.append((const char*)t.data(), t.size() * 2); }
+        else { int n = WideCharToMultiByte(CP_ACP, 0, t.c_str(), (int)t.size(), nullptr, 0, nullptr, nullptr); out.resize(n); WideCharToMultiByte(CP_ACP, 0, t.c_str(), (int)t.size(), &out[0], n, nullptr, nullptr); }
+        std::wstring tmp = path + L".tmp";
+        HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return;
+        DWORD w = 0; bool ok = WriteFile(f, out.data(), (DWORD)out.size(), &w, nullptr) && w == out.size(); FlushFileBuffers(f); CloseHandle(f);
+        if (ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) WritePrivateProfileStringW(nullptr, nullptr, nullptr, path.c_str());   // (and Windows forgets any copy it kept)
+        else DeleteFileW(tmp.c_str());
+    }
+};
 static void SaveSettingsImpl() {
     if (g_noSave) return;
+    // one write: the file as it is (every key, also those written elsewhere) is read into memory, all the changes go there, and the
+    // whole file is written once to settings.ini.tmp and put in place; before, each of the ~80 values rewrote the file
+    IniDoc ini; ini.Load(g_iniPath);
+    auto Wps = [&](const wchar_t* sec, const wchar_t* key, const wchar_t* val, const wchar_t*) { ini.Set(sec, key, val); };
+    auto Wpss = [&](const wchar_t* sec, const wchar_t* raw, const wchar_t*) { ini.SetSection(sec, raw); };
     std::wstring s;
     for (auto& id : g_mirror) { if (!s.empty()) s += L'|'; s += id; }
-    WritePrivateProfileStringW(L"main", L"mirror", s.c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"theme", std::to_wstring(g_themeMode).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"openon", std::to_wstring(g_openOn).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"autoswitch", g_autoSwitch ? L"1" : L"0", g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"newseen", std::to_wstring(g_newSeen).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"mirror", s.c_str(), g_iniPath.c_str());
+    Wps(L"main", L"theme", std::to_wstring(g_themeMode).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"openon", std::to_wstring(g_openOn).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"autoswitch", g_autoSwitch ? L"1" : L"0", g_iniPath.c_str());
+    Wps(L"main", L"newseen", std::to_wstring(g_newSeen).c_str(), g_iniPath.c_str());
     {
-        auto wi = [&](const wchar_t* k, int v) { WritePrivateProfileStringW(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
-        wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); WritePrivateProfileStringW(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
-        wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); WritePrivateProfileStringW(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
+        auto wi = [&](const wchar_t* k, int v) { Wps(L"main", k, std::to_wstring(v).c_str(), g_iniPath.c_str()); };
+        wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); Wps(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
+        wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); Wps(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"diaglog", g_diagLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); WritePrivateProfileStringW(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
-        WritePrivateProfileStringW(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
+        Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
-    WritePrivateProfileStringW(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"prefout", g_prefOut.c_str(), g_iniPath.c_str()); WritePrivateProfileStringW(L"main", L"prefoutname", g_prefOutName.c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"keepawake", g_keepAwake ? L"1" : L"0", g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"tab", std::to_wstring(g_tab).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"style", std::to_wstring(g_style).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"accentmode", std::to_wstring(g_accentId).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"accenthue", std::to_wstring(g_accentHue).c_str(), g_iniPath.c_str());
-    WritePrivateProfileStringW(L"main", L"accentsat", std::to_wstring(g_accentSat).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
+    Wps(L"main", L"prefout", g_prefOut.c_str(), g_iniPath.c_str()); Wps(L"main", L"prefoutname", g_prefOutName.c_str(), g_iniPath.c_str());
+    Wps(L"main", L"keepawake", g_keepAwake ? L"1" : L"0", g_iniPath.c_str());
+    Wps(L"main", L"tab", std::to_wstring(g_tab).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"style", std::to_wstring(g_style).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"accentmode", std::to_wstring(g_accentId).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"accenthue", std::to_wstring(g_accentHue).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"accentsat", std::to_wstring(g_accentSat).c_str(), g_iniPath.c_str());
     {
         std::wstring d, l;
         for (auto& kv : g_delay) if (kv.second != 0) { d += kv.first + L"=" + std::to_wstring(kv.second); d.push_back(0); }
         for (auto& kv : g_lastMon) { l += kv.first + L"=" + std::to_wstring(kv.second.first) + L"," + std::to_wstring(kv.second.second); l.push_back(0); }
         d.push_back(0); l.push_back(0);
-        WritePrivateProfileSectionW(L"delay", d.c_str(), g_iniPath.c_str());
-        WritePrivateProfileSectionW(L"lastdisplay", l.c_str(), g_iniPath.c_str());
+        Wpss(L"delay", d.c_str(), g_iniPath.c_str());
+        Wpss(L"lastdisplay", l.c_str(), g_iniPath.c_str());
         std::wstring w, so;
         EnterCriticalSection(&g_bcs);
         for (auto& k : g_ddcWorked) { w += k + L"=1"; w.push_back(0); }
         for (auto& k : g_sendOnly) { so += k + L"=1"; so.push_back(0); }
         LeaveCriticalSection(&g_bcs);
         w.push_back(0); so.push_back(0);
-        WritePrivateProfileSectionW(L"ddcworked", w.c_str(), g_iniPath.c_str());
-        WritePrivateProfileSectionW(L"ddcsendonly", so.c_str(), g_iniPath.c_str());
+        Wpss(L"ddcworked", w.c_str(), g_iniPath.c_str());
+        Wpss(L"ddcsendonly", so.c_str(), g_iniPath.c_str());
     }
-    WritePrivateProfileStringW(L"main", L"step", std::to_wstring(g_step).c_str(), g_iniPath.c_str());
-    WritePrivateProfileSectionW(L"shortcuts", L"\0", g_iniPath.c_str());
-    WritePrivateProfileStringW(L"shortcuts", L"count", std::to_wstring(g_sc.size()).c_str(), g_iniPath.c_str());
+    Wps(L"main", L"step", std::to_wstring(g_step).c_str(), g_iniPath.c_str());
+    Wpss(L"shortcuts", L"\0", g_iniPath.c_str());
+    Wps(L"shortcuts", L"count", std::to_wstring(g_sc.size()).c_str(), g_iniPath.c_str());
     for (size_t i = 0; i < g_sc.size(); i++)
-        WritePrivateProfileStringW(L"shortcuts", (L"s" + std::to_wstring(i)).c_str(),
+        Wps(L"shortcuts", (L"s" + std::to_wstring(i)).c_str(),
             (std::wstring(HK_KEYS[g_sc[i].act]) + L"|" + std::to_wstring(g_sc[i].k.mods) + L"|" + std::to_wstring(g_sc[i].k.vk) + L"|" + g_sc[i].param).c_str(), g_iniPath.c_str());
-    WritePrivateProfileSectionW(L"profiles", L"\0", g_iniPath.c_str());   // rewrite the whole section
-    WritePrivateProfileStringW(L"profiles", L"count", std::to_wstring(g_prof.size()).c_str(), g_iniPath.c_str());
+    Wpss(L"profiles", L"\0", g_iniPath.c_str());   // rewrite the whole section
+    Wps(L"profiles", L"count", std::to_wstring(g_prof.size()).c_str(), g_iniPath.c_str());
     for (int p = 0; p < (int)g_prof.size(); p++) {
-        WritePrivateProfileStringW(L"profiles", (L"name" + std::to_wstring(p)).c_str(), g_prof[p].name.c_str(), g_iniPath.c_str());
+        Wps(L"profiles", (L"name" + std::to_wstring(p)).c_str(), g_prof[p].name.c_str(), g_iniPath.c_str());
         std::wstring v;
         for (auto& kv : g_prof[p].v) { if (!v.empty()) v += L';'; v += kv.first + L"|" + std::to_wstring(kv.second.first) + L"|" + std::to_wstring(kv.second.second); }
-        WritePrivateProfileStringW(L"profiles", (L"p" + std::to_wstring(p)).c_str(), v.c_str(), g_iniPath.c_str());
+        Wps(L"profiles", (L"p" + std::to_wstring(p)).c_str(), v.c_str(), g_iniPath.c_str());
     }
+    ini.Save(g_iniPath);
 }
 
 static const wchar_t* RUNKEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
