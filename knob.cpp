@@ -60,12 +60,12 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.135"
+#define APP_VERSION L"1.44.136"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
-enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE,
+enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
@@ -2250,7 +2250,9 @@ static void DdcTryStart(int idx) {
 static void DdcRearm(HWND h) {   // a display change starts the re-check schedule over; the first enumeration decides whether it is needed
     KillTimer(h, TIMER_DDCRECHECK); g_ddcStep = 0; g_ddcWait = false; g_tryPhase = 0; g_tryKey.clear(); g_ddcArm = true;
 }
+static DWORD g_briOwnT = 0;   // Knob itself just set a brightness: the laptop's change event that follows isn't a key
 static void MonSet(int idx, int type, int pct, bool remember = true) {   // remember = false: a temporary value (Turn off displays' 0) that must never come back after a wake
+    if (type == 0) g_briOwnT = GetTickCount();
     if (remember && idx >= 0 && idx < (int)g_mons.size()) {
         const MonUI& m = g_mons[idx];
         auto& lm = g_lastMon[m.name];
@@ -3263,6 +3265,7 @@ static void TrayWheelListen() {
     RegisterRawInputDevices(&rid, 1, sizeof(rid));
 }
 static void PopVolumeChanged(bool own = false);
+static void PopBrightnessShortcut();
 static DWORD g_volOwnT = 0;   // Knob's own volume shortcut, tray wheel or mute just moved it
 static void TrayMuteToggle() {   // the default speaker's mute (middle-click on the icon, the Mute shortcut)
     int d = DefaultOut();
@@ -4441,6 +4444,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
             g_mons[i].pct = p; MonSet(i, 0, p);
         }
         if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
+        PopBrightnessShortcut();
         break;
     }
     case HK_SWITCHTO: for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].name == param || OutLabel(g_out[i]) == param) { SwitchOutput(i); break; } break;
@@ -6788,6 +6792,63 @@ static void PopVolumeChanged(bool own) {   // the volume moved outside the panel
     KLog(L"FLY", L"volume changed -> volume card");
     PopLevel(false, (int)lround(g_out[di].level * 100), g_out[di].mute != 0, L"");
 }
+static void PopBrightnessShortcut() {   // Knob's brightness shortcut: the card, with which screen when there are several
+    int n = 0, pick = -1; POINT pt; GetCursorPos(&pt);
+    for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].ok) { n++; if (pick < 0 || PtInRect(&g_mons[i].rc, pt)) pick = i; }
+    if (pick < 0) return;
+    PopLevel(true, g_mons[pick].pct, false, g_mons.size() < 2 ? L"" : n > 1 ? L"All screens" : g_mons[pick].name);
+}
+// The laptop's own brightness keys: Windows announces the panel's new level (WMI WmiMonitorBrightnessEvent).
+// Subscribed only while the Media flyout is on and there is a built-in screen; nothing runs in between.
+struct BriSink : IWbemObjectSink {
+    LONG ref = 1;
+    virtual ~BriSink() {}
+    ULONG STDMETHODCALLTYPE AddRef() override { return (ULONG)InterlockedIncrement(&ref); }
+    ULONG STDMETHODCALLTYPE Release() override { LONG r = InterlockedDecrement(&ref); if (!r) delete this; return (ULONG)r; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** pv) override {
+        if (riid == IID_IUnknown || riid == IID_IWbemObjectSink) { *pv = (IWbemObjectSink*)this; AddRef(); return S_OK; }
+        *pv = nullptr; return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Indicate(LONG n, IWbemClassObject** objs) override {   // may come on any thread: only post the level
+        for (LONG i = 0; i < n; i++) {
+            VARIANT v; VariantInit(&v);
+            if (objs[i] && SUCCEEDED(objs[i]->Get(L"Brightness", 0, &v, nullptr, nullptr))) {
+                int b = v.vt == VT_UI1 ? v.bVal : v.vt == VT_I4 ? (int)v.lVal : -1;
+                if (b >= 0 && g_hwnd) PostMessageW(g_hwnd, WM_APP_BRIKEY, (WPARAM)b, 0);
+            }
+            VariantClear(&v);
+        }
+        return WBEM_S_NO_ERROR;
+    }
+    HRESULT STDMETHODCALLTYPE SetStatus(LONG, HRESULT, BSTR, IWbemClassObject*) override { return WBEM_S_NO_ERROR; }
+};
+static IWbemServices* g_briSvc = nullptr; static IWbemObjectSink* g_briStub = nullptr; static BriSink* g_briSink = nullptr;
+static void BriWatchStop() {
+    if (g_briSvc && g_briStub) g_briSvc->CancelAsyncCall(g_briStub);
+    if (g_briStub) { g_briStub->Release(); g_briStub = nullptr; }
+    if (g_briSink) { g_briSink->Release(); g_briSink = nullptr; }
+    if (g_briSvc) { g_briSvc->Release(); g_briSvc = nullptr; }
+}
+static void BriWatchSync() {
+    static bool failed = false;
+    bool want = g_popMedia && !g_demo && !failed && std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
+    if (want == (g_briSvc != nullptr)) return;
+    if (!want) { BriWatchStop(); return; }
+    IWbemLocator* loc = nullptr; IUnsecuredApartment* ua = nullptr; IUnknown* stubUnk = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, (void**)&loc);
+    if (SUCCEEDED(hr)) { BSTR ns = SysAllocString(L"ROOT\\WMI"); hr = loc->ConnectServer(ns, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &g_briSvc); SysFreeString(ns); loc->Release(); }
+    if (SUCCEEDED(hr)) hr = CoSetProxyBlanket(g_briSvc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    if (SUCCEEDED(hr)) hr = CoCreateInstance(CLSID_UnsecuredApartment, nullptr, CLSCTX_LOCAL_SERVER, IID_IUnsecuredApartment, (void**)&ua);   // WMI calls back through it, so Knob needs no process-wide COM security
+    if (SUCCEEDED(hr)) { g_briSink = new BriSink; hr = ua->CreateObjectStub(g_briSink, &stubUnk); ua->Release(); }
+    if (SUCCEEDED(hr)) { hr = stubUnk->QueryInterface(IID_IWbemObjectSink, (void**)&g_briStub); stubUnk->Release(); }
+    if (SUCCEEDED(hr)) {
+        BSTR wql = SysAllocString(L"WQL"), q = SysAllocString(L"SELECT * FROM WmiMonitorBrightnessEvent");
+        hr = g_briSvc->ExecNotificationQueryAsync(wql, q, 0, nullptr, g_briStub);
+        SysFreeString(wql); SysFreeString(q);
+    }
+    if (FAILED(hr)) { KLog(L"FLY", L"brightness keys: couldn't listen (0x%08lx)", (unsigned long)hr); failed = true; BriWatchStop(); }
+    else KLog(L"FLY", L"brightness keys: listening");
+}
 static void PopLockKey(int k, bool on) {   // a lock key changed: show the old state turning into the new one
     if (!g_popLock || !(g_lkKeys & (1 << k))) return;
     g_popLockKey = k; g_popLockOn = on; g_popLockT0 = GetTickCount(); { LARGE_INTEGER n; QueryPerformanceCounter(&n); g_popLockQ0 = n.QuadPart; }
@@ -8727,7 +8788,9 @@ static bool ArrApply() {   // the middle of the shared edge lines up exactly; th
 // Raw input with INPUTSINK only listens (the key still does its normal job), and only while a flyout that needs it is on.
 static bool g_rawOn = false;
 static int g_lockPending = -1; static bool g_lockKnown[4] = {}; static bool g_lockLast[4] = {};
+static void BriWatchSync();
 static void FlyoutKeysSync() {
+    BriWatchSync();
     if (g_popMedia || g_popNext) MediaStart();
     bool want = g_popMedia || g_popLock;
     if (want == g_rawOn || !g_hwnd) return;
@@ -10347,6 +10410,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_HOTKEY: if (wp >= 100 && (int)wp < 100 + (int)g_sc.size()) RunHotkey(g_sc[wp - 100].act, g_sc[wp - 100].param); return 0;
     case WM_APP_AUDIOCHANGED: SetTimer(h, TIMER_AUDIODEBOUNCE, 200, nullptr); return 0;
+    case WM_APP_BRIKEY: {   // the built-in screen's brightness changed (its keys, Windows' slider, or Knob)
+        int b = std::max(0, std::min(100, (int)wp)), ii = -1;
+        for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].internal) { ii = i; break; }
+        if (ii < 0) return 0;
+        bool moved = g_mons[ii].pct != b; g_mons[ii].pct = b;
+        if (g_visible) { InvalidateRect(h, nullptr, FALSE); return 0; }   // the panel shows it itself
+        if (GetTickCount() - g_briOwnT < 2000 || !g_popMedia) return 0;   // Knob set it (a shortcut shows its own card)
+        if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
+        KLog(L"FLY", L"brightness changed -> brightness card");
+        PopLevel(true, b, false, g_mons.size() > 1 ? g_mons[ii].name : L"");
+        return 0;
+    }
     case WM_APP_MONITORS: {
         if (!g_demo) CountScreens();
         MonMsg* m = (MonMsg*)lp;
@@ -10363,6 +10438,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             for (auto& x : g_mons) before.insert(x.name);
             bool hadList = g_monsLoaded;
             g_mons = m->mons; g_monGen = m->gen; g_monsLoaded = true;
+            BriWatchSync();   // a built-in screen: its brightness keys can show the card
             auto failing = [](const MonUI& u) { return !u.ok && !u.internal && u.cloneOf < 0 && u.state != ST_OK && u.state != ST_SENDONLY; };
             for (auto& u : g_mons) if (u.sendOnly) { auto lm = g_lastMon.find(u.name); u.pct = lm != g_lastMon.end() && lm->second.first >= 0 ? lm->second.first : 50; }
             if (g_ddcArm && m->fromEnum) {   // first look after a display change or wake: give a slow hub two more chances
@@ -11032,7 +11108,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
         CalMuteOthers(false);   // everyone's sound back
     }
     StopRouter();
-    g_appExtra.clear(); StopAppRoutersNow(); StopMicRouters();   // stop every app and mic copy (here and now: Knob is closing)
+    g_appExtra.clear(); BriWatchStop(); StopAppRoutersNow(); StopMicRouters();   // stop every app and mic copy (here and now: Knob is closing)
     g_dim.clear(); ApplyDim();     // no dark layer left
     UnregisterHotkeys();
     CloseIdentify();
