@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.147"
+#define APP_VERSION L"1.44.148"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -4584,6 +4584,38 @@ static void PositionFlyout() {
 
 static void StartAnim() { if (g_visible && g_tab == T_APPS) SetTimer(g_hwnd, TIMER_ANIM, 70, nullptr); else KillTimer(g_hwnd, TIMER_ANIM); }
 
+// The panel comes in like Windows' quick settings: a short rise from the taskbar side with a fade, then it's an ordinary window again.
+static DWORD g_panelInT0 = 0; static int g_panelInY = 0, g_panelInFrom = 0;
+static const int PANEL_IN_MS = 220;
+static void PanelInStep() {
+    float t = std::min(1.f, (GetTickCount() - g_panelInT0) / (float)PANEL_IN_MS), k = 1 - powf(1 - t, 3);   // eases out, like Windows'
+    RECT r; GetWindowRect(g_hwnd, &r);
+    SetWindowPos(g_hwnd, nullptr, r.left, g_panelInY + (int)lroundf(g_panelInFrom * (1 - k)), 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (t < 1) { SetLayeredWindowAttributes(g_hwnd, 0, (BYTE)lroundf(255 * k), LWA_ALPHA); return; }
+    KillTimer(g_hwnd, TIMER_PANELIN);
+    SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) & ~WS_EX_LAYERED);   // in place: back to a plain window
+    RedrawWindow(g_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME);
+}
+static void PanelInStart() {
+    BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+    if (!anim || g_set) return;   // Windows' "Animation effects" off, or the panel sits next to Settings
+    RECT r; GetWindowRect(g_hwnd, &r);
+    MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mi);
+    g_panelInY = r.top; g_panelInFrom = (int)S(24) * (mi.rcWork.top > mi.rcMonitor.top ? -1 : 1);   // from the taskbar's side
+    SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
+    SetLayeredWindowAttributes(g_hwnd, 0, 0, LWA_ALPHA);
+    SetWindowPos(g_hwnd, nullptr, r.left, r.top + g_panelInFrom, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    g_panelInT0 = GetTickCount(); SetTimer(g_hwnd, TIMER_PANELIN, 8, nullptr);
+}
+static void PanelInStop() {   // hidden (or Settings opened) mid-way: back to a plain window where it belongs
+    if (!g_panelInT0) return;
+    g_panelInT0 = 0; KillTimer(g_hwnd, TIMER_PANELIN);
+    if (GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) {
+        RECT r; GetWindowRect(g_hwnd, &r);
+        SetWindowPos(g_hwnd, nullptr, r.left, g_panelInY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowLongPtrW(g_hwnd, GWL_EXSTYLE, GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) & ~WS_EX_LAYERED);
+    }
+}
 static void ShowFlyout() {
     if (g_pairHidden) { PairShow(true); return; }   // Settings is open: bring the pair back
     KillTimer(g_hwnd, TIMER_TRIM);
@@ -4594,6 +4626,7 @@ static void ShowFlyout() {
     UpdateTrayTip();
     BrightRequest(!g_monsLoaded, g_monsLoaded);
     PositionFlyout();
+    PanelInStop(); PanelInStart();
     ShowWindow(g_hwnd, SW_SHOW);
     ForceForeground(g_hwnd);
     g_visible = true;
@@ -4615,6 +4648,7 @@ static void HideFlyout() {
     KillTimer(g_hwnd, TIMER_REFRESH);
     KillTimer(g_hwnd, TIMER_FOCUSWATCH);
     KillTimer(g_hwnd, TIMER_ANIM);
+    PanelInStop();
     ShowWindow(g_hwnd, SW_HIDE);
     g_hideTick = GetTickCount();
     FreeApps();
@@ -10816,6 +10850,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardLeave(false); PopShow(POP_MEDIA); return 0; }
         else if (wp == TIMER_VCANIM) { VolCardTick(); return 0; }
+        else if (wp == TIMER_PANELIN) { if (g_panelInT0) PanelInStep(); if (!IsWindowVisible(h) || !(GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_LAYERED)) g_panelInT0 = 0; return 0; }
         else if (wp == TIMER_LOCKKEY) { KillTimer(h, TIMER_LOCKKEY); FlyoutLockNow(); return 0; }
         else if (wp == TIMER_DDCRECHECK) {
             KillTimer(h, TIMER_DDCRECHECK);
