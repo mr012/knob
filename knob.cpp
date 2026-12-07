@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.150"
+#define APP_VERSION L"1.44.151"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6654,21 +6654,34 @@ static void CALLBACK OsdEventProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG, 
     if (!IsWinOsd(w)) return;   // the class name first: cheap, and most windows stop here
     DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return;
     ShowWindow(w, SW_HIDE);
+    // Hiding after it appears always lets one frame through. So the bar is also left minimized (no animation, it's hidden): the shell
+    // then shows it minimized, off-screen, and it never reaches the screen again while the switch is on. Given back when it's turned off.
+    WINDOWPLACEMENT wp = {sizeof(wp)};
+    if (!IsIconic(w) && GetWindowPlacement(w, &wp)) { wp.showCmd = SW_SHOWMINNOACTIVE; SetWindowPlacement(w, &wp); ShowWindow(w, SW_HIDE); }
     if (g_osdHidden.insert(w).second) {   // the first time: say which program shows it
         DWORD pid = 0; GetWindowThreadProcessId(w, &pid); wchar_t exe[MAX_PATH] = L"?"; DWORD n = MAX_PATH;
         if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { QueryFullProcessImageNameW(ph, 0, exe, &n); CloseHandle(ph); }
         KLog(L"APP", L"Windows' bar hidden (shown by %s)", PathFindFileNameW(exe));
     }
 }
+static void OsdGiveBack(HWND w) {   // Windows' bar back as the shell left it: not minimized, hidden until it next shows itself
+    if (!IsWindow(w)) return;
+    if (IsIconic(w)) { WINDOWPLACEMENT wp = {sizeof(wp)}; if (GetWindowPlacement(w, &wp)) { wp.showCmd = SW_SHOWNOACTIVATE; SetWindowPlacement(w, &wp); } ShowWindow(w, SW_HIDE); }
+    else if (!IsWindowVisible(w)) { DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) ShowWindow(w, SW_SHOWNA); }
+}
+static BOOL CALLBACK OsdOrphanEnum(HWND w, LPARAM) {   // a bar left minimized by a Knob that crashed with the switch on
+    wchar_t cls[64] = {}; GetClassNameW(w, cls, 64);
+    if (!wcscmp(cls, L"XamlExplorerHostIslandWindow") && IsIconic(w)) OsdGiveBack(w);
+    return TRUE;
+}
 static void OsdWatchSync() {
-    DWORD pid = 0;   // any process: on newer Windows the bar isn't Explorer's
+    DWORD pid = 0;   // any process
     bool want = g_osdReplace;
+    static bool checked = false;
+    if (!want && !checked) { checked = true; EnumWindows(OsdOrphanEnum, 0); }   // once, at start
     if (g_osdHook[0] && !want) {   // off
         for (auto& hk : g_osdHook) if (hk) { UnhookWinEvent(hk); hk = nullptr; }
-        for (HWND w : g_osdHidden) if (IsWindow(w) && !IsWindowVisible(w)) {   // given back: shown again only where the shell keeps it cloaked, so nothing flashes
-            DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked));
-            if (cloaked) ShowWindow(w, SW_SHOWNA);
-        }
+        for (HWND w : g_osdHidden) OsdGiveBack(w);
         g_osdHidden.clear();
     }
     if (!want || g_osdHook[0]) return;
@@ -6742,13 +6755,47 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
     LinearGradientBrush lb(PointF(pr.X - 1, 0), PointF(pr.X + pr.Width + 1, 0), tint(0.3f, 255), tint(0.7f, 255));
     GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
 }
-static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: an icon that follows the level, and the bar; also the card beside the media flyout
+static void LevelIcon(Graphics& g, bool bri, bool mute, float f, float size, Color c, float cx, float cy) {   // the card's icon, drawn for the exact level:
+    // the speaker's three waves fill in one after another as the volume rises; the sun grows and its rays lengthen with the brightness.
+    // Same 20-unit grid and 1.5 stroke as Knob's other icons, so it sits with them.
+    float k = size / 20.f; f = std::max(0.f, std::min(1.f, f));
+    GraphicsState st = g.Save();
+    g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    g.TranslateTransform(cx - 10 * k, cy - 10 * k); g.ScaleTransform(k, k);
+    auto pen = [&](Pen& p, BYTE a) { p.SetColor(Color((BYTE)(c.GetA() * a / 255), c.GetR(), c.GetG(), c.GetB())); p.SetWidth(1.5f); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound); };
+    if (bri) {
+        float r = 2.4f + 1.4f * f, r0 = r + 1.7f, len = 0.4f + 2.6f * f;
+        { Pen p(c); pen(p, 255); g.DrawEllipse(&p, 10 - r, 10 - r, 2 * r, 2 * r); }
+        Pen p(c); pen(p, (BYTE)(140 + 115 * f));
+        for (int i = 0; i < 8; i++) { float a = i * 3.14159265f / 4, ca = cosf(a), sa = sinf(a); g.DrawLine(&p, 10 + ca * r0, 10 + sa * r0, 10 + ca * (r0 + len), 10 + sa * (r0 + len)); }
+    } else {
+        GraphicsPath body; body.AddLine(2.5f, 7.5f, 5.0f, 7.5f); body.AddLine(5.0f, 7.5f, 9.0f, 4.0f); body.AddLine(9.0f, 4.0f, 9.0f, 16.0f); body.AddLine(9.0f, 16.0f, 5.0f, 12.5f); body.AddLine(5.0f, 12.5f, 2.5f, 12.5f); body.CloseFigure();
+        { Pen p(c); pen(p, 255); g.DrawPath(&p, &body); }
+        if (mute) { Pen p(c); pen(p, 255); g.DrawLine(&p, 12.5f, 8.0f, 16.5f, 12.0f); g.DrawLine(&p, 16.5f, 8.0f, 12.5f, 12.0f); }
+        else {
+            const float rad[3] = {3.2f, 6.0f, 8.8f}, half[3] = {44, 42, 38};
+            for (int i = 0; i < 3; i++) {   // each wave fades in across its third of the range
+                float a = std::max(0.f, std::min(1.f, f * 3 - i));
+                if (a <= 0.01f) continue;
+                Pen p(c); pen(p, (BYTE)(255 * a));
+                g.DrawArc(&p, RectF(9.5f - rad[i], 10 - rad[i], 2 * rad[i], 2 * rad[i]), -half[i], 2 * half[i]);
+            }
+        }
+    }
+    g.Restore(st);
+}
+static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: an icon that follows the level, the bar, and the volume's number
     const float pad = S(16), gap = S(14);
-    int lv = std::max(0, std::min(100, g_popLvlPct));
-    if (g_popLvlBri) Icon(g, lv < 50 ? "sunLow" : "sun", S(18), T.t2, pad + S(10), H / 2);
-    else Icon(g, g_popLvlMute ? "speakerOff" : lv == 0 ? "speaker0" : lv < 50 ? "speaker1" : "speaker", S(18), T.t2, pad + S(10), H / 2);   // Knob's own speaker, with 0, 1 or 2 waves
-    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - bx);
+    float lf = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f;
+    LevelIcon(g, g_popLvlBri, g_popLvlMute, lf, S(20), T.t2, pad + S(10), H / 2);
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
+    float num = g_popLvlBri ? 0.f : std::max(TextW(g, L"100", &fNum), TextW(g, L"Mute", &fNum)) + S(2);
+    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - bx - (num > 0 ? num + gap : 0));
+    if (num > 0) {   // the volume as a number, right after the bar (brightness goes by eye)
+        StringFormat sf; sf.SetAlignment(StringAlignmentNear); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
+        std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
+        SolidBrush b(T.t2); g.DrawString(t.c_str(), -1, &fNum, RectF(bx + bw + gap - S(1), 0, num + S(4), H), &sf, &b);
+    }
     float cy = H / 2;
     if (!g_popLvlName.empty()) {   // which screen, small, over the bar
         StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
