@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.153"
+#define APP_VERSION L"1.44.154"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -77,6 +77,7 @@ static HWND g_hwnd;
 static UINT WM_TASKBARCREATED;
 static NOTIFYICONDATAW g_nid;
 static HICON g_trayIcon;
+static int g_micInd = 3; static bool g_micMutedNow = false;   // "Mic muted" shows on: 1 the tray icon, 2 the screen, 3 both, 0 nowhere; the default mic is muted
 static bool g_visible = false;
 static HWND g_clockPrev;   // the full-screen preview of the clock screen
 static HWND g_set;   // Settings window (declared early: the panel checks it)
@@ -395,7 +396,7 @@ static void LoadSettings() {
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
-        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_osdReplace = gi(L"osdreplace", 0, 0, 1) != 0; g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
+        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_micInd = gi(L"micind", 3, 0, 3); g_osdReplace = gi(L"osdreplace", 0, 0, 1) != 0; g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
@@ -552,7 +553,7 @@ static void SaveSettingsImpl() {
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"diaglog", g_diagLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
-        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"osdreplace", g_osdReplace);
+        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
@@ -3084,8 +3085,10 @@ static float SliderValueAt(const El& e, float x) {
 // ---------------------------------------------------------------- shortcut actions + profiles
 static bool AllMicsMuted() { if (g_in.empty()) return false; for (auto& e : g_in) if (!e.mute) return false; return true; }
 static void PopLockKey(int k, bool on);
+static void MicIndSync(bool force = false);
 static int g_micSeen = -1; static std::wstring g_micSeenId;   // the default mic's mute as last shown (or seen at start), so one change shows once
 static void MicMuteCheck(bool show) {   // the default mic's mute changed (Teams, a headset button, anything): the lock-key card shows it
+    MicIndSync();
     int d = -1; for (int i = 0; i < (int)g_in.size(); i++) if (g_in[i].isDefault) d = i;
     if (d < 0) { g_micSeen = -1; g_micSeenId.clear(); return; }
     int m = g_in[d].mute ? 1 : 0;
@@ -3099,6 +3102,7 @@ static void MicToggleMute(bool show = false) {   // mutes every microphone, not 
     for (auto& e : g_in) if (e.vol) { e.mute = m; e.vol->SetMute(m, nullptr); }
     if (!show) { MicMuteCheck(false); return; }
     for (auto& e : g_in) if (e.isDefault) { g_micSeenId = e.id; g_micSeen = m ? 1 : 0; }   // the callback that follows then sees nothing new
+    MicIndSync();
     PopLockKey(4, !m);
 }
 static bool ProfileEmpty(int p) { return g_prof[p].v.empty(); }
@@ -3165,12 +3169,12 @@ static void RegisterHotkeys() {
 }
 
 // ---------------------------------------------------------------- tray
-static HICON MakeGlyphIcon(Color c, int sz);
+static HICON MakeGlyphIcon(Color c, int sz, bool micOff = false);
 static HICON MakeTrayIcon() {
     UINT dpi = GetDpiForSystem();
-    return MakeGlyphIcon(T.taskbarLight ? Color(255, 28, 28, 28) : Color(255, 255, 255, 255), GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    return MakeGlyphIcon(T.taskbarLight ? Color(255, 28, 28, 28) : Color(255, 255, 255, 255), GetSystemMetricsForDpi(SM_CXSMICON, dpi), g_micMutedNow && (g_micInd & 1));
 }
-static HICON MakeGlyphIcon(Color c, int sz) {   // the mixer mark, one colour (tray and Settings title bar)
+static HICON MakeGlyphIcon(Color c, int sz, bool micOff) {   // the mixer mark, one colour (tray and Settings title bar); micOff: a red "off" badge in the corner
     Bitmap bmp(sz, sz, PixelFormat32bppARGB);
     {
         Graphics g(&bmp);
@@ -3184,6 +3188,15 @@ static HICON MakeGlyphIcon(Color c, int sz) {   // the mixer mark, one colour (t
             g.DrawLine(&line, xs[i] * s, 2.f * s, xs[i] * s, 14.f * s);
             float r = 2.2f * s;
             g.FillEllipse(&br, xs[i] * s - r, ks[i] * s - r, 2 * r, 2 * r);
+        }
+        if (micOff) {   // a red disc with a white slash, bottom right, cut out of the mark so it reads at 16 px
+            float br2 = 3.6f * s, bx = 16 * s - br2 - 0.2f * s, by = 16 * s - br2 - 0.2f * s;
+            g.SetCompositingMode(CompositingModeSourceCopy);
+            SolidBrush clear(Color(0, 0, 0, 0)); g.FillEllipse(&clear, bx - br2 - 1.1f * s, by - br2 - 1.1f * s, 2 * (br2 + 1.1f * s), 2 * (br2 + 1.1f * s));
+            g.SetCompositingMode(CompositingModeSourceOver);
+            SolidBrush red(Color(255, 232, 64, 52)); g.FillEllipse(&red, bx - br2, by - br2, 2 * br2, 2 * br2);
+            Pen sl(Color(255, 255, 255, 255), 1.2f * s); sl.SetStartCap(LineCapRound); sl.SetEndCap(LineCapRound);
+            g.DrawLine(&sl, bx - br2 * 0.5f, by + br2 * 0.5f, bx + br2 * 0.5f, by - br2 * 0.5f);
         }
     }
     HICON h = nullptr;
@@ -3257,9 +3270,14 @@ static void TrayAdd() {
 static void UpdateTrayTip() {
     std::wstring tip = APP_NAME;
     int d = DefaultOut();
-    if (d >= 0) tip += L"\n" + g_out[d].name + L": " + (g_out[d].mute ? std::wstring(L"muted") : std::to_wstring((int)lround(g_out[d].level * 100)) + L"%");
+    if (d >= 0) {   // one fact per line: the speaker, its volume, its battery when it reports one
+        tip += L"\n" + g_out[d].name;
+        tip += g_out[d].mute ? std::wstring(L"\nVolume muted") : L"\nVolume " + std::to_wstring((int)lround(g_out[d].level * 100)) + L"%";
+        if (g_out[d].battery >= 0) tip += L"\nBattery " + std::to_wstring(g_out[d].battery) + L"%";
+    }
     int n = SelectedOutCount();
     if (n > 1) tip += L"\nPlaying on " + std::to_wstring(n) + L" outputs";
+    if (g_micMutedNow && g_micInd) tip += L"\nMic muted";
     g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (g_trayGuidOk ? NIF_GUID : 0);
     lstrcpynW(g_nid.szTip, tip.c_str(), ARRAYSIZE(g_nid.szTip));
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
@@ -6811,6 +6829,49 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     FillRound(g, T.track, tr, th / 2);
     if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
 }
+// "Mic muted": while the default microphone is muted, a red badge on Knob's tray icon and/or a small pill at the top of the main
+// screen (click-through, always on top). Both follow the mute from anywhere: Knob, the Mic key, a headset button, Windows' settings.
+static HWND g_micPill = nullptr; static Canvas g_cvMic;
+static void UpdateTrayIcon(); static void UpdateTrayTip();
+static void MicPillShow(bool on) {
+    if (!on) { if (g_micPill) ShowWindow(g_micPill, SW_HIDE); return; }
+    if (!g_micPill) {
+        WNDCLASSW wc = {}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = g_inst; wc.lpszClassName = L"KnobMicPill"; RegisterClassW(&wc);
+        g_micPill = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"KnobMicPill", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
+        if (!g_micPill) return;
+    }
+    Font f(g_famSemi, S(12.5f), FontStyleRegular, UnitPixel);
+    const wchar_t* txt = L"Mic off";
+    int h = (int)S(30), w = (int)(S(12) + S(16) + S(7) + MeasureW(txt, &f) + S(14));
+    MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
+    POINT at = {(mi.rcWork.left + mi.rcWork.right - w) / 2, mi.rcWork.top + (int)S(8)};   // top centre of the main screen, like a privacy dot
+    HDC sdc = GetDC(nullptr); void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvMic, sdc, w, h, &bits);
+    if (dib) {
+        {
+            Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits); Graphics g(&canvas);
+            g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+            g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
+            g.SetCompositingMode(CompositingModeSourceOver);
+            FillRound(g, T.dark ? Color(235, 22, 22, 22) : Color(240, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), h / 2.f);
+            Icon(g, "micOff", S(16), Color(255, 232, 64, 52), S(12) + S(8), h / 2.f);
+            Text(g, txt, &f, T.t1, RectF(S(12) + S(16) + S(7), 0, w, (REAL)h));
+        }
+        HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
+        POINT src = {0, 0}; SIZE sz = {w, h}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+        UpdateLayeredWindow(g_micPill, sdc, &at, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+        SelectObject(mdc, old); DeleteDC(mdc);
+    }
+    ReleaseDC(nullptr, sdc);
+    SetWindowPos(g_micPill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+}
+static void MicIndSync(bool force) {
+    int d = -1; for (int i = 0; i < (int)g_in.size(); i++) if (g_in[i].isDefault) d = i;
+    bool m = d >= 0 && g_in[d].mute;
+    if (m == g_micMutedNow && !force) return;
+    g_micMutedNow = m;
+    if (g_nid.hWnd) { UpdateTrayIcon(); UpdateTrayTip(); }
+    MicPillShow(m && (g_micInd & 2));
+}
 static void VolCardRedraw();
 static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that level at once
     float f = std::max(0.f, std::min(1.f, (x - g_lvlBar.X) / std::max(1.f, g_lvlBar.Width)));
@@ -10085,6 +10146,7 @@ static void PaintSettings(HDC hdc) {
                 cardEnd(r);
             }
             msCard(2, L"Stay on screen", L"How long toggles and the speaker card stay, in milliseconds; low battery stays at least 5 s", g_lkStayMs);
+            ddCard(12, L"Mic muted", L"Shows that the microphone is off for as long as it is", {L"On the tray icon", L"On screen", L"Both", L"Nowhere"}, g_micInd == 1 ? 0 : g_micInd == 2 ? 1 : g_micInd == 3 ? 2 : 3, -1);
             break;
         }
         case SP_APPEAR: {
@@ -10366,6 +10428,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 g_sc.push_back(s2); g_capture = (int)g_sc.size() - 1; UnregisterHotkeys(); SaveSettings();
             }
             if (dd >= 10 && dd <= 15 && dd != 12 && dd != 13) { int* v[6] = {&g_fPos, &g_fScreen, nullptr, nullptr, &g_fLayout, &g_fGlow}; *v[dd - 10] = dd == 14 ? k + 1 : dd == 15 ? (k == 2 ? 3 : k >= 3 ? 5 : k) : k; /* (Background: Plain, Rising glow, Pulse, Cover photo) */ if (g_popShown) PopEnd(); SaveSettings(); }
+            if (dd == 12) { g_micInd = k == 0 ? 1 : k == 1 ? 2 : k == 2 ? 3 : 0; MicIndSync(true); SaveSettings(); }
             if (dd == 16) { g_offDelay = std::max(0, std::min(6, k)); g_newSeen |= 1 << 6; SaveSettings(); }
             if (dd == 17 || dd == 18) {
                 auto names = ScreenNames(); std::wstring v;
