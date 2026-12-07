@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.157"
+#define APP_VERSION L"1.44.158"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3189,14 +3189,22 @@ static HICON MakeGlyphIcon(Color c, int sz, bool micOff) {   // the mixer mark, 
             float r = 2.2f * s;
             g.FillEllipse(&br, xs[i] * s - r, ks[i] * s - r, 2 * r, 2 * r);
         }
-        if (micOff) {   // a red disc with a white slash, bottom right, cut out of the mark so it reads at 16 px
-            float br2 = 3.6f * s, bx = 16 * s - br2 - 0.2f * s, by = 16 * s - br2 - 0.2f * s;
+        if (micOff) {   // a red disc with a white microphone (capsule, cradle, stem) crossed out, bottom right, cut out of the mark so it reads at 16 px
+            float br2 = 4.4f * s, bx = 16 * s - br2 - 0.1f * s, by = 16 * s - br2 - 0.1f * s;
             g.SetCompositingMode(CompositingModeSourceCopy);
             SolidBrush clear(Color(0, 0, 0, 0)); g.FillEllipse(&clear, bx - br2 - 1.1f * s, by - br2 - 1.1f * s, 2 * (br2 + 1.1f * s), 2 * (br2 + 1.1f * s));
             g.SetCompositingMode(CompositingModeSourceOver);
             SolidBrush red(Color(255, 232, 64, 52)); g.FillEllipse(&red, bx - br2, by - br2, 2 * br2, 2 * br2);
-            Pen sl(Color(255, 255, 255, 255), 1.2f * s); sl.SetStartCap(LineCapRound); sl.SetEndCap(LineCapRound);
-            g.DrawLine(&sl, bx - br2 * 0.5f, by + br2 * 0.5f, bx + br2 * 0.5f, by - br2 * 0.5f);
+            SolidBrush wh(Color(255, 255, 255, 255));
+            float cw = 2.2f * s, ch = 3.4f * s, ct = by - br2 * 0.62f;   // the capsule
+            { GraphicsPath cap; float r = cw / 2; cap.AddArc(bx - r, ct, cw, cw, 180, 180); cap.AddArc(bx - r, ct + ch - cw, cw, cw, 0, 180); cap.CloseFigure(); g.FillPath(&wh, &cap); }
+            Pen cr(Color(255, 255, 255, 255), 0.75f * s); cr.SetStartCap(LineCapRound); cr.SetEndCap(LineCapRound);
+            g.DrawArc(&cr, bx - 2.0f * s, ct + 0.9f * s, 4.0f * s, 3.2f * s, 0, 180);   // the cradle
+            g.DrawLine(&cr, bx, ct + 4.1f * s, bx, ct + 5.0f * s);   // the stem
+            Pen sr(Color(255, 232, 64, 52), 2.4f * s); sr.SetStartCap(LineCapRound); sr.SetEndCap(LineCapRound);
+            Pen sl(Color(255, 255, 255, 255), 1.1f * s); sl.SetStartCap(LineCapRound); sl.SetEndCap(LineCapRound);
+            float d = br2 * 0.62f;   // the slash, with a red edge so it stands off the microphone
+            g.DrawLine(&sr, bx - d, by + d, bx + d, by - d); g.DrawLine(&sl, bx - d, by + d, bx + d, by - d);
         }
     }
     HICON h = nullptr;
@@ -6889,8 +6897,9 @@ static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that
     }
 }
 static int LevelCardW() {
-    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-    float bar = std::max(S(173), g_popLvlName.empty() ? 0.f : std::min(S(234), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));   // 10% shorter
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
+    float num = g_popLvlBri ? 0.f : MeasureW(L"100", &fNum) + S(14);   // the volume's number column
+    float bar = std::max(S(g_popLvlBri ? 143 : 124) + num, g_popLvlName.empty() ? 0.f : std::min(S(234), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));   // the slider: halfway between Knob's old length and Windows' own
     return (int)(S(16) + S(20) + S(14) + bar + S(16));
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
