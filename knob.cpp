@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.155"
+#define APP_VERSION L"1.44.156"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6673,10 +6673,8 @@ static void CALLBACK OsdEventProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG, 
     if (!IsWinOsd(w)) return;   // the class name first: cheap, and most windows stop here
     DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return;
     ShowWindow(w, SW_HIDE);
-    // Hiding after it appears always lets one frame through. So the bar is also left minimized (no animation, it's hidden): the shell
-    // then shows it minimized, off-screen, and it never reaches the screen again while the switch is on. Given back when it's turned off.
-    WINDOWPLACEMENT wp = {sizeof(wp)};
-    if (!IsIconic(w) && GetWindowPlacement(w, &wp)) { wp.showCmd = SW_SHOWMINNOACTIVE; SetWindowPlacement(w, &wp); ShowWindow(w, SW_HIDE); }
+    // (Leaving it minimized was tried in 1.44.151: on Windows' newer builds the shell then kept showing it and Knob could no longer
+    // recognise it, so it stayed up over Knob's card. Hiding it each time it appears is the most Knob can do from outside Explorer.)
     if (g_osdHidden.insert(w).second) {   // the first time: say which program shows it
         DWORD pid = 0; GetWindowThreadProcessId(w, &pid); wchar_t exe[MAX_PATH] = L"?"; DWORD n = MAX_PATH;
         if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { QueryFullProcessImageNameW(ph, 0, exe, &n); CloseHandle(ph); }
@@ -6697,7 +6695,7 @@ static void OsdWatchSync() {
     DWORD pid = 0;   // any process
     bool want = g_osdReplace;
     static bool checked = false;
-    if (!want && !checked) { checked = true; EnumWindows(OsdOrphanEnum, 0); }   // once, at start
+    if (!checked) { checked = true; EnumWindows(OsdOrphanEnum, 0); }   // once, at start: a bar 1.44.151-155 left minimized goes back to normal
     if (g_osdHook[0] && !want) {   // off
         for (auto& hk : g_osdHook) if (hk) { UnhookWinEvent(hk); hk = nullptr; }
         for (HWND w : g_osdHidden) OsdGiveBack(w);
