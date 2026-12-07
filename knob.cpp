@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.152"
+#define APP_VERSION L"1.44.153"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2251,9 +2251,10 @@ static void DdcTryStart(int idx) {
 static void DdcRearm(HWND h) {   // a display change starts the re-check schedule over; the first enumeration decides whether it is needed
     KillTimer(h, TIMER_DDCRECHECK); g_ddcStep = 0; g_ddcWait = false; g_tryPhase = 0; g_tryKey.clear(); g_ddcArm = true;
 }
-static DWORD g_briOwnT = 0;   // Knob itself just set a brightness: the laptop's change event that follows isn't a key
+static DWORD g_briOwnT = 0; static int g_briOwnVals[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; static unsigned g_briOwnN = 0;   // the last levels Knob set itself
+static bool BriIsOwn(int v) { if (GetTickCount() - g_briOwnT > 2000) return false; for (int x : g_briOwnVals) if (x == v) return true; return false; }   // Knob itself just set a brightness: the laptop's change event that follows isn't a key
 static void MonSet(int idx, int type, int pct, bool remember = true) {   // remember = false: a temporary value (Turn off displays' 0) that must never come back after a wake
-    if (type == 0) g_briOwnT = GetTickCount();
+    if (type == 0) { g_briOwnT = GetTickCount(); g_briOwnVals[g_briOwnN++ % 8] = pct; }
     if (remember && idx >= 0 && idx < (int)g_mons.size()) {
         const MonUI& m = g_mons[idx];
         auto& lm = g_lastMon[m.name];
@@ -6790,7 +6791,8 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     LevelIcon(g, g_popLvlBri, g_popLvlMute, lf, S(20), T.t2, pad + S(10), H / 2);
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
     float num = g_popLvlBri ? 0.f : TextW(g, L"100", &fNum);   // a column as wide as "100", ending where the right margin starts
-    float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - bx - (num > 0 ? num + gap : 0));
+    float padR = g_popLvlBri ? pad + S(3) : pad;   // the sun's rays don't reach the edge of its box: the bar stops as far from the right as the rays sit from the left
+    float bx = pad + S(20) + gap, bw = std::max(S(20), W - padR - bx - (num > 0 ? num + gap : 0));
     if (num > 0) {   // the volume as a number, centred in its column so both sides of it stay even (brightness goes by eye)
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
         std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
@@ -10779,11 +10781,22 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         int b = std::max(0, std::min(100, (int)wp)), ii = -1;
         for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].internal) { ii = i; break; }
         if (ii < 0) return 0;
-        bool moved = g_mons[ii].pct != b; g_mons[ii].pct = b;
+        int prev = g_mons[ii].pct;
+        bool moved = prev != b; g_mons[ii].pct = b;
         if (g_visible) InvalidateRect(h, nullptr, FALSE);   // the panel's slider follows; the card still shows (the keys aren't the panel)
         if (g_lvlDrag) return 0;
-        if (GetTickCount() - g_briOwnT < 2000 || !(g_popMedia || g_osdReplace)) return 0;   // Knob set it (a shortcut shows its own card)
+        if (BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;   // a level Knob set itself (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
+        if (moved) {   // a held key: the laptop repeats its brightness key only about 3 times a second, so Knob adds steps of its own as the hold goes on
+            static DWORD lastT = 0; static int lastDir = 0, streak = 0;
+            DWORD now = GetTickCount(); int dir = b > prev ? 1 : -1, step = std::max(1, std::min(20, abs(b - prev)));
+            streak = (now - lastT < 700 && dir == lastDir) ? streak + 1 : 1; lastT = now; lastDir = dir;
+            int extra = streak >= 5 ? 2 : streak >= 2 ? 1 : 0;   // the 2nd press of a hold doubles the pace, the 5th triples it
+            if (extra && b > 0 && b < 100) {
+                int to = std::max(0, std::min(100, b + dir * step * extra));
+                g_mons[ii].pct = to; MonSet(ii, 0, to); b = to;
+            }
+        }
         KLog(L"FLY", L"brightness changed -> brightness card");
         PopLevel(true, b, false, g_mons.size() > 1 ? g_mons[ii].name : L"");
         return 0;
