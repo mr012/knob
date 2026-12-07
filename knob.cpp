@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.149"
+#define APP_VERSION L"1.44.150"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3340,6 +3340,8 @@ static const struct { const char* n; const char* s; } ICONS[] = {
     {"sunLow", "<circle cx=\"10\" cy=\"10\" r=\"3\"/><path d=\"M10 4.5v.5M10 15v.5M4.5 10h.5M15 10h.5M6.1 6.1l.4.4M13.5 13.5l.4.4M6.1 13.9l.4-.4M13.5 6.5l.4-.4\"/>"},
     {"moon", "<path d=\"M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z\"/>"},
     {"speaker", "<path d=\"M3 7.5h2.5L9.5 4v12l-4-3.5H3z\"/><path d=\"M12.5 7.5a3.5 3.5 0 0 1 0 5\"/><path d=\"M14.8 5.2a6.8 6.8 0 0 1 0 9.6\"/>"},
+    {"speaker0", "<path d=\"M3 7.5h2.5L9.5 4v12l-4-3.5H3z\"/>"},
+    {"speaker1", "<path d=\"M3 7.5h2.5L9.5 4v12l-4-3.5H3z\"/><path d=\"M12.5 7.5a3.5 3.5 0 0 1 0 5\"/>"},
     {"speakerOff", "<path d=\"M3 7.5h2.5L9.5 4v12l-4-3.5H3z\"/><path d=\"M13 8l4 4M17 8l-4 4\"/>"},
     {"headphones", "<path d=\"M3.5 13.5V10a6.5 6.5 0 0 1 13 0v3.5\"/><path d=\"M3.5 12.5h2v4h-1a1 1 0 0 1-1-1zM16.5 12.5h-2v4h1a1 1 0 0 0 1-1z\"/>"},
     {"mic", "<rect x=\"7.5\" y=\"2.5\" width=\"5\" height=\"9\" rx=\"2.5\"/><path d=\"M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5\"/>"},
@@ -6649,15 +6651,19 @@ static bool IsWinOsd(HWND w) {   // the same recognition as OsdHideEnum, on the 
 }
 static void CALLBACK OsdEventProc(HWINEVENTHOOK, DWORD, HWND w, LONG obj, LONG, DWORD, DWORD) {
     if (!w || obj != OBJID_WINDOW || !g_osdReplace) return;
+    if (!IsWinOsd(w)) return;   // the class name first: cheap, and most windows stop here
     DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) return;
-    if (!IsWinOsd(w)) return;
-    ShowWindow(w, SW_HIDE); g_osdHidden.insert(w);
-    KLog(L"FLY", L"Windows' bar hidden");
+    ShowWindow(w, SW_HIDE);
+    if (g_osdHidden.insert(w).second) {   // the first time: say which program shows it
+        DWORD pid = 0; GetWindowThreadProcessId(w, &pid); wchar_t exe[MAX_PATH] = L"?"; DWORD n = MAX_PATH;
+        if (HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) { QueryFullProcessImageNameW(ph, 0, exe, &n); CloseHandle(ph); }
+        KLog(L"APP", L"Windows' bar hidden (shown by %s)", PathFindFileNameW(exe));
+    }
 }
 static void OsdWatchSync() {
-    DWORD pid = 0; GetWindowThreadProcessId(GetShellWindow(), &pid);
-    bool want = g_osdReplace && pid;
-    if (g_osdHook[0] && (!want || pid != g_osdPid)) {   // off, or Explorer restarted
+    DWORD pid = 0;   // any process: on newer Windows the bar isn't Explorer's
+    bool want = g_osdReplace;
+    if (g_osdHook[0] && !want) {   // off
         for (auto& hk : g_osdHook) if (hk) { UnhookWinEvent(hk); hk = nullptr; }
         for (HWND w : g_osdHidden) if (IsWindow(w) && !IsWindowVisible(w)) {   // given back: shown again only where the shell keeps it cloaked, so nothing flashes
             DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked));
@@ -6669,7 +6675,7 @@ static void OsdWatchSync() {
     g_osdPid = pid;
     g_osdHook[0] = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OsdEventProc, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     g_osdHook[1] = SetWinEventHook(EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED, nullptr, OsdEventProc, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    KLog(L"FLY", L"replacing Windows' bar: %s", g_osdHook[0] ? L"watching" : L"couldn't watch");
+    LogLine(L"APP", g_osdHook[0] ? L"replacing Windows' bar: watching" : L"replacing Windows' bar: watching FAILED");
 }
 static BOOL CALLBACK PopOtherEnum(HWND w, LPARAM l) {   // another tool's own indicator (G-Helper's mute, keyboard light and colour popups): always-on-top, visible, its window
     if (w == g_pop || !IsWindowVisible(w) || !(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) return TRUE;
@@ -6740,7 +6746,7 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     const float pad = S(16), gap = S(14);
     int lv = std::max(0, std::min(100, g_popLvlPct));
     if (g_popLvlBri) Icon(g, lv < 50 ? "sunLow" : "sun", S(18), T.t2, pad + S(10), H / 2);
-    else Glyph(g, g_popLvlMute ? G_MUTE : lv == 0 ? 0xE992 : lv < 34 ? 0xE993 : lv < 67 ? 0xE994 : 0xE995, g_fIcon, T.t2, pad + S(10), H / 2);   // the speaker with 0 to 3 waves, like Windows'
+    else Icon(g, g_popLvlMute ? "speakerOff" : lv == 0 ? "speaker0" : lv < 50 ? "speaker1" : "speaker", S(18), T.t2, pad + S(10), H / 2);   // Knob's own speaker, with 0, 1 or 2 waves
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
     float bx = pad + S(20) + gap, bw = std::max(S(20), W - pad - bx);
     float cy = H / 2;
@@ -10721,7 +10727,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].internal) { ii = i; break; }
         if (ii < 0) return 0;
         bool moved = g_mons[ii].pct != b; g_mons[ii].pct = b;
-        if (g_visible) { InvalidateRect(h, nullptr, FALSE); return 0; }   // the panel shows it itself
+        if (g_visible) InvalidateRect(h, nullptr, FALSE);   // the panel's slider follows; the card still shows (the keys aren't the panel)
         if (g_lvlDrag) return 0;
         if (GetTickCount() - g_briOwnT < 2000 || !(g_popMedia || g_osdReplace)) return 0;   // Knob set it (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
