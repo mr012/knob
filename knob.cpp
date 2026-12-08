@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.158"
+#define APP_VERSION L"1.44.159"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2730,7 +2730,8 @@ static RectF TabRect(int i) {
     return RectF(x + i * (w + S(2)), S(12) + S(3), w, S(32));
 }
 static RectF GearRect() { return RectF(g_W - S(6) - S(32), g_H - S(FTR) + S(6), S(32), S(32)); }
-static RectF IdentRect() { RectF g = GearRect(); return RectF(g.X - S(10) - S(32), g.Y, S(32), S(32)); }
+static bool IdentShown() { return g_mons.size() > 1; }   // "identify screens" only means something with two or more
+static RectF IdentRect() { RectF g = GearRect(); return IdentShown() ? RectF(g.X - S(10) - S(32), g.Y, S(32), S(32)) : RectF(g.X, g.Y, 0, 0); }   // hidden: the buttons beside it close up
 static RectF RefreshRect() { RectF i = IdentRect(); return RectF(i.X - S(10) - S(32), i.Y, S(32), S(32)); }
 static RectF MicAllRect() { RectF r = RefreshRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }
 static RectF BtSetRect() { RectF r = MicAllRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Windows' Bluetooth & devices page
@@ -2936,7 +2937,7 @@ static Hit HitTest(float x, float y) {
     }
     for (int i = 0; i < 3; i++) if (InRect(TabRect(i), x, y)) { h.h = H_TAB; h.idx = i; return h; }
     if (InRect(GearRect(), x, y)) { h.h = H_GEAR; return h; }
-    if (InRect(IdentRect(), x, y)) { h.h = H_IDENT; return h; }
+    if (IdentShown() && InRect(IdentRect(), x, y)) { h.h = H_IDENT; return h; }
     if (InRect(RefreshRect(), x, y)) { h.h = H_REFRESH; return h; }
     if (InRect(MicAllRect(), x, y)) { h.h = H_MICALL; return h; }
     if (InRect(BtSetRect(), x, y)) { h.h = H_BTSET; return h; }
@@ -4396,8 +4397,10 @@ static void Paint(HDC hdc) {
                 g.ResetTransform();
             } else Glyph(g, G_REFRESH, g_fIcon, T.t1, r.X + r.Width / 2, r.Y + r.Height / 2);
         }
-        if (g_hover.h == H_IDENT) FillRound(g, T.hover, IdentRect(), S(6));
-        Icon(g, "identify", S(18), T.t1, IdentRect().X + S(16), IdentRect().Y + S(16));
+        if (IdentShown()) {
+            if (g_hover.h == H_IDENT) FillRound(g, T.hover, IdentRect(), S(6));
+            Icon(g, "identify", S(18), T.t1, IdentRect().X + S(16), IdentRect().Y + S(16));
+        }
         DrawIconBtn(g, GearRect(), G_SETTINGS, T.t1, g_hover.h == H_GEAR);
 
         // popups on top
