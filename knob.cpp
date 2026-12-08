@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.159"
+#define APP_VERSION L"1.44.160"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -9048,7 +9048,7 @@ static LRESULT CALLBACK PvProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             static DWORD up = 0; DWORD now = GetTickCount();
             if (now - up > 400) { up = now; SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); if (g_pvDrop && IsWindowVisible(g_pvDrop)) SetWindowPos(g_pvDrop, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); PopRaise(); }
             static bool was = false; bool down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-            if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else if (g_pvEdit) PvEditSet(0); else PvClose(); return 0; }   // (Settings in front handles its own Esc)
+            if (down && !was && now - g_pvOpenT > 400 && GetForegroundWindow() != g_set && GetForegroundWindow() != g_hwnd) { was = true; if (g_pvOpen >= 0) { g_pvOpen = -1; PvRender(); } else if (g_pvEdit) PvEditSet(0); else PvClose(); return 0; }   // (Settings, or the main panel, in front: Esc is theirs, not the preview's)
             was = down;
         }
         return 0;
