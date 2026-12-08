@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.160"
+#define APP_VERSION L"1.44.161"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -4757,6 +4757,16 @@ static const DWORD BLACK_FADE = 320;
 static int g_blackDir = 0;              // 1 fading to black, -1 fading back, 0 holding
 static DWORD g_blackT0; static int g_blackA = 0, g_blackA0 = 0;
 static bool g_blackCursorHidden = false;
+// Locked: nobody is at the screen, and Windows turns the screens off by itself there, so Knob's idle "Turn off displays" waits.
+// Windows says when the session locks and unlocks (WM_WTSSESSION_CHANGE); the input desktop is checked too, for before that's set up.
+static bool g_sessLocked = false;
+static bool SessionLocked() {
+    if (g_sessLocked) return true;
+    HDESK d = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+    if (!d) return true;   // the lock screen's desktop can't be opened from the user's session
+    wchar_t nm[64] = {}; DWORD n = 0; GetUserObjectInformationW(d, UOI_NAME, nm, sizeof(nm), &n); CloseDesktop(d);
+    return _wcsicmp(nm, L"Default") != 0;
+}
 static void BlackSetAlpha(int a) { g_blackA = a; for (HWND w : g_blackWnds) SetLayeredWindowAttributes(w, 0, (BYTE)a, LWA_ALPHA); }
 static void BlackDestroy() {
     for (HWND w : g_blackWnds) DestroyWindow(w);
@@ -10998,7 +11008,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (left.empty() || --g_wakeAgainN <= 0) { KillTimer(h, TIMER_WAKEAGAIN); g_wakeAgainN = 0; if (!left.empty()) KLog(L"OFF", L"%d monitor(s) never said they're on: they get 'on' whenever they reappear", (int)left.size()); }
         } else if (wp == TIMER_OFFAT) {   // Turn off displays after no keyboard or mouse activity (when Settings asks for it)
             int mins = OFF_MIN[std::max(0, std::min(6, g_offDelay))];
-            if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy()) return 0;   // not set, already off, a party, or a full-screen video / game
+            if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy() || SessionLocked()) return 0;   // not set, already off, a party, a full-screen video / game, or locked
             LASTINPUTINFO li = {sizeof(li)};
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
             if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
@@ -11269,6 +11279,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case WM_DWMCOLORIZATIONCOLORCHANGED: LoadTheme(); if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case 0x02B1: {   // WM_WTSSESSION_CHANGE
+        if (wp == 7) g_sessLocked = true;   // WTS_SESSION_LOCK
+        else if (wp == 8) {   // WTS_SESSION_UNLOCK: you're back, so screens Knob turned off (before or during the lock) come back on
+            g_sessLocked = false;
+            if (!g_blackWnds.empty()) { LogLine(L"APP", L"unlocked: turning the screens back on"); BlackoutEnd(); }
+        }
+        return 0;
+    }
     case WM_POWERBROADCAST:
         if (wp == PBT_APMRESUMEAUTOMATIC) { g_restoreAllNext = true; DdcRearm(h); BrightRequest(true, false); PostMessageW(h, WM_APP_AUDIOCHANGED, 0, 0); }
         if (wp == PBT_APMPOWERSTATUSCHANGE) RateBatApply();   // plugged in or unplugged
@@ -11523,6 +11541,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, APP_NAME, WS_POPUP, 0, 0, 380, 568, nullptr, nullptr, hi, nullptr);
     if (!g_hwnd) return 1;
+    if (HMODULE wts = LoadLibraryW(L"wtsapi32.dll")) {   // told when the session locks and unlocks
+        typedef BOOL (WINAPI *WtsReg)(HWND, DWORD);
+        if (auto reg = (WtsReg)(void*)GetProcAddress(wts, "WTSRegisterSessionNotification")) reg(g_hwnd, 0);   // NOTIFY_FOR_THIS_SESSION
+    }
     CloseHandle(CreateThread(nullptr, 0, WatchdogProc, (LPVOID)(ULONG_PTR)GetCurrentThreadId(), 0, nullptr));
     {
         DWORD pref = 2;   // DWMWCP_ROUND (Windows 11)
