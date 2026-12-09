@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.161"
+#define APP_VERSION L"1.44.162"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -271,7 +271,7 @@ struct MonUI { std::wstring name, detail, gdi; int pct = 0, con = 50, orient = 0
                int cloneOf = -1; LUID adapter{}; UINT32 target = 0; bool hdrOk = false, hdr = false;   // duplicate of another screen; HDR
                std::vector<int> rates; int rate = 0; std::vector<int> inputs; int input = -1;
                bool canRead = false, sendOnly = false, canTry = false, worked = false; int state = ST_NO_HANDLE; DWORD lastErr = 0; std::wstring key; };
-struct MonMsg { int gen; bool fromEnum; std::vector<MonUI> mons; };
+struct MonMsg { int gen; bool fromEnum; bool partial = false; std::vector<MonUI> mons; };   // partial: external monitors still being checked
 static bool MonTall(const MonUI& m) { return !m.ok && m.state != ST_CHECKING; }   // message row with room for a second line and a link
 static std::vector<MonUI> g_mons;
 static int g_monGen = -1;
@@ -2012,7 +2012,12 @@ static void ReadPhys(Mon& m) {   // brightness, contrast and inputs of one physi
         }
     }
 }
-static void WorkerEnum() {
+// The first look at the screens comes in two parts when there's a built-in screen: the list and the built-in screen's level
+// (WMI, fast) go to the panel at once; the external monitors' DDC/CI checks (slow, with retries on some hubs) follow one by one,
+// with brightness changes still served in between, and the list is sent again when they're done.
+static bool w_physPending = false;
+static void WorkerEnum(bool deferPhys = false) {
+    w_physPending = false;
     for (auto& m : w_mons) if (m.phys) DestroyPhysicalMonitor(m.phys);
     w_mons.clear();
     auto names = QueryDisplayNames();
@@ -2025,7 +2030,11 @@ static void WorkerEnum() {
         { DEVMODEW dm = {}; dm.dmSize = sizeof(dm); if (EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm)) orient = (int)dm.dmDisplayOrientation; }
         auto it = names.find(mi.szDevice);
         std::vector<DcName> nm; if (it != names.end()) nm = it->second;
-        auto readPhys = [&](Mon& m) { ReadPhys(m); };
+        bool anyInternal = false; for (auto& kv : names) for (auto& d : kv.second) if (d.internal) anyInternal = true;
+        auto readPhys = [&](Mon& m) {
+            if (deferPhys && anyInternal && !m.internal) { m.state = ST_CHECKING; w_physPending = true; return; }   // later, after the built-in screen is out
+            ReadPhys(m);
+        };
         auto setKey = [&](Mon& m) { wchar_t kb[64]; swprintf(kb, 64, L"|%08lx%08lx|%u", (unsigned long)m.adapter.HighPart, (unsigned long)m.adapter.LowPart, (unsigned)m.target); m.key = m.name + kb; };
         auto makeMon = [&](size_t k) {   // screen k of this source (k > 0: it shows the same picture as screen 0)
             Mon m;
@@ -2063,6 +2072,10 @@ static void WorkerEnum() {
         if (m.detail.empty()) m.detail = L"Laptop panel";
     }
 }
+static bool WorkerPhysNext() {   // the next external monitor still waiting for its first DDC/CI look; false when none is left
+    for (auto& m : w_mons) if (m.phys && !m.internal && !m.wmi && m.state == ST_CHECKING && !m.ok) { ReadPhys(m); if (m.state == ST_CHECKING) m.state = ST_NO_ANSWER; return true; }
+    return false;
+}
 static void WorkerRead() {
     for (auto& m : w_mons) {
         if (!m.ok) continue;
@@ -2080,9 +2093,9 @@ static void WorkerRead() {
     }
 }
 static int Pct(DWORD mn, DWORD mx, DWORD cur) { return mx > mn ? (int)lround((double)(cur - mn) * 100.0 / (mx - mn)) : 0; }
-static void WorkerPost(bool fromEnum) {
+static void WorkerPost(bool fromEnum, bool partial = false) {
     MonMsg* msg = new MonMsg;
-    msg->gen = w_gen; msg->fromEnum = fromEnum;
+    msg->gen = w_gen; msg->fromEnum = fromEnum; msg->partial = partial;
     for (auto& m : w_mons) {
         MonUI u; u.name = m.name; u.detail = m.detail; u.gdi = m.gdi; u.ok = m.ok; u.internal = m.internal;
         u.hasCon = m.hasCon; u.orient = m.orient; u.rc = m.rc;
@@ -2162,7 +2175,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
         g_bEnumReq = g_bReadReq = g_bRecheckReq = false; g_bTryIdx = -1;
         LeaveCriticalSection(&g_bcs);
         if (quit) break;
-        if (en) { WorkerEnum(); w_gen++; WorkerPost(true); rc = false; }
+        if (en) { WorkerEnum(true); w_gen++; WorkerPost(true, w_physPending); rc = false; }
         if (rc) {   // a monitor that didn't answer yet (hub waking, late DDC/CI): ask the failing ones again, nothing else
             bool stale = false;
             for (auto& m : w_mons) {
@@ -2222,6 +2235,10 @@ static DWORD WINAPI BrightProc(LPVOID) {
         }
         if (InterlockedExchange(&g_bProbeReq, 0)) WorkerProbe();
         if (rd && !en && !rc) { WorkerRead(); WorkerPost(false); }
+        if (w_physPending) {   // one external monitor's first look per turn, so a brightness change waiting in between isn't held up
+            if (WorkerPhysNext()) SetEvent(g_bEvent);
+            else { w_physPending = false; for (auto& m : w_mons) if (m.wmi) { int v; if (WmiGet(v)) m.cur = v; } WorkerPost(true); }   // the built-in level read fresh: it may have moved meanwhile
+        }
     }
     for (auto& m : w_mons) if (m.phys) DestroyPhysicalMonitor(m.phys);
     if (g_wmi) g_wmi->Release();
@@ -7251,11 +7268,13 @@ static void BriWatchStop() {
     if (g_briSink) { g_briSink->Release(); g_briSink = nullptr; }
     if (g_briSvc) { g_briSvc->Release(); g_briSvc = nullptr; }
 }
+static bool g_hasInternal = false; static int g_intPct = -1;   // a built-in screen exists (known at start, before the monitor list); its last level
+static void HasInternalCheck() { g_hasInternal = false; for (auto& kv : QueryDisplayNames()) for (auto& d : kv.second) if (d.internal) g_hasInternal = true; }
 static HPOWERNOTIFY g_briPn = nullptr; static DWORD g_briPnT = 0;   // Windows' own "current screen brightness" setting: it changes with the laptop's keys too
 static const GUID kBriNow = {0x8ffee2c6, 0x2d01, 0x46be, {0xad, 0xb9, 0x39, 0x8a, 0xdd, 0xc5, 0xb4, 0xff}};   // GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS
 static void BriWatchSync() {
     static bool failed = false;
-    bool anyInt = std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
+    bool anyInt = g_hasInternal || std::any_of(g_mons.begin(), g_mons.end(), [](const MonUI& m) { return m.internal; });
     bool wantPn = (g_popMedia || g_osdReplace) && !g_demo && anyInt && g_hwnd;
     if (wantPn && !g_briPn) {   // tells this window at once (with the current level, which is ignored) and then on every change
         g_briPnT = GetTickCount(); g_briPn = RegisterPowerSettingNotification(g_hwnd, &kBriNow, DEVICE_NOTIFY_WINDOW_HANDLE);
@@ -10866,7 +10885,15 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_BRIKEY: {   // the built-in screen's brightness changed (its keys, Windows' slider, or Knob)
         int b = std::max(0, std::min(100, (int)wp)), ii = -1;
         for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].internal) { ii = i; break; }
-        if (ii < 0) return 0;
+        if (ii < 0) {   // the monitor list isn't there yet (Knob just started): the card shows with the level the event carries
+            if (!g_hasInternal) return 0;
+            int prev0 = g_intPct; g_intPct = b;
+            if (g_lvlDrag || BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;
+            if (prev0 == b && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
+            PopLevel(true, b, false, L"");
+            return 0;
+        }
+        g_intPct = b;
         int prev = g_mons[ii].pct;
         bool moved = prev != b; g_mons[ii].pct = b;
         if (g_visible) InvalidateRect(h, nullptr, FALSE);   // the panel's slider follows; the card still shows (the keys aren't the panel)
@@ -10898,11 +10925,25 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             m->mons.push_back(a); m->mons.push_back(b);
         }
         bool draggingMon = g_dragEl >= 0 && g_dragEl < (int)g_els.size() && (g_els[g_dragEl].k == E_MONB || g_els[g_dragEl].k == E_MONC);
+        static bool partialSeen = false, partialHad = false; static std::set<std::wstring> partialBefore;   // the list as it was before a partial one
+        if (m->partial) {   // the built-in screen's part of a fresh look: show it now; the rest (restoring levels, retries) waits for the full list
+            if (!partialSeen) { partialSeen = true; partialHad = g_monsLoaded; partialBefore.clear(); for (auto& x : g_mons) partialBefore.insert(x.name); }
+            if (!draggingMon) {
+                g_mons = m->mons; g_monGen = m->gen; g_monsLoaded = true;
+                for (auto& u : g_mons) if (u.internal && u.ok) g_intPct = u.pct;
+                BriWatchSync();
+                if (g_visible) InvalidateRect(h, nullptr, FALSE);
+            }
+            delete m;
+            return 0;
+        }
         if (m->fromEnum || !draggingMon) {
             std::set<std::wstring> before;
             for (auto& x : g_mons) before.insert(x.name);
             bool hadList = g_monsLoaded;
+            if (partialSeen && m->fromEnum) { partialSeen = false; before = partialBefore; hadList = partialHad; }
             g_mons = m->mons; g_monGen = m->gen; g_monsLoaded = true;
+            for (auto& u : g_mons) if (u.internal && u.ok) g_intPct = u.pct;
             BriWatchSync();   // a built-in screen: its brightness keys can show the card
             auto failing = [](const MonUI& u) { return !u.ok && !u.internal && u.cloneOf < 0 && u.state != ST_OK && u.state != ST_SENDONLY; };
             for (auto& u : g_mons) if (u.sendOnly) { auto lm = g_lastMon.find(u.name); u.pct = lm != g_lastMon.end() && lm->second.first >= 0 ? lm->second.first : 50; }
@@ -11269,7 +11310,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Paint(dc); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
     case WM_DPICHANGED: ApplyDpi(HIWORD(wp)); if (g_visible) PositionFlyout(); return 0;
-    case WM_DISPLAYCHANGE: DdcRearm(h); BrightRequest(true, false); if (g_visible) PositionFlyout(); return 0;
+    case WM_DISPLAYCHANGE: HasInternalCheck(); BriWatchSync(); DdcRearm(h); BrightRequest(true, false); if (g_visible) PositionFlyout(); return 0;
     case WM_SETTINGCHANGE:
         if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
             LoadTheme(); ApplyStyle(); UpdateTrayIcon(); AllowDarkMenus();
@@ -11569,6 +11610,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     TrayAdd();
     UpdateTrayTip();
     RegisterHotkeys();
+    HasInternalCheck();   // a built-in screen: its brightness keys are listened to from the start, not after the monitor scan
     FlyoutKeysSync();   // media and lock keys, if those flyouts are on
     TrayWheelListen();   // scroll over the tray icon for volume
     if (g_demo) {   // the design's sample song, for side-by-side checks
