@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.165"
+#define APP_VERSION L"1.44.166"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7246,8 +7246,8 @@ static void PopShow(int kind) {
     PopTimer();
     PopRedraw();
 }
-static DWORD g_lvlLastT = 0; static bool g_lvlFast = false;   // a held key: changes arrive in a stream, so the bar follows them closely
-static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLastT && now - g_lvlLastT < 160; g_lvlLastT = now; }
+static DWORD g_lvlLastT = 0; static bool g_lvlFast = false;   // a new level while the last glide is still running (a held key, a drag): follow it at once
+static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLastT && now - g_lvlLastT < 250; g_lvlLastT = now; }
 static bool LevelCardUp() { return g_vcOn || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
@@ -9313,11 +9313,17 @@ static void FlyoutKeysSync() {
     if (want == g_inKeys) return;
     g_inKeys = want; InputSync();
 }
+static bool g_volKeyArmed = false;
 static void FlyoutKey(USHORT vk) {
     if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) {   // a volume key: the level is still moving, so show the flyout a moment later (also covers drivers that don't announce the change)
         KLog(L"FLY", L"volume key %u heard (media flyout %s, player %s, panel %s)", (unsigned)vk, g_popMedia ? L"on" : L"off", MediaCur() ? L"known" : L"none", g_visible ? L"open" : L"closed");
         if (g_popMedia) MediaStart();
-        if (g_popMedia || g_osdReplace) SetTimer(g_hwnd, TIMER_VOLKEY, 90, nullptr);
+        if (g_popMedia || g_osdReplace) {
+            int d = DefaultOut();
+            bool atEnd = d >= 0 && ((vk == VK_VOLUME_UP && g_out[d].level >= 0.995f) || (vk == VK_VOLUME_DOWN && g_out[d].level <= 0.005f && !g_out[d].mute));
+            if (atEnd) PopVolumeChanged();   // at 0 or 100 nothing changes, so nothing else will show it: the card now, on the key itself
+            else if (!g_volKeyArmed) { g_volKeyArmed = true; SetTimer(g_hwnd, TIMER_VOLKEY, 90, nullptr); }   // armed once: repeats of a held key don't push it back
+        }
         return;
     }
     if (vk >= VK_MEDIA_NEXT_TRACK && vk <= VK_MEDIA_PLAY_PAUSE && g_popMedia) {
@@ -11092,7 +11098,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
             if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
             return 0;
-        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); { RefreshEndpointLevels(g_out); PopVolumeChanged(); } return 0;   // a volume key: the card, also at 0 or 100 where the level doesn't change
+        } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); g_volKeyArmed = false; { RefreshEndpointLevels(g_out); PopVolumeChanged(); } return 0;   // a volume key: the card, also at 0 or 100 where the level doesn't change
         } else if (wp == TIMER_MEDIAFLIP) {
             KillTimer(h, TIMER_MEDIAFLIP);
             MSess* c = MediaCur();
@@ -11101,7 +11107,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == TIMER_LVLANIM) {   // the level bar glides: a quick ease-out, about 120 ms
             float d = g_popLvlPct - g_lvlShown;
             if (fabsf(d) < 0.3f || !LevelCardUp()) { g_lvlShown = (float)g_popLvlPct; KillTimer(h, TIMER_LVLANIM); }
-            else g_lvlShown += d * (g_lvlFast ? 0.6f : 0.3f);   // a held key: catch up at once; a single press: the gentle glide
+            else g_lvlShown += d * (g_lvlFast ? 0.75f : 0.3f);   // a stream of changes: there within about 60 ms; a single step after a pause: the 150 ms glide
             if (g_vcOn) LevelBesideShow(); else if (g_popShown && g_popKind == POP_LVL) PopRedraw();
             return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardLeave(false); PopShow(POP_MEDIA); return 0; }
