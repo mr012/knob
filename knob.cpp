@@ -60,12 +60,12 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.164"
+#define APP_VERSION L"1.44.165"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
 // ---------------------------------------------------------------- globals
-enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY,
+enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
@@ -3316,14 +3316,66 @@ static void UpdateTrayIcon() {
     if (old) DestroyIcon(old);
 }
 
-// The tray icon never gets the mouse wheel, so Knob listens to the mouse the same way as to the keys (INPUTSINK, listen
-// only) and acts only on a wheel turn while the cursor is over its icon. Mouse and keyboard are separate registrations
-// (usage 2 and 6), so neither one replaces the other.
-static void TrayWheelListen() {
-    if (!g_hwnd) return;
-    RAWINPUTDEVICE rid = {0x01, 0x02, RIDEV_INPUTSINK, g_hwnd};
-    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+// Listening, on a thread of its own. The tray icon never gets the mouse wheel, and the flyouts need the media, volume and lock
+// keys without taking them, so Knob listens to raw mouse and keyboard input (INPUTSINK, listen only). That's every mouse movement
+// in Windows (125-1000 a second) and every key press, so it's heard here, on a small thread with a message-only window, and only
+// what matters goes on to the main thread: a wheel turn over the tray icon (WM_APP_TRAYWHEEL) or a key the flyouts use
+// (WM_APP_FLYKEY). The main thread, which draws the flyouts, never sees plain mouse movement.
+static DWORD g_inTid = 0; static HANDLE g_inThread = nullptr; static bool g_inMouse = false, g_inKeys = false;
+enum { IN_SET = WM_APP + 1, IN_QUIT };
+static bool TrayIconHas(POINT pt) {
+    NOTIFYICONIDENTIFIER id = {}; id.cbSize = sizeof(id);
+    if (g_trayGuidOk) id.guidItem = KNOB_TRAY_GUID; else { id.hWnd = g_hwnd; id.uID = 1; }
+    RECT r; return SUCCEEDED(Shell_NotifyIconGetRect(&id, &r)) && PtInRect(&r, pt);
 }
+static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg != WM_INPUT) return DefWindowProcW(h, msg, wp, lp);
+    RAWINPUT ri; UINT sz = sizeof(ri);
+    if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) == (UINT)-1) return DefWindowProcW(h, msg, wp, lp);
+    if (ri.header.dwType == RIM_TYPEMOUSE) {   // only a wheel turn, and only over the icon
+        POINT pt;
+        if ((ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) && GetCursorPos(&pt) && TrayIconHas(pt) && g_hwnd)
+            PostMessageW(g_hwnd, WM_APP_TRAYWHEEL, (WPARAM)(INT_PTR)(SHORT)ri.data.mouse.usButtonData, 0);
+    } else if (ri.header.dwType == RIM_TYPEKEYBOARD) {
+        static std::map<USHORT, DWORD> down;   // held keys repeat: only the first press counts (a key whose release was never heard counts again after a moment)
+        USHORT vk = ri.data.keyboard.VKey; DWORD now = GetTickCount();
+        bool vol = vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP, media = vk >= VK_MEDIA_NEXT_TRACK && vk <= VK_MEDIA_PLAY_PAUSE;
+        bool lock = vk == VK_CAPITAL || vk == VK_NUMLOCK || vk == VK_SCROLL || vk == VK_INSERT;
+        if (ri.data.keyboard.Flags & RI_KEY_BREAK) down.erase(vk);
+        else if (vol) { if (g_hwnd) PostMessageW(g_hwnd, WM_APP_FLYKEY, vk, 0); }   // volume keys: every press and repeat keeps the card up
+        else if (media || lock) { auto it = down.find(vk); if (it == down.end() || now - it->second > 700) { down[vk] = now; if (g_hwnd) PostMessageW(g_hwnd, WM_APP_FLYKEY, vk, 0); } }
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+static DWORD WINAPI InputThread(LPVOID) {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    WNDCLASSW wc = {}; wc.lpfnWndProc = InputProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobInput"; RegisterClassW(&wc);
+    HWND w = CreateWindowExW(0, L"KnobInput", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_inst, nullptr);
+    bool mouse = false, keys = false;
+    MSG m;
+    while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+        if (m.hwnd == nullptr && m.message == IN_QUIT) break;
+        if (m.hwnd == nullptr && m.message == IN_SET && w) {   // what to listen to: mouse (only while there's a tray icon) and keys (while a flyout or the cards are on)
+            bool wm = m.wParam != 0, wk = m.lParam != 0;
+            if (wm != mouse) { RAWINPUTDEVICE rid = {0x01, 0x02, wm ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, wm ? w : nullptr}; if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) mouse = wm; }
+            if (wk != keys) { RAWINPUTDEVICE rid = {0x01, 0x06, wk ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, wk ? w : nullptr}; if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) keys = wk; }
+            continue;
+        }
+        DispatchMessageW(&m);
+    }
+    if (w) DestroyWindow(w);
+    return 0;
+}
+static void InputSync() {
+    if (!g_inThread) {
+        HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        g_inThread = CreateThread(nullptr, 0, [](LPVOID r) -> DWORD { MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE); SetEvent((HANDLE)r); return InputThread(nullptr); }, ready, 0, &g_inTid);
+        if (g_inThread) WaitForSingleObject(ready, 2000);   // its message queue exists before anything is posted to it
+        CloseHandle(ready);
+    }
+    if (g_inTid) PostThreadMessageW(g_inTid, IN_SET, g_inMouse, g_inKeys);
+}
+static void TrayWheelListen() { g_inMouse = true; InputSync(); }
 static void PopVolumeChanged(bool own = false);
 static void PopBrightnessShortcut();
 static DWORD g_volOwnT = 0;   // Knob's own volume shortcut, tray wheel or mute just moved it
@@ -9251,7 +9303,6 @@ static bool ArrApply() {   // the middle of the shared edge lines up exactly; th
 
 // ---------------------------------------------------------------- keys for the flyouts: media keys and lock keys, heard without taking them
 // Raw input with INPUTSINK only listens (the key still does its normal job), and only while a flyout that needs it is on.
-static bool g_rawOn = false;
 static int g_lockPending = -1; static bool g_lockKnown[4] = {}; static bool g_lockLast[4] = {};
 static void BriWatchSync(); static void OsdParkSync();
 static void FlyoutKeysSync() {
@@ -9259,9 +9310,8 @@ static void FlyoutKeysSync() {
     if (g_popMedia || g_popNext) MediaStart();
     OsdParkSync();
     bool want = g_popMedia || g_popLock || g_osdReplace;
-    if (want == g_rawOn || !g_hwnd) return;
-    RAWINPUTDEVICE rid = {0x01, 0x06, want ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, want ? g_hwnd : nullptr};
-    if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) g_rawOn = want;
+    if (want == g_inKeys) return;
+    g_inKeys = want; InputSync();
 }
 static void FlyoutKey(USHORT vk) {
     if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) {   // a volume key: the level is still moving, so show the flyout a moment later (also covers drivers that don't announce the change)
@@ -10847,22 +10897,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_APP_MEDIA: MediaApply((MediaSnap*)lp); if (g_party) PartyInfoBitmap(); return 0;
-    case WM_INPUT: {   // flyouts: a media key or a lock key, heard without taking it; the mouse only for a wheel turn over the tray icon
-        RAWINPUT ri; UINT sz = sizeof(ri);
-        if (GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) == (UINT)-1) return DefWindowProcW(h, msg, wp, lp);
-        if (ri.header.dwType == RIM_TYPEMOUSE) {   // every other mouse event goes straight back
-            if (ri.data.mouse.usButtonFlags & RI_MOUSE_WHEEL) TrayWheel((SHORT)ri.data.mouse.usButtonData);
-            return DefWindowProcW(h, msg, wp, lp);
-        }
-        if (ri.header.dwType == RIM_TYPEKEYBOARD) {
-            static std::map<USHORT, DWORD> down;   // held keys repeat: only the first press counts (a key whose release was never heard counts again after a moment)
-            USHORT vk = ri.data.keyboard.VKey; DWORD now = GetTickCount();
-            if (ri.data.keyboard.Flags & RI_KEY_BREAK) down.erase(vk);
-            else if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) { FlyoutKey(vk); }   // volume keys: every press and repeat keeps the flyout up
-            else { auto it = down.find(vk); if (it == down.end() || now - it->second > 700) { down[vk] = now; FlyoutKey(vk); } }
-        }
-        return DefWindowProcW(h, msg, wp, lp);
-    }
+    case WM_APP_TRAYWHEEL: TrayWheel((int)(INT_PTR)wp); return 0;   // from the input thread: a wheel turn over the tray icon
+    case WM_APP_FLYKEY: FlyoutKey((USHORT)wp); return 0;              // from the input thread: a key the flyouts use
     case WM_APP_FOCUSPANEL:
         if (g_visible && !g_set) { SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); ForceForeground(h); PopRaise(); }
         return 0;
@@ -11639,6 +11675,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     SaveSettings();
     RunFlagEnd();
+    if (g_inThread) { PostThreadMessageW(g_inTid, IN_QUIT, 0, 0); WaitForSingleObject(g_inThread, 1000); CloseHandle(g_inThread); g_inThread = nullptr; }
     if (g_mediaThread) { PostThreadMessageW(g_mediaTid, MC_QUIT, 0, 0); WaitForSingleObject(g_mediaThread, 2000); CloseHandle(g_mediaThread); g_mediaThread = nullptr; }
     if (g_calThread) {   // Auto sync still running: tell it to stop and wait for it before the router it's using goes away
         if (g_calibrating) InterlockedExchange(&g_calCancel, 1);
