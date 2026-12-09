@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.167"
+#define APP_VERSION L"1.44.168"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7115,7 +7115,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : g_popBottom ? 80 : 250;   // resting at the bottom it still looks for Windows' bar every 80 ms
+    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void VolCardHide();
@@ -7451,14 +7451,15 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             PopPlace(false, k);
             if (t >= 1) { if (g_popDir == -1) { PopEnd(); return 0; } g_popDir = 0; }
         }
-   // looked for only in the moments after a volume change, the only time it matters   // only noted (one volume indicator is enough); the flyout itself never moves up or down
         if (g_popDir == 0 && !g_popHover && g_popDrag < 0 && !g_popList && g_popHideAt && (int)(now - g_popHideAt) >= 0) {
             if (g_vcOn && g_vcDir != -1 && !g_lvlDrag) { VolCardLeave(true); g_popHideAt = now + VC_DELAY; return 0; }   // the card under it goes first, then the flyout
             PopHide(); return 0;
         }
-        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }   // Windows' bar: only with "Replace Windows' bar" on   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
+        { static DWORD lastTop = 0; if (now - lastTop > 250) { lastTop = now; SetWindowPos(h, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }   // another always-on-top window (a player, a chat head) that was clicked after the flyout opened sits above it: take the top again
         PopTimer();
-        if (resizing || g_popDir == 0 || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
+        bool tick = false;   // resting: the song's time and progress move once a second, nothing else moves by itself
+        if (g_popDir == 0 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { static DWORD lastSec = 0; DWORD sec = now / 1000; if (sec != lastSec) { lastSec = sec; MSess* ms = MediaCur(); tick = ms && ms->status == 4; } }
+        if (resizing || tick || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
     case WM_MOUSEMOVE: {
