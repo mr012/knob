@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.168"
+#define APP_VERSION L"1.44.169"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2269,10 +2269,16 @@ static void DdcTryStart(int idx) {
 static void DdcRearm(HWND h) {   // a display change starts the re-check schedule over; the first enumeration decides whether it is needed
     KillTimer(h, TIMER_DDCRECHECK); g_ddcStep = 0; g_ddcWait = false; g_tryPhase = 0; g_tryKey.clear(); g_ddcArm = true;
 }
-static DWORD g_briOwnT = 0; static int g_briOwnVals[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; static unsigned g_briOwnN = 0;   // the last levels Knob set itself
-static bool BriIsOwn(int v) { if (GetTickCount() - g_briOwnT > 2000) return false; for (int x : g_briOwnVals) if (x == v) return true; return false; }   // Knob itself just set a brightness: the laptop's change event that follows isn't a key
+// The last levels Knob set itself, each with its time. The change event that follows one of them isn't a key, so it's ignored, but
+// only once and only for a moment: going up and back down passes the same levels again, and those are real key presses.
+static DWORD g_briOwnT = 0; static int g_briOwnVals[8] = {-1, -1, -1, -1, -1, -1, -1, -1}; static DWORD g_briOwnTs[8] = {}; static unsigned g_briOwnN = 0;
+static bool BriIsOwn(int v) {
+    DWORD now = GetTickCount();
+    for (int i = 0; i < 8; i++) if (g_briOwnVals[i] == v && now - g_briOwnTs[i] < 1000) { g_briOwnVals[i] = -1; return true; }
+    return false;
+}   // Knob itself just set a brightness: the laptop's change event that follows isn't a key
 static void MonSet(int idx, int type, int pct, bool remember = true) {   // remember = false: a temporary value (Turn off displays' 0) that must never come back after a wake
-    if (type == 0) { g_briOwnT = GetTickCount(); g_briOwnVals[g_briOwnN++ % 8] = pct; }
+    if (type == 0) { g_briOwnT = GetTickCount(); unsigned k = g_briOwnN++ % 8; g_briOwnVals[k] = pct; g_briOwnTs[k] = g_briOwnT; }
     if (remember && idx >= 0 && idx < (int)g_mons.size()) {
         const MonUI& m = g_mons[idx];
         auto& lm = g_lastMon[m.name];
@@ -10950,6 +10956,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (extra && b > 0 && b < 100) {
                 int to = std::max(0, std::min(100, b + dir * step * extra));
                 g_mons[ii].pct = to; MonSet(ii, 0, to); b = to;
+            } else if (now - g_briOwnT < 1000) {   // a press the other way (or a pause) while one of Knob's extra steps may still be on its way: the key's level wins
+                MonSet(ii, 0, b);
             }
         }
         KLog(L"FLY", L"brightness changed -> brightness card");
