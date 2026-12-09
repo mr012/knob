@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.166"
+#define APP_VERSION L"1.44.167"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -6968,7 +6968,7 @@ static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that
         int di = DefaultOut(); if (di < 0) return;
         if (g_out[di].mute && g_out[di].vol) { g_out[di].vol->SetMute(FALSE, nullptr); g_out[di].mute = FALSE; }
         g_popLvlMute = false; g_volOwnT = GetTickCount();
-        SetEndpointLevel(g_out[di], f); UpdateTrayTip();
+        SetEndpointLevel(g_out[di], f);   // the tray tip follows on mouse-up
     } else {
         bool all = g_popLvlName.empty() || g_popLvlName == L"All screens";
         for (int i = 0; i < (int)g_mons.size(); i++)
@@ -7035,7 +7035,7 @@ static LRESULT CALLBACK VcProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   // th
     case WM_LBUTTONDOWN:
         if (InRect(hit, x, y)) { g_lvlDrag = true; SetCapture(h); KillTimer(g_hwnd, TIMER_LVLANIM); LevelSetFrom(x); VolCardRedraw(); }
         return 0;
-    case WM_LBUTTONUP: if (g_lvlDrag) { g_lvlDrag = false; ReleaseCapture(); VolCardRedraw(); } return 0;
+    case WM_LBUTTONUP: if (g_lvlDrag) { g_lvlDrag = false; ReleaseCapture(); VolCardRedraw(); UpdateTrayTip(); } return 0;
     case WM_CAPTURECHANGED: if (g_lvlDrag && (HWND)lp != h) g_lvlDrag = false; return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -7499,7 +7499,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_LBUTTONUP:
-        if (g_lvlDrag && g_popKind == POP_LVL) { g_lvlDrag = false; ReleaseCapture(); PopRedraw(); return 0; }
+        if (g_lvlDrag && g_popKind == POP_LVL) { g_lvlDrag = false; ReleaseCapture(); PopRedraw(); UpdateTrayTip(); return 0; }
         if (g_popDrag == 7) {
             g_popDrag = -1; ReleaseCapture();
             if (MSess* m = MediaCur()) {
@@ -10910,19 +10910,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_ENDSESSION: if (wp) { OsdUnpark(); SaveSettings(); RunFlagEnd(); } return 0;   // Windows is shutting down or signing out: that is a clean end, not a crash
     case WM_APP_QUIT: DestroyWindow(h); return 0;
-    case WM_APP_VOLCHANGED:
+    case WM_APP_VOLCHANGED:   // first only the main speaker (for the card); everything else 50 ms after the last change, once
         InterlockedExchange(&g_volPending, 0);
-        RefreshEndpointLevels(g_out);
+        { int di = DefaultOut(); if (di >= 0 && g_out[di].vol) { g_out[di].vol->GetMasterVolumeLevelScalar(&g_out[di].level); g_out[di].vol->GetMute(&g_out[di].mute); } }
         {   // the main speaker's volume or mute really changed (not just a refresh): the media flyout shows it, before anything else is updated
             int di = DefaultOut();
             int sig = di < 0 ? -1 : (int)lround(g_out[di].level * 100) * 2 + (g_out[di].mute ? 1 : 0);
             if (g_volSig >= 0 && sig >= 0 && sig != g_volSig) { g_volEarly = GetTickCount() - g_startTick <= 5000; PopVolumeChanged(); g_volEarly = false; }   // in Knob's first seconds: the card, not the media flyout
             g_volSig = sig;
         }
-        RefreshEndpointLevels(g_in);
-        MicMuteCheck(true);
-        UpdateTrayTip();
-        if (g_visible && g_dragEl < 0) InvalidateRect(h, nullptr, FALSE);
+        SetTimer(h, TIMER_VOLREST, 50, nullptr);
         return 0;
     case WM_HOTKEY: if (wp >= 100 && (int)wp < 100 + (int)g_sc.size()) RunHotkey(g_sc[wp - 100].act, g_sc[wp - 100].param); return 0;
     case WM_APP_AUDIOCHANGED: SetTimer(h, TIMER_AUDIODEBOUNCE, 200, nullptr); return 0;
@@ -11097,6 +11094,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
             if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
+            return 0;
+        } else if (wp == TIMER_VOLREST) {   // the rest of a volume change: every speaker and mic, the mic indicator, the tray tip, the panel
+            KillTimer(h, TIMER_VOLREST);
+            RefreshEndpointLevels(g_out); RefreshEndpointLevels(g_in);
+            MicMuteCheck(true);
+            UpdateTrayTip();
+            if (g_visible && g_dragEl < 0) InvalidateRect(h, nullptr, FALSE);
             return 0;
         } else if (wp == TIMER_VOLKEY) { KillTimer(h, TIMER_VOLKEY); g_volKeyArmed = false; { RefreshEndpointLevels(g_out); PopVolumeChanged(); } return 0;   // a volume key: the card, also at 0 or 100 where the level doesn't change
         } else if (wp == TIMER_MEDIAFLIP) {
