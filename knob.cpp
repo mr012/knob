@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.163"
+#define APP_VERSION L"1.44.164"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6669,14 +6669,18 @@ static bool FullscreenBusy() {   // a game, a presentation or a full-screen app 
 // Unparked (style, position and state back) when the switch goes off, on exit, at sign-out and from the crash handler.
 static int g_osdParkTries = 0;
 static HWND g_osdIsland = nullptr; static LONG_PTR g_osdEx0 = 0; static bool g_osdParked = false, g_osdReady = false;
-static bool OsdParkedAt(const RECT& r) { return r.left < -50000 || r.top < -50000; }
+static bool OsdParkedAt(const RECT& r) { return r.left < -30000 || r.top < -30000; }   // far off-screen (Windows reports a minimized window at -32000)
+static bool OsdRect(HWND w, RECT& r) {   // the island's own rectangle: for a minimized one, where it sits when restored
+    if (IsIconic(w)) { WINDOWPLACEMENT wp = {sizeof(wp)}; if (!GetWindowPlacement(w, &wp)) return false; r = wp.rcNormalPosition; return true; }
+    return GetWindowRect(w, &r) != 0;
+}
 static HWND OsdFind() {
     for (HWND w = nullptr; (w = FindWindowExW(nullptr, w, L"XamlExplorerHostIslandWindow", nullptr)) != nullptr; ) {
         HWND br = FindWindowExW(w, nullptr, L"Windows.UI.Composition.DesktopWindowContentBridge", L"DesktopWindowXamlSource");
         if (!br) continue;
         HWND site = FindWindowExW(br, nullptr, L"Windows.UI.Input.InputSite.WindowClass", nullptr);
         if (!site) continue;
-        RECT r; if (!GetWindowRect(w, &r)) continue;
+        RECT r; if (!OsdRect(w, r)) continue;
         int ww = r.right - r.left, hh = r.bottom - r.top;
         if (ww < 120 || ww > 900 || hh < 24 || hh > 320) continue;   // the bar's size, parked or not
         if (!OsdParkedAt(r)) {   // where the shell puts it: low on its screen, not the top (snap layouts) or the middle (Alt+Tab)
@@ -6709,28 +6713,35 @@ static void OsdUnpark() {
 }
 static void OsdEnsure() {   // parked if it should be; cheap when it already is (each card shown checks)
     if (!g_osdReplace || !g_osdReady) return;
-    if (g_osdParked && g_osdIsland && IsWindow(g_osdIsland)) { RECT r; if (GetWindowRect(g_osdIsland, &r) && OsdParkedAt(r)) return; }
+    if (g_osdParked && g_osdIsland && IsWindow(g_osdIsland)) { RECT r; if (OsdRect(g_osdIsland, r) && OsdParkedAt(r)) return; }
     HWND w = OsdFind();
     if (!w) { static bool told = false; if (!told) { told = true; LogLine(L"APP", L"Windows' bar not found (yet): it shows as usual"); } return; }
     if (w != g_osdIsland) { g_osdParked = false; g_osdIsland = w; }
     OsdPark();
     static bool told = false; if (!told) { told = true; LogLine(L"APP", L"Windows' bar parked"); }
 }
-static BOOL CALLBACK OsdOrphanEnum(HWND w, LPARAM);
+static void OsdRecover() {   // at start, before anything else touches the bar: one a Knob that didn't get to clean up left parked or hidden
+    HWND w = OsdFind(); if (!w) return;
+    RECT r; OsdRect(w, r);
+    LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+    if (OsdParkedAt(r) || (ex & WS_EX_TRANSPARENT)) {   // parked (the original style is unknown after a crash: only the two bits Knob adds come off)
+        SetWindowLongPtrW(w, GWL_EXSTYLE, ex & ~(LONG_PTR)(WS_EX_LAYERED | WS_EX_TRANSPARENT));
+        SetWindowPos(w, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(w, SW_SHOWNOACTIVATE);
+        LogLine(L"APP", L"Windows' bar left parked by an earlier Knob: given back");
+    } else if (IsIconic(w)) {   // only minimized, by 1.44.151-155: back to normal, hidden until the shell shows it
+        WINDOWPLACEMENT wp = {sizeof(wp)}; if (GetWindowPlacement(w, &wp)) { wp.showCmd = SW_SHOWNOACTIVATE; SetWindowPlacement(w, &wp); }
+        ShowWindow(w, SW_HIDE);
+        LogLine(L"APP", L"Windows' bar left minimized by an earlier Knob: given back");
+    } else if (!IsWindowVisible(w)) {   // hidden by 1.44.156-161: shown again while the shell keeps it cloaked, so it stays out of sight until the shell shows it
+        DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked));
+        if (cloaked) { ShowWindow(w, SW_SHOWNA); LogLine(L"APP", L"Windows' bar left hidden by an earlier Knob: given back"); }
+    }
+}
 static void OsdParkSync() {
     static bool checked = false;
-    if (!checked) { checked = true; EnumWindows(OsdOrphanEnum, 0); }   // once, at start: a bar 1.44.151-155 left minimized goes back to normal
+    if (!checked) { checked = true; OsdRecover(); }   // once, at start
     if (g_osdReplace) OsdEnsure(); else OsdUnpark();
-}
-static void OsdGiveBack(HWND w) {   // Windows' bar back as the shell left it: not minimized, hidden until it next shows itself
-    if (!IsWindow(w)) return;
-    if (IsIconic(w)) { WINDOWPLACEMENT wp = {sizeof(wp)}; if (GetWindowPlacement(w, &wp)) { wp.showCmd = SW_SHOWNOACTIVATE; SetWindowPlacement(w, &wp); } ShowWindow(w, SW_HIDE); }
-    else if (!IsWindowVisible(w)) { DWORD cloaked = 0; DwmGetWindowAttribute(w, 14, &cloaked, sizeof(cloaked)); if (cloaked) ShowWindow(w, SW_SHOWNA); }
-}
-static BOOL CALLBACK OsdOrphanEnum(HWND w, LPARAM) {   // a bar left minimized by a Knob that crashed with the switch on
-    wchar_t cls[64] = {}; GetClassNameW(w, cls, 64);
-    if (!wcscmp(cls, L"XamlExplorerHostIslandWindow") && IsIconic(w)) OsdGiveBack(w);
-    return TRUE;
 }
 static BOOL CALLBACK PopOtherEnum(HWND w, LPARAM l) {   // another tool's own indicator (G-Helper's mute, keyboard light and colour popups): always-on-top, visible, its window
     if (w == g_pop || !IsWindowVisible(w) || !(GetWindowLongW(w, GWL_EXSTYLE) & WS_EX_TOPMOST)) return TRUE;
