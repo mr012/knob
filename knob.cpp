@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.169"
+#define APP_VERSION L"1.44.170"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -10948,18 +10948,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_lvlDrag) return 0;
         if (BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;   // a level Knob set itself (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
-        if (moved) {   // a held key: the laptop repeats its brightness key only about 3 times a second, so Knob adds steps of its own as the hold goes on
-            static DWORD lastT = 0; static int lastDir = 0, streak = 0;
-            DWORD now = GetTickCount(); int dir = b > prev ? 1 : -1, step = std::max(1, std::min(20, abs(b - prev)));
-            streak = (now - lastT < 700 && dir == lastDir) ? streak + 1 : 1; lastT = now; lastDir = dir;
-            int extra = streak >= 5 ? 2 : streak >= 2 ? 1 : 0;   // the 2nd press of a hold doubles the pace, the 5th triples it
-            if (extra && b > 0 && b < 100) {
-                int to = std::max(0, std::min(100, b + dir * step * extra));
-                g_mons[ii].pct = to; MonSet(ii, 0, to); b = to;
-            } else if (now - g_briOwnT < 1000) {   // a press the other way (or a pause) while one of Knob's extra steps may still be on its way: the key's level wins
-                MonSet(ii, 0, b);
-            }
-        }
+        // the level is exactly what Windows set: the key's step and repeat speed are Windows' own, Knob only shows it
         KLog(L"FLY", L"brightness changed -> brightness card");
         PopLevel(true, b, false, g_mons.size() > 1 ? g_mons[ii].name : L"");
         return 0;
@@ -11120,7 +11109,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         } else if (wp == TIMER_LVLANIM) {   // the level bar glides: a quick ease-out, about 120 ms
             float d = g_popLvlPct - g_lvlShown;
             if (fabsf(d) < 0.3f || !LevelCardUp()) { g_lvlShown = (float)g_popLvlPct; KillTimer(h, TIMER_LVLANIM); }
-            else g_lvlShown += d * (g_lvlFast ? 0.75f : 0.3f);   // a stream of changes: there within about 60 ms; a single step after a pause: the 150 ms glide
+            else g_lvlShown += d * (g_lvlFast ? 0.75f : 0.45f);   // the bar arrives quickly, like Windows' own: about 60 ms in a stream of changes, about 100 ms for a single step
             if (g_vcOn) LevelBesideShow(); else if (g_popShown && g_popKind == POP_LVL) PopRedraw();
             return 0;
         } else if (wp == TIMER_POPKEY) { KillTimer(h, TIMER_POPKEY); g_popVolT0 = 0; VolCardLeave(false); PopShow(POP_MEDIA); return 0; }
