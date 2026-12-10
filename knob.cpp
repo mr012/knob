@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.185"
+#define APP_VERSION L"1.44.186"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2116,7 +2116,7 @@ static void WorkerPost(bool fromEnum, bool partial = false) {
                 for (DWORD i = 0; EnumDisplaySettingsW(m.gdi.c_str(), i, &dm); i++)
                     if (dm.dmPelsWidth == cur.dmPelsWidth && dm.dmPelsHeight == cur.dmPelsHeight && dm.dmBitsPerPel == cur.dmBitsPerPel && dm.dmDisplayFrequency > 1)
                         rs.insert((int)dm.dmDisplayFrequency);
-                u.rates.assign(rs.begin(), rs.end());
+                if (!m.wireless) u.rates.assign(rs.begin(), rs.end());   // a wireless screen gets a stream at the rate the receiver sets: a choice here changes nothing, so no dropdown
             }
         }
         msg->mons.push_back(u);
