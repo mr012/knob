@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.194"
+#define APP_VERSION L"1.44.195"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6849,95 +6849,59 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
     LinearGradientBrush lb(PointF(pr.X - 1, 0), PointF(pr.X + pr.Width + 1, 0), tint(0.3f, 255), tint(0.7f, 255));
     GraphicsPath pp2; AddRound(pp2, pr, pr.Height / 2); gg.FillPath(&lb, &pp2);
 }
-// The icon's own little reactions, each about a third of a second, from the moment of the change:
-// volume up sends a ripple out past the top wave and the speaker gives a kick; down, the top wave pulls in; mute draws the cross
-// stroke by stroke while the waves collapse into the speaker (unmute: the cross shrinks away and the waves bloom out again).
-// Brightness up makes the rays flare and the sun turn a little further; down, the rays draw in; near the bottom the sun turns into a
-// crescent moon, and at 100% a soft ring breathes out once.
-static DWORD g_lvlKickT = 0, g_lvlMuteT = 0, g_lvlTopT = 0; static int g_lvlKickDir = 0;
-static const int LVL_KICK_MS = 340;
+// The icon moves with the level instead of jumping a key step at a time: its own level glides to the new one (about 60 ms), so the waves
+// fade in and out and the sun grows and turns smoothly. Mute is the one state change with its own motion: the cross draws in while the
+// waves fold back into the speaker, and the reverse on unmute.
+static DWORD g_lvlMuteT = 0; static const int LVL_MUTE_MS = 260;
 static bool g_lvlLastBri = false, g_lvlLastMute = false; static int g_lvlLastPct = -1;
-static void LevelNoteVisual(bool bri, int pct, bool mute) {   // a new level for the card: which reaction to play
-    DWORD now = GetTickCount();
-    if (g_lvlLastPct < 0 || bri != g_lvlLastBri) { g_lvlKickT = g_lvlMuteT = g_lvlTopT = 0; }   // a different card: no reaction to the last one's level
-    else if (mute != g_lvlLastMute) g_lvlMuteT = now;
-    else if (pct != g_lvlLastPct) { g_lvlKickT = now; g_lvlKickDir = pct > g_lvlLastPct ? 1 : -1; if (pct == 100 && bri) g_lvlTopT = now; }
+static float g_lvlIconF = -1, g_lvlIconTo = 0; static LONGLONG g_lvlIconQ = 0;   // the icon's own level, where it's gliding to, when it last moved
+static void LevelNoteVisual(bool bri, int pct, bool mute) {   // a new level for the card
+    if (g_lvlLastPct >= 0 && bri == g_lvlLastBri && mute != g_lvlLastMute) g_lvlMuteT = GetTickCount();
+    if (bri != g_lvlLastBri) g_lvlIconF = -1;   // another card: its icon starts where its level is
     g_lvlLastBri = bri; g_lvlLastPct = pct; g_lvlLastMute = mute;
 }
 static float LvlPhase(DWORD t0, int ms) { if (!t0) return 1.f; int el = (int)(GetTickCount() - t0); return el <= 0 ? 0.f : std::min(1.f, el / (float)ms); }
-static float LvlBump(float t) { return t >= 1 ? 0.f : sinf(3.14159265f * t) * (1 - t); }   // up and back, quicker up than down
-static bool LevelReacting() { return LvlPhase(g_lvlKickT, LVL_KICK_MS) < 1 || LvlPhase(g_lvlMuteT, LVL_KICK_MS) < 1 || LvlPhase(g_lvlTopT, 600) < 1; }
+static bool LevelReacting() { return LvlPhase(g_lvlMuteT, LVL_MUTE_MS) < 1 || (g_lvlIconF >= 0 && fabsf(g_lvlIconF - g_lvlIconTo) > 0.002f); }
+static float LevelIconStep(float to, bool snap) {   // the icon's level this frame
+    LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq);
+    g_lvlIconTo = to;
+    if (snap || g_lvlIconF < 0) g_lvlIconF = to;
+    else { float dt = std::min(0.1f, (float)(q.QuadPart - g_lvlIconQ) / (float)fq.QuadPart); g_lvlIconF += (to - g_lvlIconF) * (1 - expf(-dt / 0.06f)); if (fabsf(to - g_lvlIconF) < 0.002f) g_lvlIconF = to; }
+    g_lvlIconQ = q.QuadPart;
+    return g_lvlIconF;
+}
 static void LevelIcon(Graphics& g, bool bri, bool mute, float f, float size, Color c, float cx, float cy) {   // the card's icon, drawn for the exact level:
     // the speaker's three waves fill in one after another as the volume rises; the sun grows, turns and its rays lengthen with the brightness.
     // Same 20-unit grid and 1.5 stroke as Knob's other icons, so it sits with them.
     float k = size / 20.f; f = std::max(0.f, std::min(1.f, f));
-    float kt = LvlPhase(g_lvlKickT, LVL_KICK_MS), kb = LvlBump(kt), up = g_lvlKickDir > 0 ? kb : 0.f, dn = g_lvlKickDir < 0 ? kb : 0.f;
     GraphicsState st = g.Save();
     g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetPixelOffsetMode(PixelOffsetModeHalf);
     g.TranslateTransform(cx - 10 * k, cy - 10 * k); g.ScaleTransform(k, k);
-    auto pen = [&](Pen& p, float a, float w = 1.5f) { a = std::max(0.f, std::min(1.f, a)); p.SetColor(Color((BYTE)(c.GetA() * a), c.GetR(), c.GetG(), c.GetB())); p.SetWidth(w); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound); };
+    auto pen = [&](Pen& p, float a) { a = std::max(0.f, std::min(1.f, a)); p.SetColor(Color((BYTE)(c.GetA() * a), c.GetR(), c.GetG(), c.GetB())); p.SetWidth(1.5f); p.SetStartCap(LineCapRound); p.SetEndCap(LineCapRound); p.SetLineJoin(LineJoinRound); };
     if (bri) {
-        float moon = std::max(0.f, std::min(1.f, (0.22f - f) / 0.22f)); moon = moon * moon * (3 - 2 * moon);   // under about 22%: the sun turns into a crescent moon
-        float r = (2.3f + 1.2f * f) * (1 + 0.25f * moon) * (1 - 0.06f * dn), r0 = r + 2.4f;
-        float len = (0.4f + 2.2f * f) * (1 + 0.55f * up - 0.35f * dn) * (1 - moon);   // the rays flare on a step up and draw in on a step down
-        float spin = f * 3.14159265f / 2 + 0.35f * up - 0.2f * dn;   // and the sun gives an extra little turn
-        {   // the disc, or the crescent: a second circle slides over it from the upper right
-            Pen p(c); pen(p, 1);
-            float d = 2 * r * (1 - 0.62f * moon);   // how far the cutting circle sits from the centre: 2r = no cut
-            if (d >= 2 * r - 0.01f) g.DrawEllipse(&p, 10 - r, 10 - r, 2 * r, 2 * r);
-            else {
-                // two equal circles cross at half-angle phi from the cut's direction: the moon's back is the long arc of the disc, its hollow the
-                // short arc of the cutting circle, which passes on the side towards the disc's centre
-                const float RAD = 57.29578f, thU = -45.f;   // the cut comes from the upper right
-                float ox = 10 + 0.7071f * d, oy = 10 - 0.7071f * d;
-                float phi = acosf(std::max(-1.f, std::min(1.f, d / (2 * r)))) * RAD;
-                GraphicsPath cp;
-                cp.AddArc(10 - r, 10 - r, 2 * r, 2 * r, thU + phi, 360 - 2 * phi);
-                cp.AddArc(ox - r, oy - r, 2 * r, 2 * r, thU + 180 + phi, -2 * phi);
-                cp.CloseFigure();
-                g.DrawPath(&p, &cp);
-            }
-        }
-        if (len > 0.05f) {
-            Pen p(c); pen(p, (140 + 115 * f) / 255.f * (1 - moon));
-            for (int i = 0; i < 8; i++) { float a = i * 3.14159265f / 4 + spin, ca = cosf(a), sa = sinf(a); g.DrawLine(&p, 10 + ca * r0, 10 + sa * r0, 10 + ca * (r0 + len), 10 + sa * (r0 + len)); }
-        }
-        float tp = LvlPhase(g_lvlTopT, 600);   // at full brightness: one soft ring breathes out
-        if (tp < 1 && f > 0.98f) { float rr = r0 + 2.6f + 3.5f * tp; Pen p(c); pen(p, 0.55f * (1 - tp) * (1 - tp), 1.1f); g.DrawEllipse(&p, 10 - rr, 10 - rr, 2 * rr, 2 * rr); }
+        float r = 2.3f + 1.2f * f, r0 = r + 2.4f, len = 0.4f + 2.2f * f, spin = f * 3.14159265f / 2;   // the rays stand clear of the disc, and the sun turns as it brightens
+        { Pen p(c); pen(p, 1); g.DrawEllipse(&p, 10 - r, 10 - r, 2 * r, 2 * r); }
+        Pen p(c); pen(p, (140 + 115 * f) / 255.f);
+        for (int i = 0; i < 8; i++) { float a = i * 3.14159265f / 4 + spin, ca = cosf(a), sa = sinf(a); g.DrawLine(&p, 10 + ca * r0, 10 + sa * r0, 10 + ca * (r0 + len), 10 + sa * (r0 + len)); }
     } else {
-        float mt = LvlPhase(g_lvlMuteT, LVL_KICK_MS), me = 1 - powf(1 - mt, 3);   // mute or unmute, eased
-        float cross = mute ? me : 1 - me;   // how much of the cross is drawn
-        float waves = mute ? 1 - me : me;   // how far the waves are out
-        float kick = 1 + 0.12f * kb;   // the speaker pushes out on every step
-        {
-            GraphicsState s2 = g.Save(); g.TranslateTransform(6, 10); g.ScaleTransform(kick, kick); g.TranslateTransform(-6, -10);
-            GraphicsPath body; body.AddLine(2.5f, 7.5f, 5.0f, 7.5f); body.AddLine(5.0f, 7.5f, 9.0f, 4.0f); body.AddLine(9.0f, 4.0f, 9.0f, 16.0f); body.AddLine(9.0f, 16.0f, 5.0f, 12.5f); body.AddLine(5.0f, 12.5f, 2.5f, 12.5f); body.CloseFigure();
-            Pen p(c); pen(p, 1); g.DrawPath(&p, &body);
-            g.Restore(s2);
-        }
-        if (cross > 0.01f) {   // drawn from the centre out, one stroke after the other
+        float mt = LvlPhase(g_lvlMuteT, LVL_MUTE_MS), me = mt * mt * (3 - 2 * mt);
+        float cross = mute ? me : 1 - me, waves = mute ? 1 - me : me;   // the cross draws in as the waves fold away, and back
+        GraphicsPath body; body.AddLine(2.5f, 7.5f, 5.0f, 7.5f); body.AddLine(5.0f, 7.5f, 9.0f, 4.0f); body.AddLine(9.0f, 4.0f, 9.0f, 16.0f); body.AddLine(9.0f, 16.0f, 5.0f, 12.5f); body.AddLine(5.0f, 12.5f, 2.5f, 12.5f); body.CloseFigure();
+        { Pen p(c); pen(p, 1); g.DrawPath(&p, &body); }
+        if (cross > 0.01f) {   // one stroke, then the other, from the centre out
             Pen p(c); pen(p, 1);
             float a = std::min(1.f, cross * 2), b = std::max(0.f, cross * 2 - 1);
-            if (a > 0) g.DrawLine(&p, 14.5f - 2 * a, 10 - 2 * a, 14.5f + 2 * a, 10 + 2 * a);
+            g.DrawLine(&p, 14.5f - 2 * a, 10 - 2 * a, 14.5f + 2 * a, 10 + 2 * a);
             if (b > 0) g.DrawLine(&p, 14.5f + 2 * b, 10 - 2 * b, 14.5f - 2 * b, 10 + 2 * b);
         }
         if (waves > 0.01f) {
             const float rad[3] = {3.2f, 6.0f, 8.8f}, half[3] = {44, 42, 38};
-            int top = -1;
             for (int i = 0; i < 3; i++) {   // each wave fades in across its third of the range
                 float a = std::max(0.f, std::min(1.f, f * 3 - i));
                 if (a <= 0.01f) continue;
-                top = i;
-                float rr = rad[i] * (0.45f + 0.55f * waves);
-                if (i == top && dn > 0) rr *= 1 - 0.12f * dn;   // a step down: the top wave pulls in
+                float rr = rad[i] * (0.55f + 0.45f * waves);
                 Pen p(c); pen(p, a * waves);
                 g.DrawArc(&p, RectF(9.5f - rr, 10 - rr, 2 * rr, 2 * rr), -half[i], 2 * half[i]);
-            }
-            for (int i = 0; i < 3; i++) if (std::max(0.f, std::min(1.f, f * 3 - i)) > 0.01f) top = i;
-            if (g_lvlKickDir > 0 && kt < 1 && top >= 0 && !mute) {   // a step up: a ripple runs out past the top wave and fades
-                float rr = rad[top] + 1.2f + 4.0f * (1 - powf(1 - kt, 2)); float hf = half[top] * (1 - 0.15f * kt);
-                Pen p(c); pen(p, 0.7f * (1 - kt), 1.5f * (1 - 0.5f * kt));
-                g.DrawArc(&p, RectF(9.5f - rr, 10 - rr, 2 * rr, 2 * rr), -hf, 2 * hf);
             }
         }
     }
@@ -7025,7 +6989,7 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     float pop = it >= 1 ? 1.f : 1 + c3 * powf(it - 1, 3) + c1 * powf(it - 1, 2);   // the icon: grows in and settles, a touch of overshoot
     float lf = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f * fill;
     Color ic = T.t2; ic = Color((BYTE)(ic.GetA() * std::min(1.f, it * 1.6f)), ic.GetR(), ic.GetG(), ic.GetB());
-    LevelIcon(g, g_popLvlBri, g_popLvlMute, lf, S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);
+    LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lf, el < LVL_ENTER_MS), S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);   // the entrance drives it directly; after that it glides
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
     float num = g_popLvlBri ? 0.f : TextW(g, L"100", &fNum);   // a column as wide as "100", ending where the right margin starts
     float padR = g_popLvlBri ? pad + S(3) : pad;   // the sun's rays don't reach the edge of its box: the bar stops as far from the right as the rays sit from the left
@@ -7199,7 +7163,7 @@ static void VolCardShow() {
     g_vcKind = POP_LVL;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
     LevelNoteChange();
-    LevelNoteVisual(false, g_popLvlPct, g_popLvlMute); if (!wasUp) g_lvlKickT = g_lvlMuteT = g_lvlTopT = 0;   // a card just arriving has its entrance instead
+    LevelNoteVisual(false, g_popLvlPct, g_popLvlMute); if (!wasUp) g_lvlMuteT = 0;   // a card just arriving has its entrance instead
     g_lvlShown = (float)g_popLvlPct;   // the level at once, as Windows moves it
     LevelBesideShow();
 }
@@ -7440,7 +7404,7 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
     g_lvlSwap = cardUp && !up && !(g_vcOn && g_vcKind == POP_LVL);   // volume <-> brightness on a card that's up: a crossfade, like the other small cards, not a new entrance
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
     LevelGlide(cardUp || smallUp);
-    LevelNoteVisual(bri, pct, mute); if (!up) g_lvlKickT = g_lvlMuteT = g_lvlTopT = 0;   // the icon reacts only on a card that was already showing this level
+    LevelNoteVisual(bri, pct, mute); if (!up) g_lvlMuteT = 0;   // the mute motion only on a card that was already showing
     if (g_popShown && g_popDir != -1 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { g_vcKind = POP_LVL; LevelBesideShow(); PopArm(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); return; }   // the media flyout or Up next is up: it stays, the card goes with it
     if (up && g_popShown && g_popKind == POP_LVL && g_popDir != -1) { PopArm(); PopRedraw(); return; }   // already up: just the new level and a fresh stay time, no full re-show (a held key sends 30 a second)
     PopShow(POP_LVL);
@@ -7641,7 +7605,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         bool tick = false;   // resting: the song's time and progress move once a second, nothing else moves by itself
         if (g_popDir == 0 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { static DWORD lastSec = 0; DWORD sec = now / 1000; if (sec != lastSec) { lastSec = sec; MSess* ms = MediaCur(); tick = ms && ms->status == 4; } }
         if (g_popKind == POP_NEXT && (NextBgFading() || g_nextBgOld)) tick = true;   // Up next's background crossfading to the new song
-        if (g_popKind == POP_LVL && (LevelEntering() || LevelReacting() || (g_lvlEnterT0 && (int)(now - g_lvlEnterT0) < LVL_ENTER_MS + 40) || (g_lvlKickT && (int)(now - g_lvlKickT) < LVL_KICK_MS + 40) || (g_lvlMuteT && (int)(now - g_lvlMuteT) < LVL_KICK_MS + 40))) tick = true;   // the level card's entrance, and its last frame
+        if (g_popKind == POP_LVL && (LevelEntering() || LevelReacting() || (g_lvlEnterT0 && (int)(now - g_lvlEnterT0) < LVL_ENTER_MS + 40) || (g_lvlMuteT && (int)(now - g_lvlMuteT) < LVL_MUTE_MS + 40))) tick = true;   // the level card's entrance, and its last frame
         if (resizing || tick || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
