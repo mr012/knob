@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.182"
+#define APP_VERSION L"1.44.183"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -10261,6 +10261,16 @@ static void PaintSettings(HDC hdc) {
                 Text(g, APP_NAME L" " APP_VERSION, &fBody, T.t1, RectF(r.X + S(17), r.Y + S(10), r.Width - S(36), S(17)));
                 Text(g, L"A tiny tray app for volume, apps, audio outputs and display brightness.", &fDesc, T.t3, RectF(r.X + S(17), r.Y + S(29), r.Width - S(36), S(15)));
                 Text(g, L"No install, no background services — only built-in Windows parts.", &fDesc, T.t3, RectF(r.X + S(17), r.Y + S(46), r.Width - S(36), S(15)));
+                after(r.Height, S(4));
+            }
+            {   // privacy, said plainly
+                top(0);
+                const wchar_t* pv = L"Knob's only network use is checking GitHub for updates. Nothing about what you play, your screens or your speakers ever leaves your PC, and nothing about what you play is saved.";
+                StringFormat sf; SolidBrush pb(T.t3); RectF fit;
+                g.MeasureString(pv, -1, &fDesc, RectF(0, 0, cw - S(36), S(200)), &sf, &fit);
+                RectF r(x0, y, cw, S(10) + S(17) + S(3) + fit.Height + S(10)); FillRound(g, card, r, S(6));
+                Text(g, L"Privacy", &fBody, T.t1, RectF(r.X + S(17), r.Y + S(10), r.Width - S(36), S(17)));
+                g.DrawString(pv, -1, &fDesc, RectF(r.X + S(17), r.Y + S(30), r.Width - S(36), fit.Height + S(2)), &sf, &pb);
                 after(r.Height, S(4));
             }
             {

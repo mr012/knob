@@ -41,6 +41,10 @@ A tiny Windows 10/11 tray app for sound and screens: one ~700 KB exe, no install
 - Keep awake, start with Windows
 - Updates itself from this repo's releases
 
+## Privacy
+
+Knob's only network use is checking GitHub for updates. Nothing about what you play, your screens or your speakers ever leaves your PC, and nothing about what you play is saved. Covers come only from the player itself.
+
 ## Install
 
 Download `Knob.exe` from the [latest release](../../releases/latest) and run it. It installs itself to `%LOCALAPPDATA%\Knob` and runs from the tray. Running a newer `Knob.exe` later replaces the installed one.
