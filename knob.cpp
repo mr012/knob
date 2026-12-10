@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.172"
+#define APP_VERSION L"1.44.173"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6993,10 +6993,9 @@ static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that
     }
 }
 static int LevelCardW() {
-    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
-    float num = g_popLvlBri ? 0.f : MeasureW(L"100", &fNum) + S(14);   // the volume's number column
-    float bar = std::max(S(g_popLvlBri ? 143 : 124) + num, g_popLvlName.empty() ? 0.f : std::min(S(234), MeasureW(g_popLvlName.c_str(), &fSm) + S(4)));   // the slider: halfway between Knob's old length and Windows' own
-    return (int)(S(16) + S(20) + S(14) + bar + S(16));
+    Font fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
+    float inner = S(124) + MeasureW(L"100", &fNum) + S(14);   // the volume's slider and number column; brightness has the same length, its slider takes the number's space
+    return (int)(S(16) + S(20) + S(14) + inner + S(16));   // one length for both cards (a long screen name is cut short)
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
@@ -7022,7 +7021,7 @@ static void VolCardLeave(bool keepLift) {   // slides out; the media flyout drop
 static void VolCardULW() {   // the card follows the media flyout: same slide, same fade, so the two come and go as one
     if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
-    int w = g_cvVc.w, h = g_cvVc.h, gap = (int)S(8);
+    int w = g_cvVc.w, h = g_cvVc.h;
     int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h : g_popAt.y - g_popLift;   // always the card's own spot by the screen edge: at the bottom the media flyout rises above it, at the top it moves down below it
     POINT dst = {g_popAt.x + (g_popW - w) / 2, restY + (int)lroundf(g_popSlide * (1 - g_vcK))}, src = {0, 0}; SIZE sz = {w, h};
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_vcK))), AC_SRC_ALPHA};
@@ -7195,6 +7194,9 @@ static void PopShow(int kind) {
     }
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
+    if (wasShown && !sameKind && (kind == POP_MEDIA || kind == POP_NEXT || g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) {
+        PopEnd(); wasShown = sameKind = false;   // only the small cards (toggles, speaker, volume, brightness) turn into one another; the media flyout and Up next come and go on their own
+    }
     if (kind != POP_MEDIA && g_vcOn) VolCardHide();   // another card takes the media flyout's place: the card under it goes with it
     PopApplyStyle();
     HMONITOR hm;
