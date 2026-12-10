@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.190"
+#define APP_VERSION L"1.44.191"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1191,7 +1191,8 @@ static DWORD WINAPI RouterProc(LPVOID p) {
     IAudioCaptureClient* cc = nullptr;
     WAVEFORMATEX* wf = nullptr;
     struct Out { IAudioClient* ac = nullptr; IAudioRenderClient* rc = nullptr; UINT32 buf = 0; bool dead = false;
-                 std::vector<BYTE> q; size_t head = 0; UINT32 delayFrames = 0; int ti = 0; };   // q = software delay line
+                 std::vector<BYTE> ring; UINT64 rd = 0, wr = 0; UINT32 cap = 0;   // the delay line: a ring allocated once (frames rd..wr are queued)
+                 UINT32 delayFrames = 0; int ti = 0; };
     std::vector<Out> outs;
     do {
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en))) break;
@@ -1218,8 +1219,9 @@ static DWORD WINAPI RouterProc(LPVOID p) {
             if (FAILED(en->GetDevice(t.id.c_str(), &d))) continue;
             Out o; o.ti = ti;
             o.delayFrames = (UINT32)((UINT64)rate * std::max(0, std::min(2000, t.delayMs)) / 1000);
-            o.q.reserve((size_t)(o.delayFrames + rate) * fb);   // room for a second of audio, so it rarely has to grow
-            o.q.assign((size_t)o.delayFrames * fb, 0);   // start the delay line full of silence
+            o.cap = o.delayFrames + rate;   // its delay plus a second of audio; nothing is allocated or moved while it plays
+            o.ring.assign((size_t)o.cap * fb, 0);
+            o.wr = o.delayFrames;   // start the delay line full of silence
             HRESULT hra = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&o.ac), hri = E_FAIL;
             if (SUCCEEDED(hra)) hri = o.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, wf, nullptr);
             if (FAILED(hra) || FAILED(hri)) KLog(L"MIX", L"speaker %d wouldn't open: activate 0x%08lX, initialise 0x%08lX", ti, (unsigned long)hra, (unsigned long)hri);
@@ -1245,13 +1247,17 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 BYTE* data = nullptr; UINT32 fr = 0; DWORD fl = 0;
                 if (FAILED(hr = cc->GetBuffer(&data, &fr, &fl, nullptr, nullptr))) break;
                 got = true;
-                size_t bytes = (size_t)fr * fb;
                 LONG only = ctx->calOnly;
                 for (auto& o : outs) {
                     if (o.dead) continue;
-                    size_t at = o.q.size();
-                    o.q.resize(at + bytes);
-                    if ((fl & AUDCLNT_BUFFERFLAGS_SILENT) || (only != -1 && only != o.ti)) memset(&o.q[at], 0, bytes); else memcpy(&o.q[at], data, bytes);
+                    bool silent = (fl & AUDCLNT_BUFFERFLAGS_SILENT) || (only != -1 && only != o.ti);
+                    UINT32 n = std::min(fr, o.cap); const BYTE* src = data + (size_t)(fr - n) * fb;
+                    if (o.wr - o.rd + n > o.cap) o.rd = o.wr + n - o.cap;   // full (shouldn't happen): the oldest audio goes
+                    for (UINT32 done = 0; done < n;) {   // in at most two pieces, around the end of the ring
+                        UINT32 at = (UINT32)(o.wr % o.cap), k = std::min(n - done, o.cap - at);
+                        if (silent) memset(&o.ring[(size_t)at * fb], 0, (size_t)k * fb); else memcpy(&o.ring[(size_t)at * fb], src + (size_t)done * fb, (size_t)k * fb);
+                        done += k; o.wr += k;
+                    }
                 }
                 cc->ReleaseBuffer(fr);
             }
@@ -1261,22 +1267,24 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 if (o.dead) continue;
                 UINT32 pad = 0;
                 { HRESULT hp = o.ac->GetCurrentPadding(&pad); if (FAILED(hp)) { KLog(L"MIX", L"speaker %d went away: 0x%08lX", o.ti, (unsigned long)hp); o.dead = true; continue; } }
-                UINT32 queued = (UINT32)((o.q.size() - o.head) / fb);
+                UINT32 queued = (UINT32)(o.wr - o.rd);
                 if (queued > o.delayFrames + driftFrames) {   // this device runs slow: drop the oldest audio to stay in sync
-                    o.head += (size_t)(queued - o.delayFrames - preFrames) * fb;
-                    queued = (UINT32)((o.q.size() - o.head) / fb);
+                    o.rd += queued - o.delayFrames - preFrames;
+                    queued = (UINT32)(o.wr - o.rd);
                 }
                 UINT32 room = pad < hiFrames ? std::min(o.buf - pad, hiFrames - pad) : 0;
                 UINT32 n = std::min(room, queued);
                 if (n) {   // (muted in Knob: the same timing, but silence)
                     BYTE* dst = nullptr; bool hush = CopyMuted(ctx->targets[o.ti].id);
-                    if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) { if (!hush) memcpy(dst, &o.q[o.head], (size_t)n * fb); o.rc->ReleaseBuffer(n, hush ? AUDCLNT_BUFFERFLAGS_SILENT : 0); o.head += (size_t)n * fb; }
+                    if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) {
+                        if (!hush) for (UINT32 done = 0; done < n;) { UINT32 at = (UINT32)((o.rd + done) % o.cap), k = std::min(n - done, o.cap - at); memcpy(dst + (size_t)done * fb, &o.ring[(size_t)at * fb], (size_t)k * fb); done += k; }
+                        o.rc->ReleaseBuffer(n, hush ? AUDCLNT_BUFFERFLAGS_SILENT : 0); o.rd += n;
+                    }
                 } else if (!got && queued == 0 && pad < preFrames / 2) {   // idle: keep a small silent cushion
                     UINT32 nfr = std::min(preFrames - pad, o.buf - pad);
                     BYTE* dst = nullptr;
                     if (nfr && SUCCEEDED(o.rc->GetBuffer(nfr, &dst))) o.rc->ReleaseBuffer(nfr, AUDCLNT_BUFFERFLAGS_SILENT);
                 }
-                if (o.head > (1u << 20) && o.head * 2 > o.q.size()) { o.q.erase(o.q.begin(), o.q.begin() + o.head); o.head = 0; }
             }
         }
     } while (0);
