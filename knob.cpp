@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.173"
+#define APP_VERSION L"1.44.174"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5304,6 +5304,10 @@ static float LvBar(int k, int n) {   // n bars from the bands, each blended with
 static const IID IID_GsmtcStatics = {0x2050c4ee, 0x11a0, 0x57de, {0xae, 0xd7, 0xc9, 0x7c, 0x70, 0x33, 0x82, 0x45}};
 static const IID IID_KnobAsyncInfo = {0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 struct MSess { std::wstring aumid, app, title, artist; int status = 0; bool canPP = false, canNext = false, canPrev = false, canShuf = false, canRep = false, canSeek = false, shuffle = false; int repeat = 0; INT64 start = 0, pos = 0, end = 0, updated = 0; };
+// Shuffle and repeat show the new state the moment they're clicked. The player confirms a moment later, and snapshots taken before
+// it did still carry the old state: for 2 s those are kept to what was clicked, so the button doesn't flicker back and forth.
+struct MHold { DWORD t = 0; std::wstring aumid; int shuffle = -1, repeat = -1; };
+static MHold g_mHold;
 struct MediaSnap { std::vector<MSess> s; int cur = -1; Gdiplus::Bitmap* cover = nullptr; bool newCover = false; int why = 0; };   // why 2: the next song started on its own
 static MediaSnap g_ms;                  // what the flyouts and the party screen show (UI thread)
 static Gdiplus::Bitmap* g_cover = nullptr;
@@ -6327,8 +6331,9 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             auto controls = [&](Graphics& gg, float x, float cy, float pp, float gap, bool five) {   // shuffle, previous, play, next, repeat from x
                 auto ib = [&](int id, const char* ic, bool on, bool en, float sz) {
                     RectF r(x, cy - S(17), S(34), S(34));
-                    PopIconBtn(gg, id, r, ic, on ? ctl : (id == 1 || id == 5 ? (poster ? cDim : T.t2) : cIcon), en, sz);
-                    if (on) { SolidBrush d(ctl); gg.FillEllipse(&d, r.X + S(15), cy + S(13), S(4), S(4)); if (id == 5 && m->repeat == 2) Text(gg, L"1", &fChip, ctl, RectF(r.X + S(22), cy - S(17), S(10), S(12))); }
+                    Color onC = poster || T.dark ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // on: the play button's colour (white, near black on a light flyout), not the cover's
+                    PopIconBtn(gg, id, r, ic, on ? onC : (id == 1 || id == 5 ? (poster ? cDim : T.t2) : cIcon), en, sz);
+                    if (on) { SolidBrush d(onC); gg.FillEllipse(&d, r.X + S(15), cy + S(13), S(4), S(4)); if (id == 5 && m->repeat == 2) Text(gg, L"1", &fChip, onC, RectF(r.X + S(22), cy - S(17), S(10), S(12))); }
                     x += S(34) + gap;
                 };
                 if (five) ib(1, "mShuf", m->shuffle && m->canShuf, m->canShuf, 17);
@@ -7444,8 +7449,8 @@ static void PopClick(int id) {
     if (id == 3) { MediaCmd(MCMD_PLAYPAUSE); m->status = m->status == 4 ? 5 : 4; }   // shown at once; the player confirms a moment later
     if (id == 2) MediaCmd(MCMD_PREV);
     if (id == 4) MediaCmd(MCMD_NEXT);
-    if (id == 1) { m->shuffle = !m->shuffle; MediaCmd(MCMD_SHUFFLE, m->shuffle); }
-    if (id == 5) { m->repeat = (m->repeat + 1) % 3; MediaCmd(MCMD_REPEAT, m->repeat == 1 ? 2 : m->repeat == 2 ? 1 : 0); }
+    if (id == 1) { m->shuffle = !m->shuffle; MediaCmd(MCMD_SHUFFLE, m->shuffle); g_mHold = {GetTickCount(), m->aumid, m->shuffle, -1}; }
+    if (id == 5) { m->repeat = (m->repeat + 1) % 3; MediaCmd(MCMD_REPEAT, m->repeat == 1 ? 2 : m->repeat == 2 ? 1 : 0); g_mHold = {GetTickCount(), m->aumid, -1, m->repeat}; }
     PopRedraw();
 }
 static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -7545,6 +7550,8 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     if (MSess* pc = MediaCur()) { prevId = pc->aumid; prevSt = pc->status; prevTitle = pc->title; prevPos = MediaPos(*pc); }
     g_ms.s = std::move(m->s); g_ms.cur = m->cur;
     delete m->cover; delete m;
+    if (g_mHold.t && GetTickCount() - g_mHold.t < 2000) { for (auto& x : g_ms.s) if (x.aumid == g_mHold.aumid) { if (g_mHold.shuffle >= 0) x.shuffle = g_mHold.shuffle != 0; if (g_mHold.repeat >= 0) x.repeat = g_mHold.repeat; } }
+    else g_mHold.t = 0;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
         if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
