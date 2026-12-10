@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.179"
+#define APP_VERSION L"1.44.180"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7076,7 +7076,9 @@ static void SmallCardSize(int kind, int& w, int& hh) {   // the speaker card, th
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
 }
+static Gdiplus::Bitmap* g_vcOld = nullptr; static DWORD g_vcXfT0 = 0; static int g_vcXfW0 = 0, g_vcXfW1 = 0, g_vcShownKey = -1;   // the card beside the media flyout changing to another small card
 static void VolCardHide() {   // at once (the media flyout is gone or replaced)
+    g_vcShownKey = -1; delete g_vcOld; g_vcOld = nullptr;
     g_vcOn = false; g_vcDir = 0; g_vcK = 0; g_lvlDrag = g_lvlHot = false; g_vcLift = g_vcLift0 = g_vcLiftTo = 0;
     if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE);
     if (g_hwnd) KillTimer(g_hwnd, TIMER_VCANIM);
@@ -7135,6 +7137,7 @@ static void VolCardShow() {
     g_lvlShown = (float)g_popLvlPct;   // the level at once, as Windows moves it
     LevelBesideShow();
 }
+static float VcXfK() { return g_vcOld && g_vcXfT0 ? std::min(1.f, (GetTickCount() - g_vcXfT0) / (float)std::max(1, g_fXfMs)) : 1.f; }
 static void LevelBesideShow() {   // the small card beside the media flyout (volume or brightness, the lock keys, the speaker), as g_vcKind says
     if (!g_pop) return;
     if (!g_vc) {
@@ -7143,7 +7146,24 @@ static void LevelBesideShow() {   // the small card beside the media flyout (vol
         g_vc = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobVolCard", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
         if (!g_vc) return;
     }
-    int w = 0, h = 0; SmallCardSize(g_vcKind, w, h);
+    int w1 = 0, h = 0; SmallCardSize(g_vcKind, w1, h);
+    Color bg = T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243);   // the media flyout's own background
+    int key = g_vcKind * 2 + (g_vcKind == POP_LVL && g_popLvlBri ? 1 : 0);   // which card: volume and brightness count as two
+    if (g_vcOn && g_vcDir != -1 && key != g_vcShownKey && g_fXfOn && g_fXfMs > 0 && g_cvVc.bits && g_cvVc.w > 0) {   // another small card takes this one's place: the old one fades out while the new one fades in, and the card grows or shrinks between them
+        float k0 = VcXfK(); int wNow = g_vcXfW0 + (int)lroundf((g_vcXfW1 - g_vcXfW0) * k0);   // turning again mid-change: from the size it has now
+        delete g_vcOld; g_vcOld = new Gdiplus::Bitmap(g_cvVc.w, g_cvVc.h, PixelFormat32bppPARGB);
+        BitmapData bd; Rect rc(0, 0, g_cvVc.w, g_cvVc.h);
+        if (g_vcOld->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+            for (int y = 0; y < g_cvVc.h; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, (BYTE*)g_cvVc.bits + (size_t)y * g_cvVc.w * 4, (size_t)g_cvVc.w * 4);
+            g_vcOld->UnlockBits(&bd);
+            g_vcXfT0 = GetTickCount(); g_vcXfW0 = wNow;
+        } else { delete g_vcOld; g_vcOld = nullptr; }
+    }
+    g_vcShownKey = key;
+    g_vcXfW1 = w1;
+    float k = VcXfK(); k = k * k * (3 - 2 * k);
+    if (k >= 1 && g_vcOld) { delete g_vcOld; g_vcOld = nullptr; }
+    int w = g_vcOld ? g_vcXfW0 + (int)lroundf((w1 - g_vcXfW0) * k) : w1;
     HDC sdc = GetDC(nullptr);
     void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvVc, sdc, w, h, &bits);
     ReleaseDC(nullptr, sdc);
@@ -7154,9 +7174,19 @@ static void LevelBesideShow() {   // the small card beside the media flyout (vol
         g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
         g.SetCompositingMode(CompositingModeSourceOver);
-        FillRound(g, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the media flyout's own background
-        if (g_vcKind == POP_LVL) DrawLevelCard(g, (float)w, (float)h);
-        else DrawSmallCard(g, g_vcKind, (float)w, (float)h, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243));
+        FillRound(g, bg, RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));
+        auto content = [&](Graphics& gg, float cw) { if (g_vcKind == POP_LVL) DrawLevelCard(gg, cw, (float)h); else DrawSmallCard(gg, g_vcKind, cw, (float)h, bg); };
+        if (!g_vcOld) content(g, (float)w);
+        else {   // mid-change: both pictures centred in the card, clipped to its shape
+            GraphicsPath clip; AddRound(clip, RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD)); g.SetClip(&clip);
+            DrawFaded(g, g_vcOld, RectF((w - g_vcOld->GetWidth()) / 2.f, 0, (REAL)g_vcOld->GetWidth(), (REAL)h), 1 - k);
+            Gdiplus::Bitmap nb(w1, h, PixelFormat32bppPARGB);
+            { Graphics gn(&nb); gn.SetSmoothingMode(SmoothingModeAntiAlias); gn.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); gn.SetPixelOffsetMode(PixelOffsetModeHalf);
+              FillRound(gn, bg, RectF(0, 0, (REAL)w1, (REAL)h), S(POP_RAD)); content(gn, (float)w1); }
+            DrawFaded(g, &nb, RectF((w - w1) / 2.f, 0, (REAL)w1, (REAL)h), k);
+            g.ResetClip();
+            if (g_vcKind == POP_LVL) g_lvlBar.X += (w - w1) / 2.f;   // the bar's click area where it is drawn now
+        }
     }
     if (!g_vcOn || g_vcDir == -1) {   // arriving: a moment after the media flyout when that is arriving too
         DWORD now = GetTickCount(); float d = (float)std::max(1, VcDur());
@@ -7186,7 +7216,7 @@ static void VolCardTick() {
         if (g_popShown && g_popDir == 0) PopPlace(true, 1);
         busy = true;
     }
-    if (g_vcOn && ((g_vcKind == POP_LVL && LevelEntering()) || (g_vcKind == POP_LOCK && now - g_popLockT0 < 450))) { LevelBesideShow(); busy = true; }   // the entrance, or the lock turning: drawn again each step
+    if (g_vcOn && (g_vcOld || (g_vcKind == POP_LVL && LevelEntering()) || (g_vcKind == POP_LOCK && now - g_popLockT0 < 450))) { LevelBesideShow(); busy = true; }   // the entrance, or the lock turning: drawn again each step
     else if (g_vcOn) VolCardULW();
     if (!busy) KillTimer(g_hwnd, TIMER_VCANIM);
 }
@@ -7339,10 +7369,11 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
     OsdEnsure();
     if (!g_osdReplace) return;   // the switch in Settings: Knob's volume and brightness cards are off
     bool cardUp = LevelCardUp(), up = cardUp && g_popLvlBri == bri;
+    bool smallUp = (g_vcOn && g_vcDir != -1) || (g_popShown && g_popDir != -1 && (g_popKind == POP_LOCK || g_popKind == POP_DEV || g_popKind == POP_LVL));   // a small card is up: this one takes its place by crossfade, with no entrance of its own
     g_lvlSwap = cardUp && !up && !(g_vcOn && g_vcKind == POP_LVL);   // volume <-> brightness on a card that's up: a crossfade, like the other small cards, not a new entrance
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
-    LevelGlide(cardUp);
-    if (g_popShown && g_popDir != -1 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { if (g_vcKind != POP_LVL) { g_vcKind = POP_LVL; g_lvlEnterT0 = GetTickCount(); } LevelBesideShow(); PopArm(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); return; }   // the media flyout or Up next is up: it stays, the card goes with it
+    LevelGlide(cardUp || smallUp);
+    if (g_popShown && g_popDir != -1 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { g_vcKind = POP_LVL; LevelBesideShow(); PopArm(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); return; }   // the media flyout or Up next is up: it stays, the card goes with it
     if (up && g_popShown && g_popKind == POP_LVL && g_popDir != -1) { PopArm(); PopRedraw(); return; }   // already up: just the new level and a fresh stay time, no full re-show (a held key sends 30 a second)
     PopShow(POP_LVL);
 }
