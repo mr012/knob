@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.187"
+#define APP_VERSION L"1.44.188"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42 };   // the display report is written; Windows tried to show its (parked) bar
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -3412,6 +3412,21 @@ static void InputSync() {
     if (g_inTid) PostThreadMessageW(g_inTid, IN_SET, g_inMouse, g_inKeys);
 }
 static void TrayWheelListen() { g_inMouse = true; InputSync(); }
+// A brightness change from Windows (WMI or the power setting) shows the card only if it was a key: Windows tried to show its
+// parked bar within 400 ms of it. When the bar comes a moment later, the change waits for it; with no bar it was the light sensor.
+static int g_briPendPct = -1; static std::wstring g_briPendName; static DWORD g_briPendT = 0;
+static bool BriCardUp();
+static bool BriFromKey() {   // shown within 400 ms; or keys still going while the bar would still be up (the shell may not show it again while it's showing)
+    DWORD since = GetTickCount() - g_osdShownT;
+    return g_osdShownT && (since <= 400 || (since <= 3000 && BriCardUp()));
+}
+static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name);
+static bool BriGateOn();
+static void BriCardMaybe(int pct, const std::wstring& name) {
+    if (!BriGateOn() || BriFromKey()) { KLog(L"FLY", L"brightness changed -> brightness card"); g_briPendPct = -1; KillTimer(g_hwnd, TIMER_BRIWAIT); PopLevel(true, pct, false, name); return; }
+    g_briPendPct = pct; g_briPendName = name; g_briPendT = GetTickCount();   // no bar yet: wait a moment for it
+    SetTimer(g_hwnd, TIMER_BRIWAIT, 400, nullptr);
+}
 static void OsdHookSync(HWND parked) {   // the hook follows the parked bar: on with it, off when it's given back
     g_osdHookWnd = parked;
     DWORD pid = 0; if (parked) GetWindowThreadProcessId(parked, &pid);
@@ -6632,6 +6647,7 @@ static void OsdEnsure() {   // parked if it should be; cheap when it already is 
     OsdPark();
     static bool told = false; if (!told) { told = true; LogLine(L"APP", L"Windows' bar parked"); }
 }
+static bool BriGateOn() { return g_osdParked && g_osdHookWnd; }   // the bar is parked and watched: its show is the "key" signal
 static void OsdRecover() {   // at start, before anything else touches the bar: one a Knob that didn't get to clean up left parked or hidden
     HWND w = OsdFind(); if (!w) return;
     RECT r; OsdRect(w, r);
@@ -7230,6 +7246,7 @@ static void PopShow(int kind) {
 static DWORD g_lvlLastT = 0; static bool g_lvlFast = false;   // a new level while the last glide is still running (a held key, a drag): follow it at once
 static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLastT && now - g_lvlLastT < 250; g_lvlLastT = now; }
 static bool LevelCardUp() { return (g_vcOn && g_vcKind == POP_LVL) || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
+static bool BriCardUp() { return LevelCardUp() && g_popLvlBri; }   // the brightness card is up
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
     if (!wasUp) { g_lvlShown = (float)g_popLvlPct; g_lvlEnterT0 = GetTickCount(); return; }   // a fresh card: its entrance
@@ -10844,7 +10861,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
-    case WM_APP_OSDSHOWN: return 0;   // Windows tried to show its parked bar (the time is in g_osdShownT)
+    case WM_APP_OSDSHOWN:   // Windows tried to show its parked bar: a brightness change waiting for it was a key
+        if (g_briPendPct >= 0 && GetTickCount() - g_briPendT <= 450) { int p = g_briPendPct; g_briPendPct = -1; KillTimer(h, TIMER_BRIWAIT); KLog(L"FLY", L"brightness changed (bar came after) -> brightness card"); PopLevel(true, p, false, g_briPendName); }
+        return 0;
     case WM_APP_DDCREPORT: {
         g_dispStatus = L"";
         std::wstring f = DdcFile(L"ddc-report.txt");
@@ -10918,7 +10937,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             int prev0 = g_intPct; g_intPct = b;
             if (g_lvlDrag || BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;
             if (prev0 == b && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
-            PopLevel(true, b, false, L"");
+            BriCardMaybe(b, L"");
             return 0;
         }
         g_intPct = b;
@@ -10929,8 +10948,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;   // a level Knob set itself (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
         // the level is exactly what Windows set: the key's step and repeat speed are Windows' own, Knob only shows it
-        KLog(L"FLY", L"brightness changed -> brightness card");
-        PopLevel(true, b, false, g_mons.size() > 1 ? g_mons[ii].name : L"");
+        BriCardMaybe(b, g_mons.size() > 1 ? g_mons[ii].name : L"");
         return 0;
     }
     case WM_APP_MONITORS: {
@@ -11072,6 +11090,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
             if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
+            return 0;
+        } else if (wp == TIMER_BRIWAIT) {   // no bar came: the light sensor changed it; the level is already updated, no card
+            KillTimer(h, TIMER_BRIWAIT);
+            if (g_briPendPct >= 0) { g_briPendPct = -1; KLog(L"FLY", L"brightness changed without a key (light sensor): no card"); }
             return 0;
         } else if (wp == TIMER_VOLREST) {   // the rest of a volume change: every speaker and mic, the mic indicator, the tray tip, the panel
             KillTimer(h, TIMER_VOLREST);
