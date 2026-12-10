@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.175"
+#define APP_VERSION L"1.44.176"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5908,7 +5908,15 @@ static Gdiplus::Bitmap* BitmapFrom(const std::vector<UINT32>& px, int w, int h) 
     }
     return b;
 }
+// Up next coming again for the next song while it's still up: its faint cover background crossfades from the old song's to the new one's.
+static bool g_glowIsCover = false;   // the glow was built from a real cover (not the placeholder)
+static Gdiplus::Bitmap* g_nextBgOld = nullptr; static bool g_nextBgOldHad = false; static DWORD g_nextBgT0 = 0;
+static const int NEXT_BG_MS = 220;
+static bool NextBgFading() { return g_nextBgT0 && (int)(GetTickCount() - g_nextBgT0) < NEXT_BG_MS; }
 static void BuildGlows() {   // cover -> 8 px -> 64 px, blurred: a soft wash of its colours (cheap to draw at any size)
+    if (g_popShown && g_popDir != -1 && g_popKind == POP_NEXT) {   // keep the old background for the crossfade
+        delete g_nextBgOld; g_nextBgOld = g_glowFull; g_glowFull = nullptr; g_nextBgOldHad = g_glowIsCover; g_nextBgT0 = GetTickCount();
+    }
     delete g_glowFull; delete g_glowRise; g_glowFull = g_glowRise = nullptr;
     const int W = 64, H = 64;
     std::vector<UINT32> px(W * H);
@@ -5935,6 +5943,7 @@ static void BuildGlows() {   // cover -> 8 px -> 64 px, blurred: a soft wash of 
         for (int x = 0; x < W; x++) { UINT32 c = px[y * W + x]; UINT32 o = 0; for (int k = 0; k < 4; k++) o |= (UINT32)(((c >> (k * 8)) & 255) * m) << (k * 8); px[y * W + x] = o; }
     }
     g_glowRise = BitmapFrom(px, W, H);
+    g_glowIsCover = g_coverHas;
 }
 static void DrawFaded(Graphics& g, Gdiplus::Bitmap* b, RectF r, float alpha) {
     if (!b || alpha <= 0) return;
@@ -6634,7 +6643,13 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
-            if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), T.dark ? .22f : .18f);   // the cover, blurred and faint: there, but quiet behind the words
+            {   // the cover, blurred and faint: there, but quiet behind the words; a new song's crossfades in over the old one's
+                float a = T.dark ? .22f : .18f; RectF br(-S(30), -S(30), W + S(60), H + S(60));
+                float k = NextBgFading() ? std::min(1.f, (GetTickCount() - g_nextBgT0) / (float)NEXT_BG_MS) : 1.f; k = k * k * (3 - 2 * k);
+                if (k < 1 && g_nextBgOld && g_nextBgOldHad) DrawFaded(g, g_nextBgOld, br, a * (1 - k));
+                if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);
+                if (k >= 1 && g_nextBgOld) { delete g_nextBgOld; g_nextBgOld = nullptr; g_nextBgT0 = 0; }
+            }
             const bool cover_photo_next = false;   // the words keep the flyout's own colours
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
             Color nc = T.dark || cover_photo_next ? Color(255, 255, 255, 255) : Color(255, 32, 32, 34);   // white like the media flyout's play button (near black on a light flyout)
@@ -7135,7 +7150,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() || (g_popKind == POP_LVL && LevelEntering()) ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
+    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() || (g_popKind == POP_LVL && LevelEntering()) || (g_popKind == POP_NEXT && NextBgFading()) ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void VolCardHide();
@@ -7483,6 +7498,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PopTimer();
         bool tick = false;   // resting: the song's time and progress move once a second, nothing else moves by itself
         if (g_popDir == 0 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { static DWORD lastSec = 0; DWORD sec = now / 1000; if (sec != lastSec) { lastSec = sec; MSess* ms = MediaCur(); tick = ms && ms->status == 4; } }
+        if (g_popKind == POP_NEXT && (NextBgFading() || g_nextBgOld)) tick = true;   // Up next's background crossfading to the new song
         if (g_popKind == POP_LVL && (LevelEntering() || (g_lvlEnterT0 && (int)(now - g_lvlEnterT0) < LVL_ENTER_MS + 40))) tick = true;   // the level card's entrance, and its last frame
         if (resizing || tick || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
