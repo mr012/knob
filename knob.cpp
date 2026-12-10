@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.183"
+#define APP_VERSION L"1.44.184"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -266,7 +266,7 @@ static std::map<std::wstring, ProcInfo> g_procCache;
 static std::map<std::wstring, AppLive> g_live;
 static std::set<std::wstring> g_mirror;   // extra outputs that play a copy of the default output
 
-struct MonUI { std::wstring name, detail, gdi; int pct = 0, con = 50, orient = 0; bool ok = false, hasCon = false, internal = false; RECT rc{};
+struct MonUI { std::wstring name, detail, gdi; int pct = 0, con = 50, orient = 0; bool ok = false, hasCon = false, internal = false, wireless = false; RECT rc{};   // wireless: a Miracast screen
                int cloneOf = -1; LUID adapter{}; UINT32 target = 0; bool hdrOk = false, hdr = false;   // duplicate of another screen; HDR
                std::vector<int> rates; int rate = 0; std::vector<int> inputs; int input = -1;
                bool canRead = false, sendOnly = false, canTry = false, worked = false; int state = ST_NO_HANDLE; DWORD lastErr = 0; std::wstring key; };
@@ -1768,7 +1768,7 @@ static void StartAutoSync() {
 
 // ---------------------------------------------------------------- display worker (DDC/CI + WMI + orientation)
 struct Mon {
-    std::wstring name, detail, gdi; HANDLE phys = nullptr; bool wmi = false, internal = false, ok = false, hasCon = false;
+    std::wstring name, detail, gdi; HANDLE phys = nullptr; bool wmi = false, internal = false, ok = false, hasCon = false, wireless = false;
     int cloneOf = -1; LUID adapter{}; UINT32 target = 0; bool hdrOk = false, hdr = false;
     DWORD mn = 0, mx = 100, cur = 50, cmn = 0, cmx = 100, ccur = 50; int orient = 0; RECT rc{};
     bool vcpB = false, vcpC = false;   // fall back to raw VCP codes 0x10 / 0x12 when the high-level API fails
@@ -1875,7 +1875,7 @@ static bool WmiSet(int pct) {
     return ok;
 }
 
-struct DcName { std::wstring friendly, tech; bool internal; LUID adapter; UINT32 target; bool hdrOk, hdr; };
+struct DcName { std::wstring friendly, tech; bool internal; LUID adapter; UINT32 target; bool hdrOk, hdr; bool wireless = false; };
 static std::map<std::wstring, std::vector<DcName>> QueryDisplayNames() {   // GDI source -> its screens (more than one when duplicated)
     std::map<std::wstring, std::vector<DcName>> r;
     UINT32 np = 0, nm = 0;
@@ -1909,7 +1909,7 @@ static std::map<std::wstring, std::vector<DcName>> QueryDisplayNames() {   // GD
         ac.header.adapterId = paths[i].targetInfo.adapterId; ac.header.id = paths[i].targetInfo.id;
         bool hdrOk = false, hdr = false;
         if (DisplayConfigGetDeviceInfo(&ac.header) == ERROR_SUCCESS) { hdrOk = ac.advancedColorSupported && !ac.advancedColorForceDisabled && !ac.wideColorEnforced; hdr = hdrOk && ac.advancedColorEnabled; }
-        r[src.viewGdiDeviceName].push_back({tgt.monitorFriendlyDeviceName, tech, internal, paths[i].targetInfo.adapterId, paths[i].targetInfo.id, hdrOk, hdr});
+        r[src.viewGdiDeviceName].push_back({tgt.monitorFriendlyDeviceName, tech, internal, paths[i].targetInfo.adapterId, paths[i].targetInfo.id, hdrOk, hdr, t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_MIRACAST});
     }
     return r;
 }
@@ -2034,6 +2034,7 @@ static void WorkerEnum(bool deferPhys = false) {
         std::vector<DcName> nm; if (it != names.end()) nm = it->second;
         bool anyInternal = false; for (auto& kv : names) for (auto& d : kv.second) if (d.internal) anyInternal = true;
         auto readPhys = [&](Mon& m) {
+            if (m.wireless) { m.state = ST_NO_HANDLE; DdcLog(L"%s  wireless: no DDC/CI over Wi-Fi, not asked", m.name.c_str()); return; }   // DDC/CI can't travel over Wi-Fi: never opened, asked or retried
             if (deferPhys && anyInternal && !m.internal) { m.state = ST_CHECKING; w_physPending = true; return; }   // later, after the built-in screen is out
             ReadPhys(m);
         };
@@ -2041,7 +2042,7 @@ static void WorkerEnum(bool deferPhys = false) {
         auto makeMon = [&](size_t k) {   // screen k of this source (k > 0: it shows the same picture as screen 0)
             Mon m;
             m.gdi = mi.szDevice; m.rc = mi.rcMonitor; m.orient = orient;
-            if (k < nm.size()) { m.name = nm[k].friendly; m.internal = nm[k].internal; m.detail = nm[k].tech; m.adapter = nm[k].adapter; m.target = nm[k].target; m.hdrOk = nm[k].hdrOk; m.hdr = nm[k].hdr; }
+            if (k < nm.size()) { m.name = nm[k].friendly; m.internal = nm[k].internal; m.detail = nm[k].tech; m.adapter = nm[k].adapter; m.target = nm[k].target; m.hdrOk = nm[k].hdrOk; m.hdr = nm[k].hdr; m.wireless = nm[k].wireless; }
             return m;
         };
         size_t first = w_mons.size();
@@ -2064,8 +2065,8 @@ static void WorkerEnum(bool deferPhys = false) {
         }
     }
     int cand = -1;
-    for (int i = 0; i < (int)w_mons.size(); i++) if (!w_mons[i].ok && w_mons[i].internal) { cand = i; break; }
-    if (cand < 0) for (int i = 0; i < (int)w_mons.size(); i++) if (!w_mons[i].ok) { cand = i; break; }
+    for (int i = 0; i < (int)w_mons.size(); i++) if (!w_mons[i].ok && w_mons[i].internal && !w_mons[i].wireless) { cand = i; break; }
+    if (cand < 0) for (int i = 0; i < (int)w_mons.size(); i++) if (!w_mons[i].ok && !w_mons[i].wireless) { cand = i; break; }
     int v = 0;
     if (cand >= 0 && WmiGet(v)) {
         auto& m = w_mons[cand];
@@ -2075,7 +2076,7 @@ static void WorkerEnum(bool deferPhys = false) {
     }
 }
 static bool WorkerPhysNext() {   // the next external monitor still waiting for its first DDC/CI look; false when none is left
-    for (auto& m : w_mons) if (m.phys && !m.internal && !m.wmi && m.state == ST_CHECKING && !m.ok) { ReadPhys(m); if (m.state == ST_CHECKING) m.state = ST_NO_ANSWER; return true; }
+    for (auto& m : w_mons) if (m.phys && !m.internal && !m.wmi && !m.wireless && m.state == ST_CHECKING && !m.ok) { ReadPhys(m); if (m.state == ST_CHECKING) m.state = ST_NO_ANSWER; return true; }
     return false;
 }
 static void WorkerRead() {
@@ -2103,7 +2104,7 @@ static void WorkerPost(bool fromEnum, bool partial = false) {
         u.hasCon = m.hasCon; u.orient = m.orient; u.rc = m.rc;
         u.pct = Pct(m.mn, m.mx, m.cur); u.con = Pct(m.cmn, m.cmx, m.ccur);
         u.inputs = m.inputs; u.input = m.input;
-        u.canRead = m.canRead; u.sendOnly = m.sendOnly; u.state = m.state; u.lastErr = m.lastErr; u.key = m.key; u.canTry = m.phys && !m.internal && !m.wmi;
+        u.canRead = m.canRead; u.sendOnly = m.sendOnly; u.state = m.state; u.lastErr = m.lastErr; u.key = m.key; u.canTry = m.phys && !m.internal && !m.wmi && !m.wireless; u.wireless = m.wireless;
         { EnterCriticalSection(&g_bcs); u.worked = g_ddcWorked.count(m.name) > 0; LeaveCriticalSection(&g_bcs); }
         u.cloneOf = m.cloneOf; u.adapter = m.adapter; u.target = m.target; u.hdrOk = m.hdrOk; u.hdr = m.hdr;
         {   // refresh rates offered at the current resolution
@@ -2181,7 +2182,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
         if (rc) {   // a monitor that didn't answer yet (hub waking, late DDC/CI): ask the failing ones again, nothing else
             bool stale = false;
             for (auto& m : w_mons) {
-                if (m.ok || m.internal || !m.phys || m.wmi) continue;
+                if (m.ok || m.internal || !m.phys || m.wmi || m.wireless) continue;
                 ReadPhys(m);
                 if (!m.ok && (m.lastErr == 0xC026258C || m.lastErr == 0xC026258D)) stale = true;
             }
@@ -2191,7 +2192,7 @@ static DWORD WINAPI BrightProc(LPVOID) {
         for (auto& pq : pwr) {   // power, by name, on whatever the monitor list is now; then ask the monitor what it is
             bool found = false;
             for (auto& m : w_mons) {
-                if (m.name != pq.first || !m.phys) continue;
+                if (m.name != pq.first || !m.phys || m.wireless) continue;
                 found = true;
                 SetLastError(0); BOOL sok = SetVCPFeature(m.phys, 0xD6, (DWORD)pq.second); DWORD se = sok ? 0 : GetLastError();
                 Sleep(60);
@@ -2717,7 +2718,7 @@ static void Layout() {
             if (i) y += S(14);
             y += S(4);
             g_els.push_back({E_MONHEAD, i, RectF(x, y, w, S(30)), L""}); y += S(30);
-            { float bh = MonTall(g_mons[i]) ? S(58) : S(36); g_els.push_back({E_MONB, i, RectF(x, y, w, bh), L""}); y += bh; }
+            if (!g_mons[i].wireless) { float bh = MonTall(g_mons[i]) ? S(58) : S(36); g_els.push_back({E_MONB, i, RectF(x, y, w, bh), L""}); y += bh; }   // a wireless screen has no brightness control to ask for, and no message about it
             bool dimRow = g_mons[i].ok && (g_mons[i].pct == 0 || (g_dim.count(g_mons[i].name) && g_dim[g_mons[i].name] > 0)) && g_mons[i].cloneOf < 0;
             if (dimRow) { g_els.push_back({E_MONDIM, i, RectF(x, y, w, S(36)), L""}); y += S(36); }   // only at 0%: go darker than the monitor can
             if (g_mons[i].hasCon) { g_els.push_back({E_MONC, i, RectF(x, y, w, S(36)), L""}); y += S(36); }
