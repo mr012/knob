@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.176"
+#define APP_VERSION L"1.44.177"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5914,8 +5914,32 @@ static Gdiplus::Bitmap* g_nextBgOld = nullptr; static bool g_nextBgOldHad = fals
 static const int NEXT_BG_MS = 220;
 static bool NextBgFading() { return g_nextBgT0 && (int)(GetTickCount() - g_nextBgT0) < NEXT_BG_MS; }
 static void BuildGlows() {   // cover -> 8 px -> 64 px, blurred: a soft wash of its colours (cheap to draw at any size)
-    if (g_popShown && g_popDir != -1 && g_popKind == POP_NEXT) {   // keep the old background for the crossfade
-        delete g_nextBgOld; g_nextBgOld = g_glowFull; g_glowFull = nullptr; g_nextBgOldHad = g_glowIsCover; g_nextBgT0 = GetTickCount();
+    if (g_popShown && g_popDir != -1 && g_popKind == POP_NEXT) {   // keep what's on screen now as the crossfade's start
+        // skipping fast, the last crossfade may be only part-way: the start is then that mix of the two, so it never jumps
+        float k = NextBgFading() ? (GetTickCount() - g_nextBgT0) / (float)NEXT_BG_MS : 1.f; k = k * k * (3 - 2 * k);
+        Gdiplus::Bitmap* cur = g_glowIsCover ? g_glowFull : nullptr;
+        Gdiplus::Bitmap* start = nullptr;
+        if (k < 1 && g_nextBgOld && g_nextBgOldHad && cur && cur->GetWidth() == g_nextBgOld->GetWidth() && cur->GetHeight() == g_nextBgOld->GetHeight()) {
+            UINT w = cur->GetWidth(), h = cur->GetHeight(); start = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB);
+            Rect rc(0, 0, (INT)w, (INT)h); BitmapData a, b, o;
+            if (g_nextBgOld->LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &a) == Ok) {
+                if (cur->LockBits(&rc, ImageLockModeRead, PixelFormat32bppPARGB, &b) == Ok) {
+                    if (start->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &o) == Ok) {
+                        for (UINT y = 0; y < h; y++) {
+                            BYTE* pa = (BYTE*)a.Scan0 + y * a.Stride; BYTE* pb = (BYTE*)b.Scan0 + y * b.Stride; BYTE* po = (BYTE*)o.Scan0 + y * o.Stride;
+                            for (UINT x = 0; x < w * 4; x++) po[x] = (BYTE)lroundf(pa[x] * (1 - k) + pb[x] * k);
+                        }
+                        start->UnlockBits(&o);
+                    }
+                    cur->UnlockBits(&b);
+                }
+                g_nextBgOld->UnlockBits(&a);
+            }
+        }
+        if (start) { delete g_nextBgOld; g_nextBgOld = start; g_nextBgOldHad = true; }
+        else if (k < 0.5f && g_nextBgOld) { /* mostly still the older one: keep it */ }
+        else { delete g_nextBgOld; g_nextBgOld = g_glowFull; g_glowFull = nullptr; g_nextBgOldHad = g_glowIsCover; }
+        g_nextBgT0 = GetTickCount();
     }
     delete g_glowFull; delete g_glowRise; g_glowFull = g_glowRise = nullptr;
     const int W = 64, H = 64;
