@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.191"
+#define APP_VERSION L"1.44.192"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1192,7 +1192,9 @@ static DWORD WINAPI RouterProc(LPVOID p) {
     WAVEFORMATEX* wf = nullptr;
     struct Out { IAudioClient* ac = nullptr; IAudioRenderClient* rc = nullptr; UINT32 buf = 0; bool dead = false;
                  std::vector<BYTE> ring; UINT64 rd = 0, wr = 0; UINT32 cap = 0;   // the delay line: a ring allocated once (frames rd..wr are queued)
-                 UINT32 delayFrames = 0; int ti = 0; };
+                 UINT32 delayFrames = 0; int ti = 0;
+                 double frac = 0, errAvg = 0, ratio = 1;   // where between two frames it reads; its smoothed timing error (frames); its playing speed
+                 int fade = 0, fadeLeft = 0; UINT32 owed = 0; INT64 jump = 0; };   // a jump after a dropout: fading out (1) or in (2), silence still to play, frames to skip
     std::vector<Out> outs;
     do {
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en))) break;
@@ -1213,6 +1215,10 @@ static DWORD WINAPI RouterProc(LPVOID p) {
         if (FAILED(cap->GetService(__uuidof(IAudioCaptureClient), (void**)&cc))) break;
         const UINT32 rate = wf->nSamplesPerSec, fb = wf->nBlockAlign;
         const UINT32 preFrames = rate * 40 / 1000, hiFrames = rate * 120 / 1000;
+        const UINT32 nch = wf->nChannels;
+        const bool isF = wf->wBitsPerSample == 32 && nch > 0 && fb == nch * 4 && (wf->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+                         (wf->wFormatTag == WAVE_FORMAT_EXTENSIBLE && ((WAVEFORMATEXTENSIBLE*)wf)->SubFormat.Data1 == 3));   // 32-bit float (Windows' shared format): the speed can be adjusted
+        const UINT32 fadeFrames = rate * 5 / 1000;
         for (int ti = 0; ti < (int)ctx->targets.size(); ti++) {
             auto& t = ctx->targets[ti];
             IMMDevice* d = nullptr;
@@ -1238,7 +1244,8 @@ static DWORD WINAPI RouterProc(LPVOID p) {
         }
         if (outs.empty()) break;
         if (FAILED(cap->Start())) break;
-        const UINT32 driftFrames = rate * 150 / 1000;
+        const double jumpFrames = rate * 0.080, kSpeed = 0.15, maxAdj = 0.002, alpha = 0.0025;   // jump only past 80 ms; a 20 ms error is gone in about 7 s; at most 0.2% faster or slower
+        DWORD lastGot = GetTickCount(), lastLog = GetTickCount();
         while (!ctx->stop) {
             if (tick) WaitForSingleObject(tick, 20); else Sleep(4);
             UINT32 pk = 0; HRESULT hr; bool got = false;
@@ -1262,25 +1269,69 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 cc->ReleaseBuffer(fr);
             }
             if (FAILED(hr)) { KLog(L"MIX", L"the capture stopped: 0x%08lX", (unsigned long)hr); break; }
-            // 2) render: feed each output from its delay line
+            DWORD nowT = GetTickCount();
+            bool resumed = got && nowT - lastGot > 100;   // sound again after a quiet spell (nothing was recorded): each speaker gets its delay back in silence first
+            bool flowing = got || nowT - lastGot <= 100;
+            if (got) lastGot = nowT;
+            bool cal = ctx->calOnly != -1;   // Auto sync measuring: plain speed, no corrections
+            bool logNow = nowT - lastLog >= 30000; if (logNow) lastLog = nowT;
+            // 2) render: feed each output from its delay line, at a very slightly adjusted speed so it stays in line
             for (auto& o : outs) {
                 if (o.dead) continue;
                 UINT32 pad = 0;
                 { HRESULT hp = o.ac->GetCurrentPadding(&pad); if (FAILED(hp)) { KLog(L"MIX", L"speaker %d went away: 0x%08lX", o.ti, (unsigned long)hp); o.dead = true; continue; } }
                 UINT32 queued = (UINT32)(o.wr - o.rd);
-                if (queued > o.delayFrames + driftFrames) {   // this device runs slow: drop the oldest audio to stay in sync
-                    o.rd += queued - o.delayFrames - preFrames;
-                    queued = (UINT32)(o.wr - o.rd);
+                const double target = (double)o.delayFrames + preFrames;   // what's waiting for it in total: its delay plus the usual cushion in its buffer
+                double err = (double)queued - o.frac + o.owed + pad - target;
+                if (resumed) { if (err < 0) o.owed += (UINT32)(-err); o.errAvg = 0; err = 0; }
+                if (cal) { o.ratio = 1; o.errAvg = 0; }
+                else if (flowing && !o.fade) {
+                    o.errAvg += (err - o.errAvg) * alpha;   // the buffer fill jumps around from one wake-up to the next: about 2 s of smoothing
+                    if (fabs(o.errAvg) > jumpFrames) {   // far out (a dropout, a reconnect): a quick jump, faded so there's no click
+                        o.jump = (INT64)llround(o.errAvg); o.errAvg = 0; o.ratio = 1;
+                        KLog(L"MIX", L"speaker %d was %d ms out: jumped back in line", o.ti, (int)(o.jump * 1000 / (INT64)rate));
+                        if (isF) { o.fade = 1; o.fadeLeft = (int)fadeFrames; }
+                        else { if (o.jump > 0) o.rd += std::min<UINT64>((UINT64)o.jump, queued); else o.owed += (UINT32)(-o.jump); o.jump = 0; o.frac = 0; }
+                    } else if (isF) o.ratio = 1 + std::max(-maxAdj, std::min(maxAdj, kSpeed * o.errAvg / rate));
                 }
+                if (logNow && (g_diagLog || g_logArg)) KLog(L"MIX", L"speaker %d: speed %.5f, %.1f ms out", o.ti, o.ratio, o.errAvg * 1000 / rate);
                 UINT32 room = pad < hiFrames ? std::min(o.buf - pad, hiFrames - pad) : 0;
-                UINT32 n = std::min(room, queued);
+                bool hush = CopyMuted(ctx->targets[o.ti].id);
+                if (room && o.owed && !o.fade) {   // silence it owes (its delay after a quiet spell, or a speaker that ran ahead)
+                    UINT32 k = std::min(room, o.owed); BYTE* dst = nullptr;
+                    if (SUCCEEDED(o.rc->GetBuffer(k, &dst))) { o.rc->ReleaseBuffer(k, AUDCLNT_BUFFERFLAGS_SILENT); o.owed -= k; room -= k; if (!o.owed && isF && o.jump == 0 && o.fadeLeft == 0) { o.fade = 2; o.fadeLeft = (int)fadeFrames; } }
+                }
+                UINT32 n = 0;
+                if (isF) { double avail = (double)queued - o.frac; double r = o.ratio; n = avail > 1 ? std::min<UINT32>(room, (UINT32)((avail - 1) / r) + 1) : 0; if (o.owed && !o.fade) n = 0; if (o.fade == 1) n = std::min<UINT32>(n, (UINT32)std::max(0, o.fadeLeft)); }   // fading out: only the fade, then the jump
+                else n = o.owed ? 0 : std::min(room, queued);
                 if (n) {   // (muted in Knob: the same timing, but silence)
-                    BYTE* dst = nullptr; bool hush = CopyMuted(ctx->targets[o.ti].id);
+                    BYTE* dst = nullptr;
                     if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) {
-                        if (!hush) for (UINT32 done = 0; done < n;) { UINT32 at = (UINT32)((o.rd + done) % o.cap), k = std::min(n - done, o.cap - at); memcpy(dst + (size_t)done * fb, &o.ring[(size_t)at * fb], (size_t)k * fb); done += k; }
-                        o.rc->ReleaseBuffer(n, hush ? AUDCLNT_BUFFERFLAGS_SILENT : 0); o.rd += n;
+                        if (!isF) {
+                            if (!hush) for (UINT32 done = 0; done < n;) { UINT32 at = (UINT32)((o.rd + done) % o.cap), k = std::min(n - done, o.cap - at); memcpy(dst + (size_t)done * fb, &o.ring[(size_t)at * fb], (size_t)k * fb); done += k; }
+                            o.rd += n;
+                        } else {   // read between frames at the adjusted speed: a straight line between neighbouring samples
+                            float* out = (float*)dst; double pos = o.frac, r = o.ratio;
+                            for (UINT32 i = 0; i < n; i++, pos += r) {
+                                UINT64 i0 = (UINT64)pos; float t = (float)(pos - (double)i0);
+                                const float* a = (const float*)&o.ring[(size_t)((o.rd + i0) % o.cap) * fb];
+                                const float* b = (const float*)&o.ring[(size_t)((o.rd + i0 + 1) % o.cap) * fb];
+                                float g = 1;
+                                if (o.fade == 1) { g = std::max(0, o.fadeLeft) / (float)fadeFrames; if (o.fadeLeft > 0) o.fadeLeft--; }
+                                else if (o.fade == 2) { g = 1 - std::max(0, o.fadeLeft) / (float)fadeFrames; if (o.fadeLeft > 0) o.fadeLeft--; else o.fade = 0; }
+                                for (UINT32 c = 0; c < nch; c++) out[i * nch + c] = hush ? 0.f : (a[c] + (b[c] - a[c]) * t) * g;
+                            }
+                            UINT64 adv = (UINT64)pos; o.rd += adv; o.frac = pos - (double)adv;
+                            if (o.fade == 1 && o.fadeLeft <= 0) {   // faded out: make the jump, then fade back in
+                                UINT32 q2 = (UINT32)(o.wr - o.rd);
+                                if (o.jump > 0) o.rd += std::min<UINT64>((UINT64)o.jump, q2); else o.owed += (UINT32)(-o.jump);
+                                o.jump = 0; o.frac = 0;
+                                if (!o.owed) { o.fade = 2; o.fadeLeft = (int)fadeFrames; } else o.fade = 0;   // with silence owed, the fade in comes after it
+                            }
+                        }
+                        o.rc->ReleaseBuffer(n, hush ? AUDCLNT_BUFFERFLAGS_SILENT : 0);
                     }
-                } else if (!got && queued == 0 && pad < preFrames / 2) {   // idle: keep a small silent cushion
+                } else if (!got && queued == 0 && !o.owed && pad < preFrames / 2) {   // idle: keep a small silent cushion
                     UINT32 nfr = std::min(preFrames - pad, o.buf - pad);
                     BYTE* dst = nullptr;
                     if (nfr && SUCCEEDED(o.rc->GetBuffer(nfr, &dst))) o.rc->ReleaseBuffer(nfr, AUDCLNT_BUFFERFLAGS_SILENT);
