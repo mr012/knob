@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.177"
+#define APP_VERSION L"1.44.178"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5860,6 +5860,7 @@ static LONGLONG g_popLockQ0 = 0; static bool g_tbp = false;   // lock animation 
 static float QpcSince(LONGLONG q0) { LARGE_INTEGER f, n; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&n); return (float)((double)(n.QuadPart - q0) / (double)f.QuadPart); }
 static bool g_insertOn = false;          // Insert / overwrite: no light for it, so Knob keeps count
 static std::wstring g_popDevName; static int g_popDevIcon = 0, g_popDevBatt = -1; static bool g_popDevWarn = false;   // the speaker card: what it shows (warn: the low-battery card)
+static bool g_lvlSwap = false;   // the next show is volume <-> brightness on a card that's up
 static float g_lvlShown = 0;   // the bar as drawn: it glides to g_popLvlPct
 static RectF g_lvlBar; static bool g_lvlDrag = false, g_lvlHot = false;   // the bar can be clicked or dragged
 static bool g_popLvlBri = false, g_popLvlMute = false; static int g_popLvlPct = 0; static std::wstring g_popLvlName;   // the level card: brightness or volume, the level, muted; which screen (only when there are several)
@@ -7269,7 +7270,8 @@ static void PopShow(int kind) {
         w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
     }
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
-    if (wasShown && g_fXfOn && g_fXfMs > 0 && !(sameKind && kind != POP_DEV) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
+    bool lvlSwap = g_lvlSwap && sameKind && kind == POP_LVL; g_lvlSwap = false;
+    if (wasShown && g_fXfOn && g_fXfMs > 0 && (!(sameKind && kind != POP_DEV) || lvlSwap) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
         // something else takes the card's place: keep its current picture to fade out (a toggle or the media flyout updating itself doesn't)
         delete g_popOld; g_popOld = new Gdiplus::Bitmap(g_cvPop.w, g_cvPop.h, PixelFormat32bppPARGB);
         BitmapData bd; Rect rc(0, 0, g_cvPop.w, g_cvPop.h);
@@ -7320,9 +7322,10 @@ static void OsdEnsure();
 static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {   // the level card: refreshed in place while it's up
     OsdEnsure();
     if (!g_osdReplace) return;   // the switch in Settings: Knob's volume and brightness cards are off
-    bool up = LevelCardUp() && g_popLvlBri == bri;
+    bool cardUp = LevelCardUp(), up = cardUp && g_popLvlBri == bri;
+    g_lvlSwap = cardUp && !up && !g_vcOn;   // volume <-> brightness on a card that's up: a crossfade, like the other small cards, not a new entrance
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
-    LevelGlide(up);
+    LevelGlide(cardUp);
     if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { LevelBesideShow(); return; }   // the media flyout is up: it stays, the card goes with it
     if (up && g_popShown && g_popKind == POP_LVL && g_popDir != -1) { PopArm(); PopRedraw(); return; }   // already up: just the new level and a fresh stay time, no full re-show (a held key sends 30 a second)
     PopShow(POP_LVL);
