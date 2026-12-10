@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.192"
+#define APP_VERSION L"1.44.193"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1113,6 +1113,24 @@ static SRWLOCK g_copyMuteLock = SRWLOCK_INIT; static std::set<std::wstring> g_co
 static bool CopyMuted(const std::wstring& id) { AcquireSRWLockShared(&g_copyMuteLock); bool m = g_copyMute.count(id) > 0; ReleaseSRWLockShared(&g_copyMuteLock); return m; }
 static void CopyMuteSet(const std::wstring& id, bool m) { AcquireSRWLockExclusive(&g_copyMuteLock); if (m) g_copyMute.insert(id); else g_copyMute.erase(id); ReleaseSRWLockExclusive(&g_copyMuteLock); }
 static void CopyMuteClear() { AcquireSRWLockExclusive(&g_copyMuteLock); g_copyMute.clear(); ReleaseSRWLockExclusive(&g_copyMuteLock); }
+// What Settings › Sound says under a copy speaker: it keeps cutting out, or it came back after dropping out (written by the copy threads)
+static SRWLOCK g_copyWarnLock = SRWLOCK_INIT; static std::map<std::wstring, std::pair<DWORD, DWORD>> g_copyWarn;   // id -> (last cutting out, reconnected)
+static void CopyWarnSet(const std::wstring& id, bool reconnected) {
+    AcquireSRWLockExclusive(&g_copyWarnLock); auto& w = g_copyWarn[id]; (reconnected ? w.second : w.first) = GetTickCount(); ReleaseSRWLockExclusive(&g_copyWarnLock);
+    if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
+}
+static std::wstring CopyWarnText(const std::wstring& id) {
+    std::wstring t; DWORD now = GetTickCount();
+    AcquireSRWLockShared(&g_copyWarnLock);
+    auto it = g_copyWarn.find(id);
+    if (it != g_copyWarn.end()) {
+        if (it->second.first && now - it->second.first < 120000) t = L"Keeps cutting out: try fewer Bluetooth speakers, or Wi-Fi on 5 GHz.";
+        else if (it->second.second && now - it->second.second < 600000) t = L"Reconnected: run Auto sync again if it sounds off.";
+    }
+    ReleaseSRWLockShared(&g_copyWarnLock);
+    return t;
+}
+static void CopyWarnClear() { AcquireSRWLockExclusive(&g_copyWarnLock); g_copyWarn.clear(); ReleaseSRWLockExclusive(&g_copyWarnLock); }
 struct RouterCtx { std::wstring src; DWORD pid = 0; std::vector<RouterTarget> targets; volatile LONG stop = 0; HANDLE thread = nullptr;
                    volatile LONG calOnly = -1; bool mic = false; };   // auto sync: -1 normal, -2 all copies silent, k = only target k plays; mic: src is a microphone
 static RouterCtx* g_router;
@@ -1194,7 +1212,8 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                  std::vector<BYTE> ring; UINT64 rd = 0, wr = 0; UINT32 cap = 0;   // the delay line: a ring allocated once (frames rd..wr are queued)
                  UINT32 delayFrames = 0; int ti = 0;
                  double frac = 0, errAvg = 0, ratio = 1;   // where between two frames it reads; its smoothed timing error (frames); its playing speed
-                 int fade = 0, fadeLeft = 0; UINT32 owed = 0; INT64 jump = 0; };   // a jump after a dropout: fading out (1) or in (2), silence still to play, frames to skip
+                 int fade = 0, fadeLeft = 0; UINT32 owed = 0; INT64 jump = 0;
+                 DWORD deadT = 0, triedT = 0; UINT32 lastPad = 1; DWORD cuts[5] = {}; int cutI = 0; };   // dropped out: since when, last try to reopen; cutting out: its last five times   // a jump after a dropout: fading out (1) or in (2), silence still to play, frames to skip
     std::vector<Out> outs;
     do {
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en))) break;
@@ -1219,28 +1238,33 @@ static DWORD WINAPI RouterProc(LPVOID p) {
         const bool isF = wf->wBitsPerSample == 32 && nch > 0 && fb == nch * 4 && (wf->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
                          (wf->wFormatTag == WAVE_FORMAT_EXTENSIBLE && ((WAVEFORMATEXTENSIBLE*)wf)->SubFormat.Data1 == 3));   // 32-bit float (Windows' shared format): the speed can be adjusted
         const UINT32 fadeFrames = rate * 5 / 1000;
-        for (int ti = 0; ti < (int)ctx->targets.size(); ti++) {
-            auto& t = ctx->targets[ti];
+        auto openOut = [&](Out& o, bool quiet) -> bool {   // open its speaker and start it with a small silent cushion
             IMMDevice* d = nullptr;
-            if (FAILED(en->GetDevice(t.id.c_str(), &d))) continue;
+            if (FAILED(en->GetDevice(ctx->targets[o.ti].id.c_str(), &d))) return false;
+            HRESULT hra = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&o.ac), hri = E_FAIL;
+            if (SUCCEEDED(hra)) hri = o.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, wf, nullptr);
+            if ((FAILED(hra) || FAILED(hri)) && !quiet) KLog(L"MIX", L"speaker %d wouldn't open: activate 0x%08lX, initialise 0x%08lX", o.ti, (unsigned long)hra, (unsigned long)hri);
+            bool ok = SUCCEEDED(hra) && SUCCEEDED(hri) && SUCCEEDED(o.ac->GetBufferSize(&o.buf)) && SUCCEEDED(o.ac->GetService(__uuidof(IAudioRenderClient), (void**)&o.rc));
+            if (ok) {
+                BYTE* dst = nullptr; UINT32 pre = std::min(preFrames, o.buf);
+                if (SUCCEEDED(o.rc->GetBuffer(pre, &dst))) o.rc->ReleaseBuffer(pre, AUDCLNT_BUFFERFLAGS_SILENT);
+                o.ac->Start();
+            } else { if (o.rc) o.rc->Release(); if (o.ac) o.ac->Release(); o.rc = nullptr; o.ac = nullptr; }
+            d->Release();
+            return ok;
+        };
+        auto dropOut = [&](Out& o, HRESULT why) {   // it went away (a Bluetooth hiccup, switched off): let go, and try again about once a second for 30 s
+            KLog(L"MIX", L"speaker %d went away: 0x%08lX, trying to bring it back", o.ti, (unsigned long)why);
+            if (o.ac) o.ac->Stop(); if (o.rc) o.rc->Release(); if (o.ac) o.ac->Release(); o.rc = nullptr; o.ac = nullptr;
+            o.dead = true; o.deadT = o.triedT = GetTickCount();
+        };
+        for (int ti = 0; ti < (int)ctx->targets.size(); ti++) {
             Out o; o.ti = ti;
-            o.delayFrames = (UINT32)((UINT64)rate * std::max(0, std::min(2000, t.delayMs)) / 1000);
+            o.delayFrames = (UINT32)((UINT64)rate * std::max(0, std::min(2000, ctx->targets[ti].delayMs)) / 1000);
             o.cap = o.delayFrames + rate;   // its delay plus a second of audio; nothing is allocated or moved while it plays
             o.ring.assign((size_t)o.cap * fb, 0);
             o.wr = o.delayFrames;   // start the delay line full of silence
-            HRESULT hra = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&o.ac), hri = E_FAIL;
-            if (SUCCEEDED(hra)) hri = o.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 2000000, 0, wf, nullptr);
-            if (FAILED(hra) || FAILED(hri)) KLog(L"MIX", L"speaker %d wouldn't open: activate 0x%08lX, initialise 0x%08lX", ti, (unsigned long)hra, (unsigned long)hri);
-            if (SUCCEEDED(hra) && SUCCEEDED(hri) &&
-                SUCCEEDED(o.ac->GetBufferSize(&o.buf)) &&
-                SUCCEEDED(o.ac->GetService(__uuidof(IAudioRenderClient), (void**)&o.rc))) {
-                BYTE* dst = nullptr;
-                UINT32 pre = std::min(preFrames, o.buf);
-                if (SUCCEEDED(o.rc->GetBuffer(pre, &dst))) o.rc->ReleaseBuffer(pre, AUDCLNT_BUFFERFLAGS_SILENT);
-                o.ac->Start();
-                outs.push_back(std::move(o));
-            } else { if (o.rc) o.rc->Release(); if (o.ac) o.ac->Release(); }
-            d->Release();
+            if (openOut(o, false)) outs.push_back(std::move(o));
         }
         if (outs.empty()) break;
         if (FAILED(cap->Start())) break;
@@ -1277,9 +1301,23 @@ static DWORD WINAPI RouterProc(LPVOID p) {
             bool logNow = nowT - lastLog >= 30000; if (logNow) lastLog = nowT;
             // 2) render: feed each output from its delay line, at a very slightly adjusted speed so it stays in line
             for (auto& o : outs) {
-                if (o.dead) continue;
+                if (o.dead) {
+                    if (nowT - o.deadT > 30000 || nowT - o.triedT < 1000) continue;   // given up after 30 s; otherwise once a second
+                    o.triedT = nowT;
+                    if (!openOut(o, true)) continue;
+                    o.dead = false; o.rd = o.wr; o.frac = 0; o.owed = o.delayFrames; o.errAvg = 0; o.ratio = 1; o.fade = 0; o.jump = 0; o.lastPad = 1;   // back: its delay in silence first, then in line
+                    KLog(L"MIX", L"speaker %d is back after %lu ms", o.ti, nowT - o.deadT);
+                    CopyWarnSet(ctx->targets[o.ti].id, true);
+                    continue;
+                }
                 UINT32 pad = 0;
-                { HRESULT hp = o.ac->GetCurrentPadding(&pad); if (FAILED(hp)) { KLog(L"MIX", L"speaker %d went away: 0x%08lX", o.ti, (unsigned long)hp); o.dead = true; continue; } }
+                { HRESULT hp = o.ac->GetCurrentPadding(&pad); if (FAILED(hp)) { dropOut(o, hp); continue; } }
+                if (flowing && pad == 0 && o.lastPad > 0 && !o.owed && !cal) {   // its buffer ran empty while sound plays: it cut out
+                    o.cuts[o.cutI] = nowT; o.cutI = (o.cutI + 1) % 5;
+                    if (g_diagLog || g_logArg) KLog(L"MIX", L"speaker %d ran empty", o.ti);
+                    if (o.cuts[o.cutI] && nowT - o.cuts[o.cutI] < 60000) CopyWarnSet(ctx->targets[o.ti].id, false);   // five times in a minute
+                }
+                o.lastPad = pad;
                 UINT32 queued = (UINT32)(o.wr - o.rd);
                 const double target = (double)o.delayFrames + preFrames;   // what's waiting for it in total: its delay plus the usual cushion in its buffer
                 double err = (double)queued - o.frac + o.owed + pad - target;
@@ -1305,8 +1343,9 @@ static DWORD WINAPI RouterProc(LPVOID p) {
                 if (isF) { double avail = (double)queued - o.frac; double r = o.ratio; n = avail > 1 ? std::min<UINT32>(room, (UINT32)((avail - 1) / r) + 1) : 0; if (o.owed && !o.fade) n = 0; if (o.fade == 1) n = std::min<UINT32>(n, (UINT32)std::max(0, o.fadeLeft)); }   // fading out: only the fade, then the jump
                 else n = o.owed ? 0 : std::min(room, queued);
                 if (n) {   // (muted in Knob: the same timing, but silence)
-                    BYTE* dst = nullptr;
-                    if (SUCCEEDED(o.rc->GetBuffer(n, &dst))) {
+                    BYTE* dst = nullptr; HRESULT hb = o.rc->GetBuffer(n, &dst);
+                    if (FAILED(hb)) { dropOut(o, hb); continue; }
+                    {
                         if (!isF) {
                             if (!hush) for (UINT32 done = 0; done < n;) { UINT32 at = (UINT32)((o.rd + done) % o.cap), k = std::min(n - done, o.cap - at); memcpy(dst + (size_t)done * fb, &o.ring[(size_t)at * fb], (size_t)k * fb); done += k; }
                             o.rd += n;
@@ -2770,6 +2809,7 @@ static void Layout() {
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
             if (OutHasApps(i)) { g_els.back().r.Height += S(APPLINE); y += S(APPLINE); }   // a line of app icons under the name
+            if (OutOpen(i) > 0.5f) { std::wstring wt = CopyWarnText(g_out[i].id); if (!wt.empty()) { g_els.push_back({E_NOTE, -1, RectF(x + S(52), y + S(2), w - S(60), S(18)), wt}); y += S(22); } }   // a copy speaker that keeps cutting out, or came back: one line under it
             { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
         h3(L"INPUT");
@@ -10949,6 +10989,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_ROUTERSFREE: RoutersFree((int)wp); return 0;   // old copies of the sound are gone: the new ones start
     case WM_APP_CALDONE: {
         CalResult* r = (CalResult*)lp;
+        CopyWarnClear();   // measured again: the "run Auto sync again" lines go
         InterlockedExchange(&g_calibrating, 0);
         if (r && r->status == L"Stopped") { g_calShow = false; g_calStatus.clear(); delete r; r = nullptr; g_calPass = 0; g_calRefineRun = false; }
         if (r) {
