@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.178"
+#define APP_VERSION L"1.44.179"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5845,6 +5845,7 @@ enum { POP_MEDIA, POP_NEXT, POP_LOCK, POP_DEV, POP_LVL };   // POP_DEV: a speake
 extern const char* g_crumb;
 static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc);
 static void DrawLevelCard(Graphics& g, float W, float H);
+static void DrawSmallCard(Graphics& g, int kind, float W, float H, Color bg);
 static DWORD g_popVolT0 = 0;   // the media flyout was opened by a volume change just now: it shows the volume too
 static HWND g_pop = nullptr;
 static int g_popKind = -1, g_popW = 0, g_popH = 0, g_popDir = 0;   // g_popDir 1 arriving, -1 leaving, 0 resting
@@ -6689,71 +6690,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     cover_photo_next ? Color(255, 255, 255, 255) : Color(0, 0, 0, 0), cover_photo_next ? Color(191, 255, 255, 255) : Color(0, 0, 0, 0));
         } else if (g_popKind == POP_LVL) {   // the volume or brightness card
             DrawLevelCard(g, W, H);
-        } else if (g_popKind == POP_DEV) {   // a speaker card: its icon, its name, its battery when it reports one
-            DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
-            float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
-            Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-            std::wstring pt = g_popDevBatt >= 0 ? std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%") : L"";
-            float bw = pt.empty() ? 0.f : S(10) + S(17) + S(5) + TextW(g, pt.c_str(), &fSm);
-            float nw = std::min(tw - bw, TextW(g, g_popDevName.c_str(), &fLock) + S(2));
-            float x0 = tx + (tw - nw - bw) / 2;
-            { StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t1);
-              g.DrawString(g_popDevName.c_str(), -1, &fLock, RectF(x0, (H - S(20)) / 2, nw, S(20)), &sf, &b); }
-            if (!pt.empty()) {   // the panel's battery: outline, tip, fill by the percent; red at 15% or lower
-                Color bc = g_popDevBatt <= 15 || g_popDevWarn ? Color(255, 226, 74, 63) : T.t2;
-                float bx0 = x0 + nw + S(10), bh = S(8), by0 = H / 2 - bh / 2, bwid = S(15);
-                Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bwid, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
-                SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bwid + S(1), H / 2 - S(1.8f), S(1.5f), S(3.6f));
-                float fw = std::max(S(1.5f), (bwid - S(3.2f)) * g_popDevBatt / 100.f); FillRound(g, bc, RectF(bx0 + S(1.6f), by0 + S(1.6f), fw, bh - S(3.2f)), S(1));
-                Text(g, pt.c_str(), &fSm, bc, RectF(bx0 + S(17) + S(5), H / 2 - S(9), S(90), S(18)));
-            }
-        } else if (g_popKind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
-            float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
-            bool still = g_fAnimMs == 0;
-            auto easeOut = [](float x) { x = std::max(0.f, std::min(1.f, x)); return 1 - powf(1 - x, 3); };
-            float ks = still ? 1 : easeOut(t / (0.2f * sp)), kt = still ? 1 : easeOut(t / (0.16f * sp)), kb = still ? 1 : easeOut(t / (0.2f * sp));
-            bool on = g_popLockOn;
-            if (g_popLockKey == 4) {   // the mic, 20 x 22 units: a slash draws across it when it turns off and pulls back when it turns on
-                float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
-                FillRound(g, T.t1, RectF(lx + 6.5f * u, ly + 1 * u, 7 * u, 12 * u), 3.5f * u);
-                Pen mp(T.t1, S(1.8f)); mp.SetStartCap(LineCapRound); mp.SetEndCap(LineCapRound);
-                g.DrawArc(&mp, lx + 3 * u, ly + 3.5f * u, 14 * u, 13 * u, 0, 180);
-                g.DrawLine(&mp, lx + 10 * u, ly + 16.5f * u, lx + 10 * u, ly + 20.5f * u);
-                g.DrawLine(&mp, lx + 6.5f * u, ly + 20.5f * u, lx + 13.5f * u, ly + 20.5f * u);
-                float sl = on ? 1 - ks : ks;   // how much of the slash is drawn
-                if (sl > 0.01f) {
-                    PointF a(lx + 2.5f * u, ly + 1.5f * u), b(lx + 2.5f * u + 15 * u * sl, ly + 1.5f * u + 19 * u * sl);
-                    Pen gap(T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), S(4.6f)); gap.SetStartCap(LineCapRound); gap.SetEndCap(LineCapRound);
-                    g.DrawLine(&gap, a, b); g.DrawLine(&mp, a, b);
-                }
-            } else {   // the lock, 20 x 22 units
-                float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
-                float openA = on ? 25 * (1 - ks) : 25 * ks;   // degrees the shackle is turned open
-                GraphicsState st = g.Save();
-                Matrix mx; mx.Translate(lx + 14 * u, ly + 10 * u); mx.Rotate(openA); mx.Translate(-14 * u, -10 * u + (openA > 0.5f ? -u * openA / 25 : 0)); g.MultiplyTransform(&mx);
-                Pen sp(T.t1, S(1.8f)); sp.SetStartCap(LineCapRound); sp.SetEndCap(LineCapRound);
-                GraphicsPath sh; sh.AddLine(6 * u, 10 * u, 6 * u, 7 * u); sh.AddArc(6 * u, 3 * u, 8 * u, 8 * u, 180, 180); sh.AddLine(14 * u, 7 * u, 14 * u, 10 * u);
-                g.DrawPath(&sp, &sh);
-                g.Restore(st);
-                FillRound(g, T.t1, RectF(lx + 3.5f * u, ly + 10 * u, 13 * u, 10 * u), 2.6f * u);
-                SolidBrush hole(T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
-                g.FillEllipse(&hole, lx + 8.6f * u, ly + 13.6f * u, 2.8f * u, 2.8f * u);
-            }
-            int k = std::max(0, std::min(4, g_popLockKey));
-            const wchar_t* now = on ? LOCK_TXT[k][1] : LOCK_TXT[k][2], *was = on ? LOCK_TXT[k][2] : LOCK_TXT[k][1];
-            float tx = S(14) + S(20) + S(11), tw = W - tx - S(18), ty = (H - S(24)) / 2;
-            auto word = [&](const wchar_t* s, float alpha, float dy) {
-                if (alpha <= 0.01f) return;
-                StringFormat sf; sf.SetAlignment(StringAlignmentCenter); SolidBrush b(WithAlpha(T.t1, (int)(T.t1.GetA() * alpha)));
-                g.DrawString(s, -1, &fLock, RectF(tx, ty + dy - S(1), tw, S(20)), &sf, &b);
-            };
-            word(was, 1 - std::min(1.f, kt * 2), 0); word(now, std::max(0.f, kt * 2 - 1), 0);   // the old words fade out, then the new ones fade in; nothing moves
-            float bw0 = on ? S(36) : S(60), bw1 = on ? S(60) : S(36), bwv = bw0 + (bw1 - bw0) * kb;
-            Color off = WithAlpha(T.t3, T.t3.GetA() / 2), onc = T.accent;
-            Color from = on ? off : onc, to = on ? onc : off;
-            auto lerp = [&](int a2, int b2) { return (BYTE)(a2 + (b2 - a2) * kb); };
-            Color bc(lerp(from.GetA(), to.GetA()), lerp(from.GetR(), to.GetR()), lerp(from.GetG(), to.GetG()), lerp(from.GetB(), to.GetB()));
-            FillRound(g, bc, RectF(tx + (tw - bwv) / 2, ty + S(21), bwv, S(3)), S(1.5f));
+        } else if (g_popKind == POP_DEV || g_popKind == POP_LOCK) {   // a speaker card, or the lock keys
+            DrawSmallCard(g, g_popKind, W, H, T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243));
         }
         g.ResetClip();
     }
@@ -6946,6 +6884,75 @@ static void LevelIcon(Graphics& g, bool bri, bool mute, float f, float size, Col
 static DWORD g_lvlEnterT0 = 0;
 static const int LVL_ENTER_MS = 420;
 static bool LevelEntering() { return g_lvlEnterT0 && (int)(GetTickCount() - g_lvlEnterT0) < LVL_ENTER_MS; }
+static void DrawSmallCard(Graphics& g, int kind, float W, float H, Color bg) {   // the speaker card or the lock keys, on the flyout or beside the media flyout; bg: what it sits on
+    Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
+    if (kind == POP_DEV) {   // a speaker card: its icon, its name, its battery when it reports one
+        DrawDevIcon(g, g_popDevIcon, S(14) + S(10), H / 2, T.t1, 20);
+        float tx = S(14) + S(20) + S(11), tw = W - tx - S(18);
+        Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+        std::wstring pt = g_popDevBatt >= 0 ? std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%") : L"";
+        float bw = pt.empty() ? 0.f : S(10) + S(17) + S(5) + TextW(g, pt.c_str(), &fSm);
+        float nw = std::min(tw - bw, TextW(g, g_popDevName.c_str(), &fLock) + S(2));
+        float x0 = tx + (tw - nw - bw) / 2;
+        { StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t1);
+          g.DrawString(g_popDevName.c_str(), -1, &fLock, RectF(x0, (H - S(20)) / 2, nw, S(20)), &sf, &b); }
+        if (!pt.empty()) {   // the panel's battery: outline, tip, fill by the percent; red at 15% or lower
+            Color bc = g_popDevBatt <= 15 || g_popDevWarn ? Color(255, 226, 74, 63) : T.t2;
+            float bx0 = x0 + nw + S(10), bh = S(8), by0 = H / 2 - bh / 2, bwid = S(15);
+            Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bwid, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
+            SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bwid + S(1), H / 2 - S(1.8f), S(1.5f), S(3.6f));
+            float fw = std::max(S(1.5f), (bwid - S(3.2f)) * g_popDevBatt / 100.f); FillRound(g, bc, RectF(bx0 + S(1.6f), by0 + S(1.6f), fw, bh - S(3.2f)), S(1));
+            Text(g, pt.c_str(), &fSm, bc, RectF(bx0 + S(17) + S(5), H / 2 - S(9), S(90), S(18)));
+        }
+    } else if (kind == POP_LOCK) {   // lock keys: the lock closes or opens, the words change, the bar grows or shrinks
+        float sp = std::max(0.4f, std::min(1.f, g_fAnimMs / 500.f)), t = QpcSince(g_popLockQ0);   // sp: follows the Animation time; the clock is high resolution so frames stay even
+        bool still = g_fAnimMs == 0;
+        auto easeOut = [](float x) { x = std::max(0.f, std::min(1.f, x)); return 1 - powf(1 - x, 3); };
+        float ks = still ? 1 : easeOut(t / (0.2f * sp)), kt = still ? 1 : easeOut(t / (0.16f * sp)), kb = still ? 1 : easeOut(t / (0.2f * sp));
+        bool on = g_popLockOn;
+        if (g_popLockKey == 4) {   // the mic, 20 x 22 units: a slash draws across it when it turns off and pulls back when it turns on
+            float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
+            FillRound(g, T.t1, RectF(lx + 6.5f * u, ly + 1 * u, 7 * u, 12 * u), 3.5f * u);
+            Pen mp(T.t1, S(1.8f)); mp.SetStartCap(LineCapRound); mp.SetEndCap(LineCapRound);
+            g.DrawArc(&mp, lx + 3 * u, ly + 3.5f * u, 14 * u, 13 * u, 0, 180);
+            g.DrawLine(&mp, lx + 10 * u, ly + 16.5f * u, lx + 10 * u, ly + 20.5f * u);
+            g.DrawLine(&mp, lx + 6.5f * u, ly + 20.5f * u, lx + 13.5f * u, ly + 20.5f * u);
+            float sl = on ? 1 - ks : ks;   // how much of the slash is drawn
+            if (sl > 0.01f) {
+                PointF a(lx + 2.5f * u, ly + 1.5f * u), b(lx + 2.5f * u + 15 * u * sl, ly + 1.5f * u + 19 * u * sl);
+                Pen gap(bg, S(4.6f)); gap.SetStartCap(LineCapRound); gap.SetEndCap(LineCapRound);
+                g.DrawLine(&gap, a, b); g.DrawLine(&mp, a, b);
+            }
+        } else {   // the lock, 20 x 22 units
+            float u = S(1), lx = S(14), ly = (H - S(22)) / 2;
+            float openA = on ? 25 * (1 - ks) : 25 * ks;   // degrees the shackle is turned open
+            GraphicsState st = g.Save();
+            Matrix mx; mx.Translate(lx + 14 * u, ly + 10 * u); mx.Rotate(openA); mx.Translate(-14 * u, -10 * u + (openA > 0.5f ? -u * openA / 25 : 0)); g.MultiplyTransform(&mx);
+            Pen sp(T.t1, S(1.8f)); sp.SetStartCap(LineCapRound); sp.SetEndCap(LineCapRound);
+            GraphicsPath sh; sh.AddLine(6 * u, 10 * u, 6 * u, 7 * u); sh.AddArc(6 * u, 3 * u, 8 * u, 8 * u, 180, 180); sh.AddLine(14 * u, 7 * u, 14 * u, 10 * u);
+            g.DrawPath(&sp, &sh);
+            g.Restore(st);
+            FillRound(g, T.t1, RectF(lx + 3.5f * u, ly + 10 * u, 13 * u, 10 * u), 2.6f * u);
+            SolidBrush hole(bg);
+            g.FillEllipse(&hole, lx + 8.6f * u, ly + 13.6f * u, 2.8f * u, 2.8f * u);
+        }
+        int k = std::max(0, std::min(4, g_popLockKey));
+        const wchar_t* now = on ? LOCK_TXT[k][1] : LOCK_TXT[k][2], *was = on ? LOCK_TXT[k][2] : LOCK_TXT[k][1];
+        float tx = S(14) + S(20) + S(11), tw = W - tx - S(18), ty = (H - S(24)) / 2;
+        auto word = [&](const wchar_t* s, float alpha, float dy) {
+            if (alpha <= 0.01f) return;
+            StringFormat sf; sf.SetAlignment(StringAlignmentCenter); SolidBrush b(WithAlpha(T.t1, (int)(T.t1.GetA() * alpha)));
+            g.DrawString(s, -1, &fLock, RectF(tx, ty + dy - S(1), tw, S(20)), &sf, &b);
+        };
+        word(was, 1 - std::min(1.f, kt * 2), 0); word(now, std::max(0.f, kt * 2 - 1), 0);   // the old words fade out, then the new ones fade in; nothing moves
+        float bw0 = on ? S(36) : S(60), bw1 = on ? S(60) : S(36), bwv = bw0 + (bw1 - bw0) * kb;
+        Color off = WithAlpha(T.t3, T.t3.GetA() / 2), onc = T.accent;
+        Color from = on ? off : onc, to = on ? onc : off;
+        auto lerp = [&](int a2, int b2) { return (BYTE)(a2 + (b2 - a2) * kb); };
+        Color bc(lerp(from.GetA(), to.GetA()), lerp(from.GetR(), to.GetR()), lerp(from.GetG(), to.GetG()), lerp(from.GetB(), to.GetB()));
+        FillRound(g, bc, RectF(tx + (tw - bwv) / 2, ty + S(21), bwv, S(3)), S(1.5f));
+    }
+}
 static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: an icon that follows the level, the bar, and the volume's number
     const float pad = S(16), gap = S(14);
     int el = g_lvlEnterT0 ? (int)(GetTickCount() - g_lvlEnterT0) : LVL_ENTER_MS;
@@ -7044,13 +7051,31 @@ static int LevelCardW() {
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
 // (below it when flyouts sit at the top). Its own small window, so the media flyout stays exactly as it is.
-static HWND g_vc = nullptr; static Canvas g_cvVc;
+static HWND g_vc = nullptr; static Canvas g_cvVc; static int g_vcKind = POP_LVL;   // which small card sits beside the media flyout
 // The card has its own slide and fade, a moment after the media flyout's on the way in and a moment before it on the way out.
 static bool g_vcOn = false; static int g_vcDir = 0; static DWORD g_vcT0 = 0; static float g_vcK = 0;   // up; arriving 1 / leaving -1; when its slide starts; 0..1 of the way in
 static float g_vcLift0 = 0, g_vcLiftTo = 0; static DWORD g_vcLiftT0 = 0;   // the media flyout's rise, gliding when the card comes or goes under a flyout that's already up
 static const int VC_DELAY = 70;   // the small gap between the two
 static int VcDur() { return std::max(0, std::min(400, g_fAnimMs)); }
 static void PopPlace(bool atRest, float k);
+static int LevelCardW();
+static void SmallCardSize(int kind, int& w, int& hh) {   // the speaker card, the lock keys, the volume or brightness card
+    if (kind == POP_LVL) {   // icon, the bar (with the screen's name over it when there are several), the number
+        w = LevelCardW(); hh = (int)S(48);
+    }
+    else if (kind == POP_DEV) {   // the lock-key card's size rules: icon, then the name (and battery) centred
+        Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
+        float tw = std::min(S(260), MeasureW(g_popDevName.c_str(), &fLock)) + (g_popDevBatt >= 0 ? S(10) + S(17) + S(5) + MeasureW((std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%")).c_str(), &fSm) : 0.f);
+        tw = std::max(S(60), tw) + S(4);
+        w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
+    }
+    else {
+        int k = std::max(0, std::min(4, g_popLockKey));
+        Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
+        float tw = std::max(S(60), std::max(MeasureW(LOCK_TXT[k][1], &fLock), MeasureW(LOCK_TXT[k][2], &fLock))) + S(4);
+        w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
+    }
+}
 static void VolCardHide() {   // at once (the media flyout is gone or replaced)
     g_vcOn = false; g_vcDir = 0; g_vcK = 0; g_lvlDrag = g_lvlHot = false; g_vcLift = g_vcLift0 = g_vcLiftTo = 0;
     if (g_vc && IsWindowVisible(g_vc)) ShowWindow(g_vc, SW_HIDE);
@@ -7079,7 +7104,7 @@ static void LevelBesideShow();
 static void VolCardRedraw() { if (g_vcOn) LevelBesideShow(); }
 static LRESULT CALLBACK VcProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {   // the card beside the media flyout: its bar can be clicked or dragged; the mouse on it keeps the flyout up
     float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp);
-    RectF hit(g_lvlBar.X - S(6), g_lvlBar.Y - S(12), g_lvlBar.Width + S(12), g_lvlBar.Height + S(24));
+    RectF hit = g_vcKind == POP_LVL ? RectF(g_lvlBar.X - S(6), g_lvlBar.Y - S(12), g_lvlBar.Width + S(12), g_lvlBar.Height + S(24)) : RectF();   // only the level card has a bar
     switch (msg) {
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_MOUSEMOVE: {
@@ -7104,12 +7129,13 @@ static void VolCardShow() {
     if (!g_osdReplace) return;   // the switch in Settings is off
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
     OsdEnsure();
+    g_vcKind = POP_LVL;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
     LevelNoteChange();
     g_lvlShown = (float)g_popLvlPct;   // the level at once, as Windows moves it
     LevelBesideShow();
 }
-static void LevelBesideShow() {   // the level card (volume or brightness, as set) beside the media flyout
+static void LevelBesideShow() {   // the small card beside the media flyout (volume or brightness, the lock keys, the speaker), as g_vcKind says
     if (!g_pop) return;
     if (!g_vc) {
         static bool reg = false;
@@ -7117,7 +7143,7 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         g_vc = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"KnobVolCard", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
         if (!g_vc) return;
     }
-    int w = LevelCardW(), h = (int)S(48);
+    int w = 0, h = 0; SmallCardSize(g_vcKind, w, h);
     HDC sdc = GetDC(nullptr);
     void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvVc, sdc, w, h, &bits);
     ReleaseDC(nullptr, sdc);
@@ -7129,7 +7155,8 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
         g.SetCompositingMode(CompositingModeSourceOver);
         FillRound(g, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), S(POP_RAD));   // the media flyout's own background
-        DrawLevelCard(g, (float)w, (float)h);
+        if (g_vcKind == POP_LVL) DrawLevelCard(g, (float)w, (float)h);
+        else DrawSmallCard(g, g_vcKind, (float)w, (float)h, T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243));
     }
     if (!g_vcOn || g_vcDir == -1) {   // arriving: a moment after the media flyout when that is arriving too
         DWORD now = GetTickCount(); float d = (float)std::max(1, VcDur());
@@ -7159,7 +7186,7 @@ static void VolCardTick() {
         if (g_popShown && g_popDir == 0) PopPlace(true, 1);
         busy = true;
     }
-    if (g_vcOn && LevelEntering()) { LevelBesideShow(); busy = true; }   // the entrance: drawn again each step
+    if (g_vcOn && ((g_vcKind == POP_LVL && LevelEntering()) || (g_vcKind == POP_LOCK && now - g_popLockT0 < 450))) { LevelBesideShow(); busy = true; }   // the entrance, or the lock turning: drawn again each step
     else if (g_vcOn) VolCardULW();
     if (!busy) KillTimer(g_hwnd, TIMER_VCANIM);
 }
@@ -7238,6 +7265,9 @@ static void PopShow(int kind) {
     }
     bool wasShown = g_popShown && g_popDir != -1, sameKind = wasShown && g_popKind == kind;
     if (wasShown && !sameKind && g_popKind == POP_MEDIA && kind == POP_NEXT) return;   // the media flyout is up: it shows the new song itself
+    if (wasShown && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT) && (kind == POP_LOCK || kind == POP_DEV || kind == POP_LVL)) {
+        g_vcKind = kind; LevelBesideShow(); PopArm(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); return;   // the media flyout or Up next stays as it is; the small card comes in beside it, where the volume card goes
+    }
     if (wasShown && !sameKind && (kind == POP_MEDIA || kind == POP_NEXT || g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) {
         PopEnd(); wasShown = sameKind = false;   // only the small cards (toggles, speaker, volume, brightness) turn into one another; the media flyout and Up next come and go on their own
     }
@@ -7254,21 +7284,7 @@ static void PopShow(int kind) {
     int w = (int)S(kind == POP_MEDIA ? 437 : 380), hh = 0;   // the media flyout is 15% longer than Up next and the lock keys
     if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(56);
-    else if (kind == POP_LVL) {   // icon, the bar (with the screen's name over it when there are several), the number
-        w = LevelCardW(); hh = (int)S(48);
-    }
-    else if (kind == POP_DEV) {   // the lock-key card's size rules: icon, then the name (and battery) centred
-        Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel), fSm(g_famText, S(12), FontStyleRegular, UnitPixel);
-        float tw = std::min(S(260), MeasureW(g_popDevName.c_str(), &fLock)) + (g_popDevBatt >= 0 ? S(10) + S(17) + S(5) + MeasureW((std::to_wstring(g_popDevBatt) + (g_popDevWarn ? L"% battery" : L"%")).c_str(), &fSm) : 0.f);
-        tw = std::max(S(60), tw) + S(4);
-        w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
-    }
-    else {
-        int k = std::max(0, std::min(4, g_popLockKey));
-        Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
-        float tw = std::max(S(60), std::max(MeasureW(LOCK_TXT[k][1], &fLock), MeasureW(LOCK_TXT[k][2], &fLock))) + S(4);
-        w = (int)(S(14) + S(20) + S(11) + tw + S(18)); hh = (int)S(48);
-    }
+    else SmallCardSize(kind, w, hh);   // the small cards: the same size on the flyout and beside the media flyout
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
     bool lvlSwap = g_lvlSwap && sameKind && kind == POP_LVL; g_lvlSwap = false;
     if (wasShown && g_fXfOn && g_fXfMs > 0 && (!(sameKind && kind != POP_DEV) || lvlSwap) && !(kind == POP_MEDIA && g_fLayout == FL_ISLAND) && g_cvPop.bits && g_cvPop.w > 0 && g_cvPop.h > 0) {
@@ -7312,7 +7328,7 @@ static void PopShow(int kind) {
 }
 static DWORD g_lvlLastT = 0; static bool g_lvlFast = false;   // a new level while the last glide is still running (a held key, a drag): follow it at once
 static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLastT && now - g_lvlLastT < 250; g_lvlLastT = now; }
-static bool LevelCardUp() { return g_vcOn || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
+static bool LevelCardUp() { return (g_vcOn && g_vcKind == POP_LVL) || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
     if (!wasUp) { g_lvlShown = (float)g_popLvlPct; g_lvlEnterT0 = GetTickCount(); return; }   // a fresh card: its entrance
@@ -7323,10 +7339,10 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
     OsdEnsure();
     if (!g_osdReplace) return;   // the switch in Settings: Knob's volume and brightness cards are off
     bool cardUp = LevelCardUp(), up = cardUp && g_popLvlBri == bri;
-    g_lvlSwap = cardUp && !up && !g_vcOn;   // volume <-> brightness on a card that's up: a crossfade, like the other small cards, not a new entrance
+    g_lvlSwap = cardUp && !up && !(g_vcOn && g_vcKind == POP_LVL);   // volume <-> brightness on a card that's up: a crossfade, like the other small cards, not a new entrance
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
     LevelGlide(cardUp);
-    if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { LevelBesideShow(); return; }   // the media flyout is up: it stays, the card goes with it
+    if (g_popShown && g_popDir != -1 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { if (g_vcKind != POP_LVL) { g_vcKind = POP_LVL; g_lvlEnterT0 = GetTickCount(); } LevelBesideShow(); PopArm(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); return; }   // the media flyout or Up next is up: it stays, the card goes with it
     if (up && g_popShown && g_popKind == POP_LVL && g_popDir != -1) { PopArm(); PopRedraw(); return; }   // already up: just the new level and a fresh stay time, no full re-show (a held key sends 30 a second)
     PopShow(POP_LVL);
 }
