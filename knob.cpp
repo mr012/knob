@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.188"
+#define APP_VERSION L"1.44.189"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6647,7 +6647,8 @@ static void OsdEnsure() {   // parked if it should be; cheap when it already is 
     OsdPark();
     static bool told = false; if (!told) { told = true; LogLine(L"APP", L"Windows' bar parked"); }
 }
-static bool BriGateOn() { return g_osdParked && g_osdHookWnd; }   // the bar is parked and watched: its show is the "key" signal
+static bool g_osdHookSeen = false;   // the hook has caught the bar being shown at least once: the signal works on this Windows
+static bool BriGateOn() { return g_osdParked && g_osdHookWnd && g_osdHookSeen; }   // otherwise (bar not found, or never seen shown) every change shows the card, as before
 static void OsdRecover() {   // at start, before anything else touches the bar: one a Knob that didn't get to clean up left parked or hidden
     HWND w = OsdFind(); if (!w) return;
     RECT r; OsdRect(w, r);
@@ -10862,6 +10863,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_APP_OSDSHOWN:   // Windows tried to show its parked bar: a brightness change waiting for it was a key
+        if (!g_osdHookSeen) { g_osdHookSeen = true; LogLine(L"APP", L"Windows' parked bar seen on a key press: brightness cards only for keys from now on"); }
         if (g_briPendPct >= 0 && GetTickCount() - g_briPendT <= 450) { int p = g_briPendPct; g_briPendPct = -1; KillTimer(h, TIMER_BRIWAIT); KLog(L"FLY", L"brightness changed (bar came after) -> brightness card"); PopLevel(true, p, false, g_briPendName); }
         return 0;
     case WM_APP_DDCREPORT: {
