@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.189"
+#define APP_VERSION L"1.44.190"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -1175,6 +1175,16 @@ static void JoinRouter(RouterCtx* r) {   // wait for a copy of the sound to let 
 static DWORD WINAPI RouterProc(LPVOID p) {
     RouterCtx* ctx = (RouterCtx*)p;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    // Windows' audio scheduling (MMCSS "Pro Audio"); the thread's own priority only if that's not there
+    typedef HANDLE (WINAPI* PFN_AvSet)(LPCWSTR, LPDWORD); typedef BOOL (WINAPI* PFN_AvRevert)(HANDLE);
+    static PFN_AvSet avSet = nullptr; static PFN_AvRevert avRevert = nullptr; static bool avTried = false;
+    if (!avTried) { avTried = true; HMODULE m = LoadLibraryW(L"avrt.dll"); if (m) { avSet = (PFN_AvSet)(void*)GetProcAddress(m, "AvSetMmThreadCharacteristicsW"); avRevert = (PFN_AvRevert)(void*)GetProcAddress(m, "AvRevertMmThreadCharacteristics"); } }
+    DWORD avIdx = 0; HANDLE avTask = avSet ? avSet(L"Pro Audio", &avIdx) : nullptr;
+    if (!avTask) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    // a steady 5 ms wake-up of its own, whatever the rest of Knob does (no system-wide timer change)
+    HANDLE tick = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    if (!tick) tick = CreateWaitableTimerW(nullptr, FALSE, nullptr);
+    if (tick) { LARGE_INTEGER due; due.QuadPart = -50000; SetWaitableTimer(tick, &due, 5, nullptr, nullptr, FALSE); }
     IMMDeviceEnumerator* en = nullptr;
     IMMDevice* sdev = nullptr;
     IAudioClient* cap = nullptr;
@@ -1228,7 +1238,7 @@ static DWORD WINAPI RouterProc(LPVOID p) {
         if (FAILED(cap->Start())) break;
         const UINT32 driftFrames = rate * 150 / 1000;
         while (!ctx->stop) {
-            Sleep(4);
+            if (tick) WaitForSingleObject(tick, 20); else Sleep(4);
             UINT32 pk = 0; HRESULT hr; bool got = false;
             // 1) capture: append every packet to each output's delay line
             while (SUCCEEDED(hr = cc->GetNextPacketSize(&pk)) && pk > 0) {
@@ -1271,6 +1281,8 @@ static DWORD WINAPI RouterProc(LPVOID p) {
         }
     } while (0);
     for (auto& o : outs) { if (o.ac) o.ac->Stop(); if (o.rc) o.rc->Release(); if (o.ac) o.ac->Release(); }
+    if (tick) { CancelWaitableTimer(tick); CloseHandle(tick); }
+    if (avTask && avRevert) avRevert(avTask);
     if (cap) cap->Stop();
     if (cc) cc->Release();
     if (cap) cap->Release();
@@ -1318,7 +1330,7 @@ static void StartAppRouters() {
         for (auto& id : x.ids) if (id != prim) r->targets.push_back({id, std::max(0, DelayFor(id) - pd)});   // line up with the app's own speaker
         if (r->targets.empty()) { delete r; continue; }
         r->thread = CreateThread(nullptr, 0, RouterProc, r, 0, nullptr);
-        if (r->thread) SetThreadPriority(r->thread, THREAD_PRIORITY_TIME_CRITICAL);
+        // (its priority: MMCSS, set by RouterProc itself)
         g_appRouters.push_back(r);
     }
 }
@@ -1338,7 +1350,7 @@ static void StartMicRouters() {
         auto* r = new RouterCtx; r->src = kv.first; r->mic = true;
         for (auto& id : kv.second) r->targets.push_back({id, DelayFor(id) - mn});   // the slowest of its speakers waits nothing
         r->thread = CreateThread(nullptr, 0, RouterProc, r, 0, nullptr);
-        if (r->thread) SetThreadPriority(r->thread, THREAD_PRIORITY_TIME_CRITICAL);
+        // (its priority: MMCSS, set by RouterProc itself)
         g_micRouters.push_back(r);
     }
 }
@@ -1419,7 +1431,7 @@ static void StartMirror() {
     g_router->src = g_out[di].id;
     g_router->targets = targets;
     g_router->thread = CreateThread(nullptr, 0, RouterProc, g_router, 0, nullptr);
-    if (g_router->thread) SetThreadPriority(g_router->thread, THREAD_PRIORITY_TIME_CRITICAL);
+    // (its priority: MMCSS, set by RouterProc itself)
 }
 // Restarting the copies of the sound: the old ones are told to stop at once, and the waiting for them to let go of the speakers (up to
 // 5 s, then a moment for Windows) happens on a short-lived thread, not in the panel. When they're gone the new ones start. A restart
@@ -1747,7 +1759,7 @@ static void StartAutoSync() {
         g_router->src = g_out[di].id;
         g_router->targets = all;
         g_router->thread = CreateThread(nullptr, 0, RouterProc, g_router, 0, nullptr);
-        if (g_router->thread) SetThreadPriority(g_router->thread, THREAD_PRIORITY_TIME_CRITICAL);
+        // (its priority: MMCSS, set by RouterProc itself)
     }
     auto* ts = new std::vector<CalTarget>;
     for (auto& t : all) {
