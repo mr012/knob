@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.170"
+#define APP_VERSION L"1.44.171"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6896,17 +6896,27 @@ static void LevelIcon(Graphics& g, bool bri, bool mute, float f, float size, Col
     }
     g.Restore(st);
 }
+// The card's entrance, while it slides in: the bar fills from empty to the level, so the speaker's waves come in one after another and
+// the sun opens up and turns; the icon pops in with a little overshoot; the volume's number counts up with the bar. About 0.4 s.
+static DWORD g_lvlEnterT0 = 0;
+static const int LVL_ENTER_MS = 420;
+static bool LevelEntering() { return g_lvlEnterT0 && (int)(GetTickCount() - g_lvlEnterT0) < LVL_ENTER_MS; }
 static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or brightness card: an icon that follows the level, the bar, and the volume's number
     const float pad = S(16), gap = S(14);
-    float lf = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f;
-    LevelIcon(g, g_popLvlBri, g_popLvlMute, lf, S(20), T.t2, pad + S(10), H / 2);
+    int el = g_lvlEnterT0 ? (int)(GetTickCount() - g_lvlEnterT0) : LVL_ENTER_MS;
+    float ft = std::max(0.f, std::min(1.f, (el - 60) / 320.f)), fill = 1 - powf(1 - ft, 3);   // the fill: after a beat, easing out
+    float it = std::max(0.f, std::min(1.f, el / 300.f)), c1 = 1.70158f, c3 = c1 + 1;
+    float pop = it >= 1 ? 1.f : 1 + c3 * powf(it - 1, 3) + c1 * powf(it - 1, 2);   // the icon: grows in and settles, a touch of overshoot
+    float lf = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f * fill;
+    Color ic = T.t2; ic = Color((BYTE)(ic.GetA() * std::min(1.f, it * 1.6f)), ic.GetR(), ic.GetG(), ic.GetB());
+    LevelIcon(g, g_popLvlBri, g_popLvlMute, lf, S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
     float num = g_popLvlBri ? 0.f : TextW(g, L"100", &fNum);   // a column as wide as "100", ending where the right margin starts
     float padR = g_popLvlBri ? pad + S(3) : pad;   // the sun's rays don't reach the edge of its box: the bar stops as far from the right as the rays sit from the left
     float bx = pad + S(20) + gap, bw = std::max(S(20), W - padR - bx - (num > 0 ? num + gap : 0));
     if (num > 0) {   // the volume as a number, centred in its column so both sides of it stay even (brightness goes by eye)
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-        std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring(std::max(0, std::min(100, g_popLvlPct)));
+        std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring((int)lround(std::max(0, std::min(100, g_popLvlPct)) * fill));   // counts up with the bar
         float cx = W - pad - num / 2;
         SolidBrush b(T.t2); g.DrawString(t.c_str(), -1, &fNum, RectF(cx - S(30), 0, S(60), H), &sf, &b);
     }
@@ -6916,7 +6926,7 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
         g.DrawString(g_popLvlName.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
         cy = H / 2 + S(7);
     }
-    float th = S(3.5f), v = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f;
+    float th = S(3.5f), v = std::max(0.f, std::min(100.f, g_lvlShown)) / 100.f * fill;
     RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
     g_lvlBar = tr;
     FillRound(g, T.track, tr, th / 2);
@@ -7082,7 +7092,7 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         DWORD now = GetTickCount(); float d = (float)std::max(1, VcDur());
         bool fresh = !g_vcOn;
         g_vcOn = true; g_vcDir = 1;
-        if (fresh) { g_vcK = 0; g_vcT0 = now + (g_popDir == 1 ? VC_DELAY : 0); }
+        if (fresh) { g_vcK = 0; g_vcT0 = now + (g_popDir == 1 ? VC_DELAY : 0); g_lvlEnterT0 = g_vcT0; g_lvlShown = (float)g_popLvlPct; }   // its entrance starts as it slides in
         else g_vcT0 = now - (DWORD)lroundf(d * (1 - cbrtf(std::max(0.f, 1 - g_vcK))));   // it was leaving: turn back from where it is
         float lift = g_popBottom ? (float)(h + (int)S(8)) : 0.f;
         if (g_popDir == 1 && now - g_popT0 < 40) { g_vcLift = g_vcLift0 = g_vcLiftTo = lift; PopPlace(false, g_popFade); }   // both are just arriving: the flyout comes in at its raised spot
@@ -7106,7 +7116,8 @@ static void VolCardTick() {
         if (g_popShown && g_popDir == 0) PopPlace(true, 1);
         busy = true;
     }
-    if (g_vcOn) VolCardULW();
+    if (g_vcOn && LevelEntering()) { LevelBesideShow(); busy = true; }   // the entrance: drawn again each step
+    else if (g_vcOn) VolCardULW();
     if (!busy) KillTimer(g_hwnd, TIMER_VCANIM);
 }
 static void PopRedraw() {   // the flyout's picture changed
@@ -7121,7 +7132,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
+    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() || (g_popKind == POP_LVL && LevelEntering()) ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void VolCardHide();
@@ -7257,7 +7268,7 @@ static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLas
 static bool LevelCardUp() { return g_vcOn || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
-    if (!wasUp) { g_lvlShown = (float)g_popLvlPct; return; }
+    if (!wasUp) { g_lvlShown = (float)g_popLvlPct; g_lvlEnterT0 = GetTickCount(); return; }   // a fresh card: its entrance
     if (fabsf(g_lvlShown - g_popLvlPct) > 0.3f) SetTimer(g_hwnd, TIMER_LVLANIM, 15, nullptr);
 }
 static void OsdEnsure();
@@ -7465,6 +7476,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         PopTimer();
         bool tick = false;   // resting: the song's time and progress move once a second, nothing else moves by itself
         if (g_popDir == 0 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { static DWORD lastSec = 0; DWORD sec = now / 1000; if (sec != lastSec) { lastSec = sec; MSess* ms = MediaCur(); tick = ms && ms->status == 4; } }
+        if (g_popKind == POP_LVL && (LevelEntering() || (g_lvlEnterT0 && (int)(now - g_lvlEnterT0) < LVL_ENTER_MS + 40))) tick = true;   // the level card's entrance, and its last frame
         if (resizing || tick || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
