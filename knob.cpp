@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.186"
+#define APP_VERSION L"1.44.187"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -68,7 +68,7 @@ static void PopRaise();   // the flyout takes the top of the stack again, above 
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
-       WM_APP_DDCREPORT = WM_APP + 40 };   // the display report is written
+       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42 };   // the display report is written; Windows tried to show its (parked) bar
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -3331,11 +3331,22 @@ static void UpdateTrayIcon() {
 // what matters goes on to the main thread: a wheel turn over the tray icon (WM_APP_TRAYWHEEL) or a key the flyouts use
 // (WM_APP_FLYKEY). The main thread, which draws the flyouts, never sees plain mouse movement.
 static DWORD g_inTid = 0; static HANDLE g_inThread = nullptr; static bool g_inMouse = false, g_inKeys = false;
-enum { IN_SET = WM_APP + 1, IN_QUIT };
+enum { IN_SET = WM_APP + 1, IN_QUIT, IN_OSDHOOK };
 static bool TrayIconHas(POINT pt) {
     NOTIFYICONIDENTIFIER id = {}; id.cbSize = sizeof(id);
     if (g_trayGuidOk) id.guidItem = KNOB_TRAY_GUID; else { id.hWnd = g_hwnd; id.uID = 1; }
     RECT r; return SUCCEEDED(Shell_NotifyIconGetRect(&id, &r)) && PtInRect(&r, pt);
+}
+// Windows' own bar, parked: the shell still shows it there on every brightness or volume key, and never for the light sensor.
+// A narrow hook (Explorer's process only, out of context, on this thread) notes when it does: "that change was a key".
+static HWND volatile g_osdHookWnd = nullptr;   // the parked bar the hook looks for (set by the main thread)
+static volatile DWORD g_osdShownT = 0;         // when Windows last tried to show it
+static void CALLBACK OsdShowHook(HWINEVENTHOOK, DWORD ev, HWND w, LONG obj, LONG, DWORD, DWORD) {
+    HWND isl = g_osdHookWnd;
+    if (!isl || !w || obj != OBJID_WINDOW) return;
+    if (w != isl && GetAncestor(w, GA_ROOT) != isl) return;
+    g_osdShownT = GetTickCount();
+    if (g_hwnd) PostMessageW(g_hwnd, WM_APP_OSDSHOWN, ev, 0);
 }
 static LRESULT CALLBACK InputProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg != WM_INPUT) return DefWindowProcW(h, msg, wp, lp);
@@ -3361,9 +3372,23 @@ static DWORD WINAPI InputThread(LPVOID) {
     WNDCLASSW wc = {}; wc.lpfnWndProc = InputProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobInput"; RegisterClassW(&wc);
     HWND w = CreateWindowExW(0, L"KnobInput", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, g_inst, nullptr);
     bool mouse = false, keys = false;
+    HWINEVENTHOOK hShow = nullptr, hUncloak = nullptr; DWORD hookPid = 0;
     MSG m;
     while (GetMessageW(&m, nullptr, 0, 0) > 0) {
         if (m.hwnd == nullptr && m.message == IN_QUIT) break;
+        if (m.hwnd == nullptr && m.message == IN_OSDHOOK) {   // the parked bar's process (0: not parked); a new Explorer means a new hook
+            DWORD pid = (DWORD)m.wParam;
+            if (pid != hookPid) {
+                if (hShow) UnhookWinEvent(hShow); if (hUncloak) UnhookWinEvent(hUncloak); hShow = hUncloak = nullptr; hookPid = 0;
+                if (pid) {
+                    hShow = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, nullptr, OsdShowHook, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                    hUncloak = SetWinEventHook(0x8018 /* EVENT_OBJECT_UNCLOAKED */, 0x8018, nullptr, OsdShowHook, pid, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                    hookPid = pid;
+                    LogLine(L"APP", hShow || hUncloak ? L"watching Windows' parked bar (key presses vs. the light sensor)" : L"watching Windows' parked bar FAILED");
+                }
+            }
+            continue;
+        }
         if (m.hwnd == nullptr && m.message == IN_SET && w) {   // what to listen to: mouse (only while there's a tray icon) and keys (while a flyout or the cards are on)
             bool wm = m.wParam != 0, wk = m.lParam != 0;
             if (wm != mouse) { RAWINPUTDEVICE rid = {0x01, 0x02, wm ? (DWORD)RIDEV_INPUTSINK : (DWORD)RIDEV_REMOVE, wm ? w : nullptr}; if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) mouse = wm; }
@@ -3372,6 +3397,8 @@ static DWORD WINAPI InputThread(LPVOID) {
         }
         DispatchMessageW(&m);
     }
+    if (hShow) UnhookWinEvent(hShow);
+    if (hUncloak) UnhookWinEvent(hUncloak);
     if (w) DestroyWindow(w);
     return 0;
 }
@@ -3385,6 +3412,12 @@ static void InputSync() {
     if (g_inTid) PostThreadMessageW(g_inTid, IN_SET, g_inMouse, g_inKeys);
 }
 static void TrayWheelListen() { g_inMouse = true; InputSync(); }
+static void OsdHookSync(HWND parked) {   // the hook follows the parked bar: on with it, off when it's given back
+    g_osdHookWnd = parked;
+    DWORD pid = 0; if (parked) GetWindowThreadProcessId(parked, &pid);
+    if (!g_inThread) { if (!pid) return; InputSync(); }
+    if (g_inTid) PostThreadMessageW(g_inTid, IN_OSDHOOK, pid, 0);
+}
 static void PopVolumeChanged(bool own = false);
 static void PopBrightnessShortcut();
 static DWORD g_volOwnT = 0;   // Knob's own volume shortcut, tray wheel or mute just moved it
@@ -6578,10 +6611,12 @@ static void OsdPark() {
     SetWindowPos(g_osdIsland, nullptr, -99999, -99999, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(g_osdIsland, SW_SHOWMINNOACTIVE);
     g_osdParked = true;
+    OsdHookSync(g_osdIsland);
 }
 static void OsdUnpark() {
     if (!g_osdParked) return;
     g_osdParked = false;
+    OsdHookSync(nullptr);
     if (!g_osdIsland || !IsWindow(g_osdIsland)) { g_osdIsland = nullptr; return; }
     SetWindowLongPtrW(g_osdIsland, GWL_EXSTYLE, g_osdEx0);
     SetWindowPos(g_osdIsland, nullptr, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -10809,6 +10844,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP_OSDSHOWN: return 0;   // Windows tried to show its parked bar (the time is in g_osdShownT)
     case WM_APP_DDCREPORT: {
         g_dispStatus = L"";
         std::wstring f = DdcFile(L"ddc-report.txt");
