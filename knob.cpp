@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.171"
+#define APP_VERSION L"1.44.172"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7023,7 +7023,7 @@ static void VolCardULW() {   // the card follows the media flyout: same slide, s
     if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
     int w = g_cvVc.w, h = g_cvVc.h, gap = (int)S(8);
-    int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h : g_popAt.y - g_popLift + g_popH + gap;   // under the media flyout: in its usual place at the bottom (the flyout rises), or below it at the top
+    int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h : g_popAt.y - g_popLift;   // always the card's own spot by the screen edge: at the bottom the media flyout rises above it, at the top it moves down below it
     POINT dst = {g_popAt.x + (g_popW - w) / 2, restY + (int)lroundf(g_popSlide * (1 - g_vcK))}, src = {0, 0}; SIZE sz = {w, h};
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_vcK))), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
@@ -7094,7 +7094,7 @@ static void LevelBesideShow() {   // the level card (volume or brightness, as se
         g_vcOn = true; g_vcDir = 1;
         if (fresh) { g_vcK = 0; g_vcT0 = now + (g_popDir == 1 ? VC_DELAY : 0); g_lvlEnterT0 = g_vcT0; g_lvlShown = (float)g_popLvlPct; }   // its entrance starts as it slides in
         else g_vcT0 = now - (DWORD)lroundf(d * (1 - cbrtf(std::max(0.f, 1 - g_vcK))));   // it was leaving: turn back from where it is
-        float lift = g_popBottom ? (float)(h + (int)S(8)) : 0.f;
+        float lift = (float)(h + (int)S(8)) * (g_popBottom ? 1 : -1);   // the media flyout makes room on the side away from the edge
         if (g_popDir == 1 && now - g_popT0 < 40) { g_vcLift = g_vcLift0 = g_vcLiftTo = lift; PopPlace(false, g_popFade); }   // both are just arriving: the flyout comes in at its raised spot
         else if (g_vcLiftTo != lift) { g_vcLift0 = g_vcLift; g_vcLiftTo = lift; g_vcLiftT0 = now; }   // the flyout is up: it glides up while the card comes in under it
         SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr);
