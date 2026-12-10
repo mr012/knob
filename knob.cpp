@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.184"
+#define APP_VERSION L"1.44.185"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2719,7 +2719,7 @@ static void Layout() {
             y += S(4);
             g_els.push_back({E_MONHEAD, i, RectF(x, y, w, S(30)), L""}); y += S(30);
             if (!g_mons[i].wireless) { float bh = MonTall(g_mons[i]) ? S(58) : S(36); g_els.push_back({E_MONB, i, RectF(x, y, w, bh), L""}); y += bh; }   // a wireless screen has no brightness control to ask for, and no message about it
-            bool dimRow = g_mons[i].ok && (g_mons[i].pct == 0 || (g_dim.count(g_mons[i].name) && g_dim[g_mons[i].name] > 0)) && g_mons[i].cloneOf < 0;
+            bool dimRow = g_mons[i].wireless ? g_mons[i].cloneOf < 0 : g_mons[i].ok && (g_mons[i].pct == 0 || (g_dim.count(g_mons[i].name) && g_dim[g_mons[i].name] > 0)) && g_mons[i].cloneOf < 0;
             if (dimRow) { g_els.push_back({E_MONDIM, i, RectF(x, y, w, S(36)), L""}); y += S(36); }   // only at 0%: go darker than the monitor can
             if (g_mons[i].hasCon) { g_els.push_back({E_MONC, i, RectF(x, y, w, S(36)), L""}); y += S(36); }
             // (night light strength is Windows' own now: set in its Night light settings)   // night light strength
@@ -3024,7 +3024,7 @@ static float ElValue(const El& e) {
     case E_APP: return g_apps[e.idx].level;
     case E_MASTER: { int d = DefaultOut(); return d >= 0 ? g_out[d].level : 0; }
     case E_MONB: return g_mons[e.idx].pct / 100.f;
-    case E_MONDIM: { auto it = g_dim.find(g_mons[e.idx].name); return it == g_dim.end() ? 0.f : it->second / 80.f; }
+    case E_MONDIM: { auto it = g_dim.find(g_mons[e.idx].name); float d = it == g_dim.end() ? 0.f : it->second / 80.f; return g_mons[e.idx].wireless ? 1 - d : d; }   // a wireless screen: its brightness slider, full when not dimmed
     case E_MONC: return g_mons[e.idx].con / 100.f;
     default: return 0;
     }
@@ -3070,7 +3070,7 @@ static void SetElValue(const El& e, float v) {
     case E_MONB: { int p = (int)lround(v * 100); if (p != g_mons[e.idx].pct) { g_mons[e.idx].pct = p; MonSet(e.idx, 0, p); }
                    if (p > 0 && g_dim.count(g_mons[e.idx].name)) { g_dim.erase(g_mons[e.idx].name); ApplyDim(); }   // brighter again: no extra dimming
                    break; }
-    case E_MONDIM: { g_dim[g_mons[e.idx].name] = (int)lround(v * 80); ApplyDim(); break; }
+    case E_MONDIM: { g_dim[g_mons[e.idx].name] = (int)lround((g_mons[e.idx].wireless ? 1 - v : v) * 80); ApplyDim(); break; }
     case E_MONC: { int p = (int)lround(v * 100); if (p != g_mons[e.idx].con) { g_mons[e.idx].con = p; MonSet(e.idx, 1, p); } break; }
     default: break;
     }
@@ -4013,7 +4013,7 @@ static void DrawEl(Graphics& g, int index) {
     }
     float icx = e.r.X + S(6) + S(16);
     if (e.k == E_MONC) Icon(g, "contrast", S(18), T.t1, icx, cy);
-    else if (e.k == E_MONDIM) Icon(g, "sunLow", S(18), T.t1, icx, cy);              // dim further
+    else if (e.k == E_MONDIM && !m.wireless) Icon(g, "sunLow", S(18), T.t1, icx, cy);              // dim further
     else Icon(g, "sun", S(18), T.t1, icx, cy);
     RectF sl = CtlSlider(e, cy);
     if (e.k == E_MONDIM) {   // Knob's own control: always available
@@ -4021,7 +4021,8 @@ static void DrawEl(Graphics& g, int index) {
         int st = g_dragEl == index ? 2 : (hovEl && g_hover.h == H_SLIDER ? 1 : 0);
         DrawSlider(g, sl, v, false, st);
         RectF vr = CtlVal(e, cy);
-        if (e.k == E_MONDIM) {   // "Off", or how much darker, in the accent
+        if (m.wireless) DrawValue(g, vr, 20 + (int)lround(v * 80));   // a wireless screen: Knob's dim as its brightness, 100% down to 20%
+        else if (e.k == E_MONDIM) {   // "Off", or how much darker, in the accent
             wchar_t t[8]; int dv = (int)lround(v * 80); if (dv > 0) swprintf(t, 8, L"%d", dv); else wcscpy(t, L"Off");
             FillRound(g, T.valBg, vr, S(8)); PillText(g, t, g_f11, dv > 0 ? T.accent : T.t2, vr, StringAlignmentCenter);
         } else DrawValue(g, vr, (int)lround(v * 100));
