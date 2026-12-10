@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.181"
+#define APP_VERSION L"1.44.182"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -363,6 +363,8 @@ static void ClearProcCache() {
 }
 
 // ---------------------------------------------------------------- settings
+static bool g_logCleaned = false;
+static std::wstring DdcFile(const wchar_t* name);
 static void LoadSettings() {
     wchar_t p[MAX_PATH] = {};
     SHGetFolderPathW(nullptr, CSIDL_APPDATA, nullptr, 0, p);
@@ -396,6 +398,7 @@ static void LoadSettings() {
         g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_micInd = gi(L"micind", 3, 0, 3); g_osdReplace = gi(L"osdreplace", 1, 0, 1) != 0;
+        if (!gi(L"logclean", 0, 0, 1)) { DeleteFileW(DdcFile(L"knob-log.txt").c_str()); g_logCleaned = true; }   // once: older logs had song titles in them
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
@@ -552,7 +555,7 @@ static void SaveSettingsImpl() {
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"diaglog", g_diagLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
-        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace);
+        wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace); wi(L"logclean", 1);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
@@ -1923,7 +1926,7 @@ static std::wstring DdcFile(const wchar_t* name) {   // %LOCALAPPDATA%\Knob\<nam
 static void LogLine(const wchar_t* tag, const wchar_t* buf) {   // one line in knob-log.txt: time, area, what happened
     // the everyday lines (frames, flyouts showing and hiding, each display command, player status) only in the detailed log;
     // errors, updates and what Knob decided are always written
-    bool detail = !wcscmp(tag, L"FLY") || !wcscmp(tag, L"PV") || !wcscmp(tag, L"DDC") || !wcscmp(tag, L"MEDIA");
+    bool detail = !wcscmp(tag, L"FLY") || !wcscmp(tag, L"PV") || !wcscmp(tag, L"DDC") || !wcscmp(tag, L"MEDIA") || !wcscmp(tag, L"COVER");
     if (detail && !g_diagLog && !g_logArg && !IsDebuggerPresent() && !wcsstr(buf, L"FAIL") && !wcsstr(buf, L"rror") && !wcsstr(buf, L"COULDN'T") && !wcsstr(buf, L"failed")) return;
     static CRITICAL_SECTION cs; static bool init = false;
     if (!init) { InitializeCriticalSection(&cs); init = true; }
@@ -3084,7 +3087,7 @@ static void ToggleMute(const El& e) {
         if (p.vol) { p.mute = !p.mute; p.vol->SetMute(p.mute, nullptr); }
         if (e.k == E_OUT) {   // what got muted, and where everything was playing at that moment (to find out why muting one speaker silenced another)
             std::wstring st; for (auto& o : g_out) { if (!st.empty()) st += L", "; st += o.name + (o.isDefault ? L" [default]" : L"") + (g_mirror.count(o.id) ? L" [copy]" : L"") + (o.mute ? L" [muted]" : L""); }
-            std::wstring ap; for (auto& a : g_apps) if (!a.outId.empty()) { for (auto& o : g_out) if (o.id == a.outId) ap += L" " + a.name + L"->" + o.name; }
+            std::wstring ap; for (auto& a : g_apps) if (!a.outId.empty()) { for (auto& o : g_out) if (o.id == a.outId) ap += L" an app->" + o.name; }   // which speakers apps were sent to, never which apps
             KLog(L"AUDIO", L"%s %s. Outputs: %s.%s%s", p.mute ? L"muted" : L"unmuted", p.name.c_str(), st.c_str(), ap.empty() ? L"" : L" Apps sent:", ap.c_str());
         }
         break; }
@@ -5497,9 +5500,9 @@ static DWORD WINAPI MediaProc(LPVOID) {
                     std::vector<int> pr = CoverPrint(cv);
                     bool sameAsLast = !lastPrintKey.empty() && lastPrintKey != key && lastPrintKey.compare(0, c.aumid.size(), c.aumid) == 0 && SamePrint(pr, lastPrint);
                     if (sameAsLast) {
-                        if (doubtKey != key) { doubtKey = key; doubtT = GetTickCount(); KLog(L"COVER", L"%s sent the last song's picture with \"%s\": no cover until the right one comes", c.app.c_str(), c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, CoverRecheckProc, nullptr, 0, nullptr)); }
+                        if (doubtKey != key) { doubtKey = key; doubtT = GetTickCount(); KLog(L"COVER", L"player sent the last song's picture with a new song: no cover until the right one comes"); CloseHandle(CreateThread(nullptr, 0, CoverRecheckProc, nullptr, 0, nullptr)); }
                         if (GetTickCount() - doubtT < 2500) { delete cv; cv = nullptr; }
-                        else KLog(L"COVER", L"still the same picture for \"%s\": the same album, used", c.title.c_str());
+                        else KLog(L"COVER", L"still the same picture: the same album, used");
                     }
                     if (cv) { lastPrint = pr; lastPrintKey = key; }
                 }
@@ -7475,7 +7478,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     else g_mHold.t = 0;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
-        if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"session %s status %d -> %d%s", nc->app.c_str(), prevSt, nc->status, flip ? L" (play/pause)" : L"");
+        if (nc->aumid != prevId || nc->status != prevSt) KLog(L"MEDIA", L"player%s status %d -> %d%s", nc->aumid != prevId ? L" (another one)" : L"", prevSt, nc->status, flip ? L" (play/pause)" : L"");
         if (nc->aumid == prevId && nc->title == prevTitle && nc->end > 0 && llabs(MediaPos(*nc) - prevPos) > 30000000LL) g_seekT = GetTickCount();   // the position jumped by more than 3 s: someone moved in the song
         if (flip && g_popMedia && !g_visible && GetTickCount() - g_startTick > 5000) {   // (not in Knob's first seconds)
             // a seek makes a player blink paused and playing again within a moment: wait a little and show it only if it really stayed that way
@@ -11524,6 +11527,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     InitializeCriticalSection(&g_bcs);
     LoadSettings();
+    if (g_logCleaned) { SaveSettingsImpl(); LogLine(L"APP", L"older log removed once (it could hold song titles)"); }   // remembered, so it happens only once
     RunFlagStart();
     if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy 
     LoadTheme();
