@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.180"
+#define APP_VERSION L"1.44.181"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -68,7 +68,7 @@ static void PopRaise();   // the flyout takes the top of the stack again, above 
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
-       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_COVERONLINE = WM_APP + 41 };   // the display report is written; an online cover arrived
+       WM_APP_DDCREPORT = WM_APP + 40 };   // the display report is written
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -178,7 +178,6 @@ static bool g_osdReplace = false;   // Windows' own volume / brightness bar is h
 static const bool g_ckShift = true;   // pixel shift: everything on the black screen creeps a few pixels over the hour, even at a fixed position
 static int g_ckCustom = 0x00FF8C3C;   // the picked clock colour (0xBBGGRR), used when the colour is 8
 static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to right: three plain colours, the Windows accent, then the colour picker
-static bool g_coverOnline = true;   // look a song up online when its player gives no cover
 static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;
 static bool g_fXfOn = true; static int g_fXfMs = 300;   // a flyout that's up changing to another: resize and fade (its own switch and time)
    // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
@@ -396,7 +395,7 @@ static void LoadSettings() {
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
         g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
-        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_micInd = gi(L"micind", 3, 0, 3); g_osdReplace = gi(L"osdreplace", 1, 0, 1) != 0; g_coverOnline = true;   // always on: a song with no cover is looked up (the switch is gone)
+        g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_micInd = gi(L"micind", 3, 0, 3); g_osdReplace = gi(L"osdreplace", 1, 0, 1) != 0;
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
@@ -5428,94 +5427,6 @@ static Gdiplus::Bitmap* ReadCover(void* s, bool* wide = nullptr) {   // the cove
     }
     return out;
 }
-static std::wstring g_onlineKey;   // the song whose cover came from the online lookup (guarded by g_mcs)
-struct OnlineCoverMsg { std::wstring key; Gdiplus::Bitmap* bmp; };
-static std::string UrlEnc(const std::wstring& w) {
-    std::string u8(WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr), '\0');
-    if (u8.empty()) return "";
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, &u8[0], (int)u8.size(), nullptr, nullptr); u8.resize(u8.size() - 1);
-    std::string o; char b[4];
-    for (unsigned char c : u8) { if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') o += (char)c; else { snprintf(b, 4, "%%%02X", c); o += b; } }
-    return o;
-}
-static Gdiplus::Bitmap* SquareFrom(const std::string& img, int size) {   // downloaded picture bytes -> a square from its middle
-    if (img.size() < 200) return nullptr;
-    IStream* st = SHCreateMemStream((const BYTE*)img.data(), (UINT)img.size());
-    if (!st) return nullptr;
-    Gdiplus::Bitmap* out = nullptr; Gdiplus::Bitmap* b = Gdiplus::Bitmap::FromStream(st);
-    if (b && b->GetLastStatus() == Ok && b->GetWidth() > 0 && b->GetHeight() > 0) {
-        UINT w = b->GetWidth(), h = b->GetHeight(), sq = std::min(w, h);
-        out = new Gdiplus::Bitmap(size, size, PixelFormat32bppPARGB);
-        Graphics g(out); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(PixelOffsetModeHalf);
-        g.DrawImage(b, Rect(0, 0, size, size), (INT)(w - sq) / 2, (INT)(h - sq) / 2, (INT)sq, (INT)sq, UnitPixel);
-    }
-    delete b; st->Release();
-    return out;
-}
-static std::string Norm(const std::string& u8) { std::string o; for (unsigned char c : u8) if (isalnum(c)) o += (char)tolower(c); return o; }   // for "is this the same name": letters and digits only
-static std::string JsonStr(const std::string& js, const char* field) {   // the first "field":"value" (the first result)
-    std::string k = std::string("\"") + field + "\":\""; size_t a = js.find(k); if (a == std::string::npos) return "";
-    a += k.size(); size_t e = js.find('"', a); return e == std::string::npos ? "" : js.substr(a, e - a);
-}
-static std::string U8(const std::wstring& w) { if (w.empty()) return ""; int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr); std::string o(n, '\0'); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &o[0], n, nullptr, nullptr); return o; }
-// A cover for a song its player gave no album cover for: Apple's music search, from the exact song to the artist's own albums,
-// so there's an album cover whenever one can be found; only then (thumb) the video's thumbnail from YouTube. Never the player's icon.
-static Gdiplus::Bitmap* OnlineCover(std::wstring title, std::wstring artist, bool thumb) {
-    auto clean = [](std::wstring t) {   // no emoji or symbols ("Study Session 📚"), single spaces
-        std::wstring o; for (wchar_t c : t) { if ((c >= 0xD800 && c <= 0xDFFF) || (c >= 0x2190 && c <= 0x2BFF) || c == 0xFE0F || c == 0x200D) continue; if (c == L' ' && (o.empty() || o.back() == L' ')) continue; o += c; }
-        while (!o.empty() && o.back() == L' ') o.pop_back(); return o;
-    };
-    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 2) title = title.substr(0, bar);   // "Song | Channel | Season 2" -> "Song"
-    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 2) title = title.substr(0, a); }
-    for (const wchar_t* suf : {L" - Topic", L" - Official", L"VEVO"}) { size_t a = artist.find(suf); if (a != std::wstring::npos && a > 0) artist = artist.substr(0, a); }   // YouTube channels: "Artist - Topic"
-    title = clean(title); artist = clean(artist);
-    struct Try { std::wstring term; const wchar_t* entity; const char* field; std::wstring must; };   // must: the result's field has to name this
-    std::vector<Try> tries;
-    if (!title.empty()) tries.push_back({title + L" " + artist, L"song", nullptr, L""});
-    size_t dash = title.find(L" - ");
-    if (dash != std::wstring::npos && dash > 0) tries.push_back({title.substr(dash + 3) + L" " + title.substr(0, dash), L"song", nullptr, L""});   // a video title of the form "Artist - Song"
-    if (!title.empty()) tries.push_back({title, L"song", "trackName", dash != std::wstring::npos ? title.substr(dash + 3) : title});
-    if (!title.empty() && !artist.empty()) tries.push_back({title + L" " + artist, L"album", "artistName", artist});
-    if (!artist.empty()) tries.push_back({artist + L"&attribute=artistTerm", L"album", "artistName", artist});   // the artist's own albums: still their album cover
-    std::string art;
-    for (auto& t : tries) {
-        size_t amp = t.term.find(L"&attribute="); std::wstring q = amp == std::wstring::npos ? t.term : t.term.substr(0, amp), extra = amp == std::wstring::npos ? L"" : t.term.substr(amp);
-        std::string term = UrlEnc(q);
-        std::wstring url = L"https://itunes.apple.com/search?media=music&limit=1&entity=" + std::wstring(t.entity) + extra + L"&term=" + std::wstring(term.begin(), term.end());
-        std::string js; DWORD code = 0;
-        bool ok = HttpGet(url, js, L"", &code, 4000);
-        std::string a = ok ? JsonStr(js, "artworkUrl100") : "";
-        if (!a.empty() && t.field) {   // a looser search: only if it really is that song or that artist
-            std::string got = Norm(JsonStr(js, t.field)), want = Norm(U8(t.must));
-            if (want.size() < 3 || got.empty() || (got.find(want) == std::string::npos && want.find(got) == std::string::npos)) a.clear();
-        }
-        KLog(L"COVER", L"online lookup (%s) \"%s\": %s (HTTP %lu)", t.entity, q.c_str(), a.empty() ? L"nothing" : L"found", (unsigned long)code);
-        if (!a.empty()) { art = a; break; }
-    }
-    if (!art.empty()) {
-        size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
-        std::string img; DWORD code = 0;
-        if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &code, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) return b;
-        KLog(L"COVER", L"the cover's picture didn't download (HTTP %lu)", (unsigned long)code);
-    }
-    if (!thumb || title.empty()) return nullptr;
-    {   // the last resort: the video's own thumbnail (the first YouTube result for the title and channel)
-        std::string term = UrlEnc(title + L" " + artist), html; DWORD code = 0;
-        if (!HttpGet(L"https://www.youtube.com/results?search_query=" + std::wstring(term.begin(), term.end()), html, L"", &code, 5000, L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")) { KLog(L"COVER", L"thumbnail search failed (HTTP %lu)", (unsigned long)code); return nullptr; }
-        size_t a = html.find("\"videoId\":\""); if (a == std::string::npos || a + 22 > html.size()) { KLog(L"COVER", L"thumbnail search: no video"); return nullptr; }
-        std::string id = html.substr(a + 11, 11);
-        for (char c : id) if (!isalnum((unsigned char)c) && c != '-' && c != '_') return nullptr;
-        std::string img;
-        for (const char* name : {"hq720", "mqdefault"}) {   // 16:9 without black bars (hqdefault has them)
-            std::string u = "https://i.ytimg.com/vi/" + id + "/" + name + ".jpg";
-            if (HttpGet(std::wstring(u.begin(), u.end()), img, L"", &code, 4000) && code == 200) if (Gdiplus::Bitmap* b = SquareFrom(img, 160)) { KLog(L"COVER", L"thumbnail from video %hs", id.c_str()); return b; }
-        }
-    }
-    return nullptr;
-}
-// A player (a browser especially) often sends the new song's title with the OLD song's picture, and the right one a moment later: a cover that
-// is the same picture as the last song's isn't believed at first (it shows no cover instead); if it's still the same after a few seconds,
-// it really is the same (two songs from one album) and is used
 static std::vector<int> CoverPrint(Gdiplus::Bitmap* b) {   // a tiny summary of a picture (4x4 colours), to tell whether two covers are the same picture
     std::vector<int> v; if (!b) return v;
     Gdiplus::Bitmap sm(4, 4, PixelFormat32bppARGB);
@@ -5529,75 +5440,6 @@ static bool SamePrint(const std::vector<int>& a, const std::vector<int>& b) {
     return d / (int)a.size() < 8;
 }
 static DWORD WINAPI CoverRecheckProc(LPVOID) { Sleep(2600); if (g_mediaTid) PostThreadMessageW(g_mediaTid, MC_REFRESH, 0, 0); return 0; }   // look at a doubted cover again
-// A video playing music: its thumbnail shows at once. If it's one proper song (up to 10 minutes, no mix words in its title), Knob looks for
-// that song's album cover, and takes it only if both the song's name and its artist match; anything less and the thumbnail stays.
-// So a mix, a stream, a podcast or an unknown song keeps its thumbnail, and a wrong cover never replaces it
-static bool SongLike(const MSess& c) {
-    double sec = (double)(c.end - c.start) / 1e7;
-    if (sec <= 0 || sec > 600) return false;   // a stream (no length) or longer than a song: a mix, a podcast
-    std::wstring t = L" " + c.title + L" "; for (auto& ch : t) ch = (wchar_t)towlower(ch);
-    for (size_t a = t.find(L"remix"); a != std::wstring::npos; a = t.find(L"remix")) t.replace(a, 5, L"rmx");   // a remix is still one song (its own cover)
-    for (const wchar_t* w : {L"mix", L"radio", L" live ", L"(live", L"[live", L"live)", L"livestream", L"playlist", L"beats to", L"compilation", L"full album", L"jukebox", L"nonstop", L"non-stop", L"non stop",
-                             L"mashup", L"podcast", L"episode", L"slowed", L"reverb", L"sped up", L"nightcore", L"lounge", L"chillout"})
-        if (t.find(w) != std::wstring::npos) return false;
-    for (size_t a = t.find(L"8d"); a != std::wstring::npos; a = t.find(L"8d", a + 1))   // "8D audio", but not "18d" or "8daysofsummer"
-        if (!iswalnum(t[a - 1]) && (a + 2 >= t.size() || !iswalnum(t[a + 2]))) return false;
-    return true;
-}
-static Gdiplus::Bitmap* OnlineSongCover(std::wstring title, std::wstring channel) {   // the album cover of exactly this song, or nothing
-    std::wstring full = title;
-    size_t bar = title.find(L'|'); if (bar != std::wstring::npos && bar > 1) title = title.substr(0, bar);
-    for (wchar_t o : {L'(', L'['}) { size_t a = title.find(o); if (a != std::wstring::npos && a > 1) title = title.substr(0, a); }
-    for (const wchar_t* f : {L" ft.", L" feat.", L" ft ", L" Ft.", L" Feat.", L" FT."}) { size_t a = title.find(f); if (a != std::wstring::npos && a > 1) title = title.substr(0, a); }
-    for (const wchar_t* suf : {L" - Topic", L"VEVO"}) { size_t a = channel.find(suf); if (a != std::wstring::npos && a > 0) channel = channel.substr(0, a); }
-    auto trim = [](std::wstring x) { while (!x.empty() && (x.back() == L' ' || x.back() == L'-')) x.pop_back(); while (!x.empty() && x[0] == L' ') x.erase(0, 1); return x; };
-    title = trim(title);
-    std::vector<std::pair<std::wstring, std::wstring>> guesses;   // (song, artist)
-    size_t dash = title.find(L" - ");
-    if (dash != std::wstring::npos && dash > 0) { guesses.push_back({trim(title.substr(dash + 3)), trim(title.substr(0, dash))}); guesses.push_back({trim(title.substr(0, dash)), trim(title.substr(dash + 3))}); }
-    else guesses.push_back({title, channel});
-    std::string nFull = Norm(U8(full)), nChan = Norm(U8(channel));
-    for (auto& gu : guesses) {
-        std::string want = Norm(U8(gu.first)); if (want.size() < 2) continue;
-        std::string term = UrlEnc(gu.first + L" " + gu.second), js; DWORD code = 0;
-        std::wstring url = L"https://itunes.apple.com/search?media=music&entity=song&limit=8&term=" + std::wstring(term.begin(), term.end());
-        if (!HttpGet(url, js, L"", &code, 4000)) { KLog(L"COVER", L"song lookup \"%s\": no answer (HTTP %lu)", gu.first.c_str(), (unsigned long)code); continue; }
-        std::string wantLow; for (char ch : U8(gu.first)) wantLow += (char)tolower((unsigned char)ch);
-        auto wordPrefix = [](const std::string& longer, const std::string& shorter) {   // "kol aa (from x)" starts with "kol aa", and a word ends there
-            if (shorter.size() < 4 || longer.size() <= shorter.size() || longer.compare(0, shorter.size(), shorter) != 0) return false;
-            return !isalnum((unsigned char)longer[shorter.size()]);
-        };
-        for (int pass = 0; pass < 2; pass++) {   // first only an exact song name; then, only if nothing matched exactly, a name that starts the other at a word's end
-            size_t at = 0;
-            while ((at = js.find("\"wrapperType\"", at)) != std::string::npos) {   // each result in turn
-                size_t nx = js.find("\"wrapperType\"", at + 13); std::string one = js.substr(at, nx == std::string::npos ? std::string::npos : nx - at); at += 13;
-                std::string rawSong = JsonStr(one, "trackName"), song = Norm(rawSong), who = Norm(JsonStr(one, "artistName")), art = JsonStr(one, "artworkUrl100");
-                if (art.empty() || song.empty() || who.size() < 2) continue;
-                std::string songLow; for (char ch : rawSong) songLow += (char)tolower((unsigned char)ch);
-                bool songOk = pass == 0 ? song == want : (wordPrefix(songLow, wantLow) || wordPrefix(wantLow, songLow));
-                std::string who1 = who.substr(0, std::min<size_t>(who.size(), 12));   // a result's artist can list several: its first name is enough
-                bool whoOk = (nChan.size() >= 3 && (nChan.find(who1) != std::string::npos || who.find(nChan) != std::string::npos)) || nFull.find(who1) != std::string::npos || Norm(U8(gu.second)).find(who1) != std::string::npos;
-                if (!songOk || !whoOk) continue;
-                size_t p = art.find("100x100"); if (p != std::string::npos) art.replace(p, 7, "300x300");
-                std::string img; DWORD c2 = 0;
-                if (HttpGet(std::wstring(art.begin(), art.end()), img, L"", &c2, 4000)) if (Gdiplus::Bitmap* b = SquareFrom(img, 128)) { KLog(L"COVER", L"song lookup: \"%hs\" by %hs, its album cover", rawSong.c_str(), JsonStr(one, "artistName").c_str()); return b; }
-            }
-        }
-    }
-    KLog(L"COVER", L"song lookup \"%s\": no exact match, the thumbnail stays", title.c_str());
-    return nullptr;
-}
-struct OnlineJob { std::wstring key, title, artist; bool thumb; bool song = false; };   // thumb: a video thumbnail will do if no album cover is found
-static DWORD WINAPI OnlineCoverProc(LPVOID p) {   // off the media thread, so a slow network never delays the play and pause buttons
-    OnlineJob* j = (OnlineJob*)p;
-    Gdiplus::Bitmap* b = j->song ? OnlineSongCover(j->title, j->artist) : OnlineCover(j->title, j->artist, j->thumb);
-    if (b) {
-        EnterCriticalSection(&g_mcs); g_onlineKey = j->key; LeaveCriticalSection(&g_mcs);
-        OnlineCoverMsg* m = new OnlineCoverMsg{j->key, b};
-        if (!g_hwnd || !PostMessageW(g_hwnd, WM_APP_COVERONLINE, 0, (LPARAM)m)) { delete b; delete m; }
-    }
-    delete j; return 0;
-}
 static DWORD WINAPI MediaProc(LPVOID) {
     RoInitialize(RO_INIT_MULTITHREADED);
     MSG msg; PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);   // a queue for the events and the buttons
@@ -5616,7 +5458,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
     struct Sub { void* s; INT64 t1, t2; };
     std::vector<Sub> subs;
     int shown = -1;
-    std::wstring coverKey, lastTitle, lastId, onlineAsked;
+    std::wstring coverKey, lastTitle, lastId, noCoverKey;
     auto resub = [&]() {   // every player, so the list in the flyout and Up next stay right
         for (auto& x : subs) { ((PFN_REM)Vt(x.s)[28])(x.s, x.t1); ((PFN_REM)Vt(x.s)[30])(x.s, x.t2); Rel(x.s); }
         subs.clear(); shown = -1;
@@ -5635,7 +5477,6 @@ static DWORD WINAPI MediaProc(LPVOID) {
         }
     };
     auto send = [&]() {
-        static std::wstring frameKey;   // the song whose cover is the video's thumbnail
         MediaSnap* m = new MediaSnap;
         void* cur = nullptr; std::wstring curId;
         if (SUCCEEDED(GetP(mgr, 6, &cur)) && cur) { curId = HStr(cur, 6); Rel(cur); }
@@ -5649,8 +5490,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
         if (m->cur >= 0) {
             MSess& c = m->s[m->cur];
             std::wstring key = c.aumid + L"|" + c.title + L"|" + c.artist;
-            bool haveOnline; { EnterCriticalSection(&g_mcs); haveOnline = g_onlineKey == key; LeaveCriticalSection(&g_mcs); }
-            if (!c.title.empty() && (key != coverKey || haveOnline)) {
+            if (!c.title.empty() && key != coverKey) {
                 bool wide = false; Gdiplus::Bitmap* cv = ReadCover(subs[m->cur].s, &wide);
                 if (cv && key != coverKey) {   // the last song's picture under a new title: not believed yet (see CoverPrint)
                     static std::vector<int> lastPrint; static std::wstring lastPrintKey, doubtKey; static DWORD doubtT = 0;
@@ -5663,22 +5503,13 @@ static DWORD WINAPI MediaProc(LPVOID) {
                     }
                     if (cv) { lastPrint = pr; lastPrintKey = key; }
                 }
-                if (cv && wide && haveOnline) {   // an album cover was found online: it stays, the player's video frame doesn't come back over it
-                    delete cv; coverKey = key; EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs);
-                } else if (cv) {   // the player's own picture always wins: an album cover, or for a video its thumbnail
-                    m->cover = cv; m->newCover = true; coverKey = key; if (haveOnline) { EnterCriticalSection(&g_mcs); g_onlineKey.clear(); LeaveCriticalSection(&g_mcs); }
-                    if (wide) frameKey = key;
-                    // a video (YouTube in a browser): its thumbnail IS its picture, used as the cover; no looking online for an album cover instead
-                } else if (!haveOnline && key != coverKey) {   // no cover yet (it often arrives a moment after the title): try again next time, and ask online once
+                if (cv) {   // the player's own picture is the only cover: an album cover, or for a video its thumbnail
+                    m->cover = cv; m->newCover = true; coverKey = key;
+                    KLog(L"COVER", L"player gave a %s", wide ? L"video thumbnail" : L"cover");
+                } else {   // no cover yet (it often arrives a moment after the title): the placeholder, and try again next time
                     m->newCover = true;
-                    if (key != onlineAsked) KLog(L"COVER", L"%s gave no cover for \"%s\"%s", c.app.c_str(), c.title.c_str(), g_coverOnline ? L", asking online" : L"");
-                    if (g_coverOnline && key != onlineAsked) { onlineAsked = key; CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, true}, 0, nullptr)); }
+                    if (key != noCoverKey) { noCoverKey = key; KLog(L"COVER", L"player gave no cover: placeholder"); }
                 }
-            }
-            if (!c.title.empty() && frameKey == key && g_coverOnline && key != onlineAsked && c.end > c.start) {   // a video's thumbnail is showing and its length is known: one song, or a mix?
-                onlineAsked = key;
-                if (SongLike(c)) { KLog(L"COVER", L"\"%s\" looks like one song: looking for its album cover", c.title.c_str()); CloseHandle(CreateThread(nullptr, 0, OnlineCoverProc, new OnlineJob{key, c.title, c.artist, false, true}, 0, nullptr)); }
-                else KLog(L"COVER", L"\"%s\" is a mix, a stream or long: its thumbnail stays", c.title.c_str());
             }
             if (!c.title.empty()) {
                 bool newSong = c.aumid == lastId && !lastTitle.empty() && c.title != lastTitle;
@@ -10967,19 +10798,6 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         g_dispStatus = L"";
         std::wstring f = DdcFile(L"ddc-report.txt");
         ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + f + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
-        return 0;
-    }
-    case WM_APP_COVERONLINE: {   // an online cover arrived: used only if that song is still the one shown and the player gave none
-        OnlineCoverMsg* m = (OnlineCoverMsg*)lp;
-        MSess* c = MediaCur();
-        bool same = c && m && m->key.compare(0, c->aumid.size() + 1 + c->title.size() + 1, c->aumid + L"|" + c->title + L"|") == 0;   // the same player and title (the artist can arrive a moment later)
-        if (m && !same) KLog(L"COVER", L"an online cover arrived for a song that's no longer playing: not used");
-        if (same && g_coverOnline) {
-            delete g_cover; g_coverGen++; g_cover = m->bmp; m->bmp = nullptr; CoverColours(); BuildGlows();
-            if (g_party) PartyInfoBitmap();
-            if (g_popShown && g_pop) PopRedraw();
-        }
-        if (m) { delete m->bmp; delete m; }
         return 0;
     }
     case WM_APP_DDCTRY:
