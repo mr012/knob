@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.174"
+#define APP_VERSION L"1.44.175"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7064,10 +7064,9 @@ static void VolCardShow() {
     if (!g_osdReplace) return;   // the switch in Settings is off
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
     OsdEnsure();
-    bool up = g_vcOn && !g_popLvlBri;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
     LevelNoteChange();
-    if (!up) g_lvlShown = (float)g_popLvlPct; else if (fabsf(g_lvlShown - g_popLvlPct) > 0.3f) SetTimer(g_hwnd, TIMER_LVLANIM, 15, nullptr);
+    g_lvlShown = (float)g_popLvlPct;   // the level at once, as Windows moves it
     LevelBesideShow();
 }
 static void LevelBesideShow() {   // the level card (volume or brightness, as set) beside the media flyout
@@ -7276,7 +7275,7 @@ static bool LevelCardUp() { return g_vcOn || (g_popShown && g_popDir != -1 && g_
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
     if (!wasUp) { g_lvlShown = (float)g_popLvlPct; g_lvlEnterT0 = GetTickCount(); return; }   // a fresh card: its entrance
-    if (fabsf(g_lvlShown - g_popLvlPct) > 0.3f) SetTimer(g_hwnd, TIMER_LVLANIM, 15, nullptr);
+    g_lvlShown = (float)g_popLvlPct;   // a card that's up shows the new level at once, exactly as Windows moves it (a held key repeats faster than any glide)
 }
 static void OsdEnsure();
 static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {   // the level card: refreshed in place while it's up
@@ -7286,6 +7285,7 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
     LevelGlide(up);
     if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { LevelBesideShow(); return; }   // the media flyout is up: it stays, the card goes with it
+    if (up && g_popShown && g_popKind == POP_LVL && g_popDir != -1) { PopArm(); PopRedraw(); return; }   // already up: just the new level and a fresh stay time, no full re-show (a held key sends 30 a second)
     PopShow(POP_LVL);
 }
 static int g_volSig = -1; static bool g_volEarly = false;   // the main speaker's last level and mute (set right after the speakers load); a change in Knob's first 5 s
