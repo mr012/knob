@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.198"
+#define APP_VERSION L"1.44.199"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6667,11 +6667,12 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
             {   // the cover, blurred and faint: there, but quiet behind the words; a new song's crossfades in over the old one's
-                float a = T.dark ? .22f : .18f; RectF br(-S(30), -S(30), W + S(60), H + S(60));
+                float a = T.dark ? .29f : .24f; RectF br(-S(30), -S(30), W + S(60), H + S(60));   // a little brighter than before: less dimmed
                 float k = NextBgFading() ? std::min(1.f, (GetTickCount() - g_nextBgT0) / (float)NEXT_BG_MS) : 1.f; k = k * k * (3 - 2 * k);
                 if (k < 1 && g_nextBgOld && g_nextBgOldHad) DrawFaded(g, g_nextBgOld, br, a * (1 - k));
                 if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);
                 if (k >= 1 && g_nextBgOld) { delete g_nextBgOld; g_nextBgOld = nullptr; g_nextBgT0 = 0; }
+                SolidBrush frost(Color(T.dark ? 9 : 26, 255, 255, 255)); g.FillRectangle(&frost, RectF(0, 0, W, H));   // a hint of frosted glass: a thin light veil over the soft colour
             }
             const bool cover_photo_next = false;   // the words keep the flyout's own colours
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
