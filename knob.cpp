@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.199"
+#define APP_VERSION L"1.44.200"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6673,6 +6673,16 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);
                 if (k >= 1 && g_nextBgOld) { delete g_nextBgOld; g_nextBgOld = nullptr; g_nextBgT0 = 0; }
                 SolidBrush frost(Color(T.dark ? 9 : 26, 255, 255, 255)); g.FillRectangle(&frost, RectF(0, 0, W, H));   // a hint of frosted glass: a thin light veil over the soft colour
+                {   // an inner glow, black: light, and spreading well in from the edge (rings, each a little fainter than the one outside it)
+                    SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+                    const int n = 14; const float step = S(1.5f), a0 = T.dark ? 46.f : 30.f;
+                    for (int i = 0; i < n; i++) {
+                        float f = 1.f - i / (float)n, in = i * step + step / 2;
+                        GraphicsPath rp; AddRound(rp, RectF(in, in, W - 2 * in, H - 2 * in), std::max(S(2), S(POP_RAD) - in));
+                        Pen rg(Color((BYTE)(a0 * f * f), 0, 0, 0), step + S(0.6f)); g.DrawPath(&rg, &rp);
+                    }
+                    g.SetSmoothingMode(sm0);
+                }
             }
             const bool cover_photo_next = false;   // the words keep the flyout's own colours
             RectF nx(S(12), (H - S(22)) / 2, S(22), S(22));
