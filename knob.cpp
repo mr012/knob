@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.195"
+#define APP_VERSION L"1.44.196"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3526,10 +3526,12 @@ static void TrayWheelListen() { g_inMouse = true; InputSync(); }
 // A brightness change from Windows (WMI or the power setting) shows the card only if it was a key: Windows tried to show its
 // parked bar within 400 ms of it. When the bar comes a moment later, the change waits for it; with no bar it was the light sensor.
 static int g_briPendPct = -1; static std::wstring g_briPendName; static DWORD g_briPendT = 0;
-static bool BriCardUp();
-static bool BriFromKey() {   // shown within 400 ms; or keys still going while the bar would still be up (the shell may not show it again while it's showing)
-    DWORD since = GetTickCount() - g_osdShownT;
-    return g_osdShownT && (since <= 400 || (since <= 3000 && BriCardUp()));
+static bool LevelCardUp();
+static DWORD g_osdBarT = 0;   // Windows' bar is (as far as we can tell) still up: its last show, kept going by every key change that follows while it's up
+static bool BriFromKey() {   // the bar was shown for this change (within 400 ms); or it's still up from a key a moment ago, volume or brightness:
+    // the shell doesn't show its bar again while it's showing, so a brightness key right after (or during) a held volume key brings no new show
+    DWORD now = GetTickCount();
+    return (g_osdShownT && now - g_osdShownT <= 400) || (g_osdBarT && now - g_osdBarT <= 3000 && LevelCardUp());
 }
 static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name);
 static bool BriGateOn();
@@ -6856,6 +6858,7 @@ static DWORD g_lvlMuteT = 0; static const int LVL_MUTE_MS = 260;
 static bool g_lvlLastBri = false, g_lvlLastMute = false; static int g_lvlLastPct = -1;
 static float g_lvlIconF = -1, g_lvlIconTo = 0; static LONGLONG g_lvlIconQ = 0;   // the icon's own level, where it's gliding to, when it last moved
 static void LevelNoteVisual(bool bri, int pct, bool mute) {   // a new level for the card
+    { DWORD now = GetTickCount(); if (g_osdBarT && now - g_osdBarT <= 3000) g_osdBarT = now; }   // keys still going: Windows' bar stays up with them
     if (g_lvlLastPct >= 0 && bri == g_lvlLastBri && mute != g_lvlLastMute) g_lvlMuteT = GetTickCount();
     if (bri != g_lvlLastBri) g_lvlIconF = -1;   // another card: its icon starts where its level is
     g_lvlLastBri = bri; g_lvlLastPct = pct; g_lvlLastMute = mute;
@@ -7389,7 +7392,6 @@ static void PopShow(int kind) {
 static DWORD g_lvlLastT = 0; static bool g_lvlFast = false;   // a new level while the last glide is still running (a held key, a drag): follow it at once
 static void LevelNoteChange() { DWORD now = GetTickCount(); g_lvlFast = g_lvlLastT && now - g_lvlLastT < 250; g_lvlLastT = now; }
 static bool LevelCardUp() { return (g_vcOn && g_vcKind == POP_LVL) || (g_popShown && g_popDir != -1 && g_popKind == POP_LVL); }
-static bool BriCardUp() { return LevelCardUp() && g_popLvlBri; }   // the brightness card is up
 static void LevelGlide(bool wasUp) {   // a new card starts at its level; one that's up glides there (a short timer, only while it moves)
     LevelNoteChange();
     if (!wasUp) { g_lvlShown = (float)g_popLvlPct; g_lvlEnterT0 = GetTickCount(); return; }   // a fresh card: its entrance
@@ -11006,6 +11008,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_APP_OSDSHOWN:   // Windows tried to show its parked bar: a brightness change waiting for it was a key
+        g_osdBarT = GetTickCount();
         if (!g_osdHookSeen) { g_osdHookSeen = true; LogLine(L"APP", L"Windows' parked bar seen on a key press: brightness cards only for keys from now on"); }
         if (g_briPendPct >= 0 && GetTickCount() - g_briPendT <= 450) { int p = g_briPendPct; g_briPendPct = -1; KillTimer(h, TIMER_BRIWAIT); KLog(L"FLY", L"brightness changed (bar came after) -> brightness card"); PopLevel(true, p, false, g_briPendName); }
         return 0;
