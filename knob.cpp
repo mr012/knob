@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.197"
+#define APP_VERSION L"1.44.198"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6855,6 +6855,7 @@ static void PopBarFill(Graphics& gg, RectF tr, float f, Color pc) {   // the med
 // fade in and out and the sun grows and turns smoothly. Mute is the one state change with its own motion: the cross draws in while the
 // waves fold back into the speaker, and the reverse on unmute.
 static DWORD g_lvlMuteT = 0; static const int LVL_MUTE_MS = 260;
+static DWORD g_lvlMuteT2() { return g_lvlMuteT; }
 static bool g_lvlLastBri = false, g_lvlLastMute = false; static int g_lvlLastPct = -1;
 static float g_lvlIconF = -1, g_lvlIconTo = 0; static LONGLONG g_lvlIconQ = 0;   // the icon's own level, where it's gliding to, when it last moved
 static void LevelNoteVisual(bool bri, int pct, bool mute) {   // a new level for the card
@@ -6921,6 +6922,13 @@ static bool LevelEntering() { return g_lvlEnterT0 && (int)(GetTickCount() - g_lv
 static DWORD g_lvlSwapT0 = 0; static int g_lvlSwapMs = 0; static bool g_lvlSwapBri = false, g_lvlSwapMute = false; static float g_lvlSwapLvl = 0; static int g_lvlSwapPct = 0; static std::wstring g_lvlSwapName;
 static float LevelSwapK() { if (!g_lvlSwapT0 || g_lvlSwapMs <= 0) return 1.f; int el = (int)(GetTickCount() - g_lvlSwapT0); return el <= 0 ? 0.f : std::min(1.f, el / (float)g_lvlSwapMs); }
 static bool LevelSwapping() { return LevelSwapK() < 1; }
+static bool LevelReacting();
+static DWORD g_lvlMuteT2();
+static bool LevelMoving() {   // anything moving inside the level card, plus a last frame after it, so it always ends drawn at its final state
+    DWORD now = GetTickCount();
+    auto within = [&](DWORD t0, int ms) { return t0 && (int)(now - t0) < ms + 40; };
+    return LevelEntering() || LevelReacting() || within(g_lvlSwapT0, g_lvlSwapMs) || within(g_lvlEnterT0, g_lvlEnterMs) || within(g_lvlMuteT2(), 260);
+}
 static void LevelSwapStart() {   // before the card's values change: remember what it shows now
     float k = LevelSwapK(); k = k * k * (3 - 2 * k);
     float shown = LevelSwapping() ? g_lvlSwapLvl + (g_lvlShown - g_lvlSwapLvl) * k : g_lvlShown;   // switching again mid-change: from where the bar is now
@@ -7192,7 +7200,7 @@ static void VolCardShow() {
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
     OsdEnsure();
     bool wasUp = g_vcOn && g_vcDir != -1 && g_vcKind == POP_LVL && !g_popLvlBri;   // the volume card was already beside it
-    if (g_vcOn && g_vcDir != -1 && g_vcKind == POP_LVL && g_popLvlBri) LevelSwapStart();   // the brightness card was: it changes over in place
+    if (g_vcOn && g_vcDir != -1 && g_vcKind == POP_LVL && g_popLvlBri) { LevelSwapStart(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); }   // the brightness card was: it changes over in place
     g_vcKind = POP_LVL;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
     LevelNoteChange();
@@ -7279,7 +7287,7 @@ static void VolCardTick() {
         if (g_popShown && g_popDir == 0) PopPlace(true, 1);
         busy = true;
     }
-    if (g_vcOn && (g_vcOld || (g_vcKind == POP_LVL && (LevelEntering() || LevelReacting() || LevelSwapping())) || (g_vcKind == POP_LOCK && now - g_popLockT0 < 450))) { LevelBesideShow(); busy = true; }   // the entrance, or the lock turning: drawn again each step
+    if (g_vcOn && (g_vcOld || (g_vcKind == POP_LVL && LevelMoving()) || (g_vcKind == POP_LOCK && now - g_popLockT0 < 450))) { LevelBesideShow(); busy = true; }   // the entrance, or the lock turning: drawn again each step
     else if (g_vcOn) VolCardULW();
     if (!busy) KillTimer(g_hwnd, TIMER_VCANIM);
 }
@@ -7295,7 +7303,7 @@ static void PopPlace(bool atRest, float k) {   // k 0..1 of the way in
         if (g_cvPop.dib && g_cvPop.w == g_popW && g_cvPop.h == g_popH) PopULW(); else PopRedraw();   // sliding and fading only move the picture that's there
 }
 static void PopTimer() {
-    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() || (g_popKind == POP_LVL && (LevelEntering() || LevelReacting() || LevelSwapping())) || (g_popKind == POP_NEXT && NextBgFading()) ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
+    int ms = g_popRs || g_popXf || g_popDir != 0 || (g_popKind == POP_LOCK && GetTickCount() - g_popLockT0 < 450) || g_popDrag >= 0 || PopIslandMoving() || (g_popKind == POP_LVL && LevelMoving()) || (g_popKind == POP_NEXT && NextBgFading()) ? 8 : PopLive() ? 33 : 100;   // resting: a cheap look every 100 ms (time to go, the next second of the song); it redraws only when something changed
     SetTimer(g_pop, 1, ms, nullptr);
 }
 static void VolCardHide();
@@ -7638,7 +7646,7 @@ static LRESULT CALLBACK PopProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         bool tick = false;   // resting: the song's time and progress move once a second, nothing else moves by itself
         if (g_popDir == 0 && (g_popKind == POP_MEDIA || g_popKind == POP_NEXT)) { static DWORD lastSec = 0; DWORD sec = now / 1000; if (sec != lastSec) { lastSec = sec; MSess* ms = MediaCur(); tick = ms && ms->status == 4; } }
         if (g_popKind == POP_NEXT && (NextBgFading() || g_nextBgOld)) tick = true;   // Up next's background crossfading to the new song
-        if (g_popKind == POP_LVL && (LevelEntering() || LevelReacting() || LevelSwapping() || (g_lvlSwapT0 && (int)(now - g_lvlSwapT0) < g_lvlSwapMs + 40) || (g_lvlEnterT0 && (int)(now - g_lvlEnterT0) < g_lvlEnterMs + 40) || (g_lvlMuteT && (int)(now - g_lvlMuteT) < LVL_MUTE_MS + 40))) tick = true;   // the level card's entrance, and its last frame
+        if (g_popKind == POP_LVL && LevelMoving()) tick = true;   // the level card's entrance, and its last frame
         if (resizing || tick || PopLive() || PopIslandMoving() || g_popDrag >= 0 || (g_popKind == POP_LOCK && now - g_popLockT0 < 450)) PopRedraw();   // sliding in or out only moves the window: its picture is already there
         return 0;
     }
