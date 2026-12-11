@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.202"
+#define APP_VERSION L"1.44.203"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6919,23 +6919,12 @@ static DWORD g_lvlEnterT0 = 0;
 static const int LVL_ENTER_MS = 420;   // the longest it can be
 static int g_lvlEnterMs = 200;   // as long as the card's own slide in, so the bar fills while the card comes in, not after
 static bool LevelEntering() { return g_lvlEnterT0 && (int)(GetTickCount() - g_lvlEnterT0) < g_lvlEnterMs; }
-// Volume <-> brightness on a card that's up: the card stays, and its insides change over: the bar slides from one level to the other
-// (and to its other length), the speaker and the sun swap with a small turn of scale, the volume's number fades in or out.
-static DWORD g_lvlSwapT0 = 0; static int g_lvlSwapMs = 0; static bool g_lvlSwapBri = false, g_lvlSwapMute = false; static float g_lvlSwapLvl = 0; static int g_lvlSwapPct = 0; static std::wstring g_lvlSwapName;
-static float LevelSwapK() { if (!g_lvlSwapT0 || g_lvlSwapMs <= 0) return 1.f; int el = (int)(GetTickCount() - g_lvlSwapT0); return el <= 0 ? 0.f : std::min(1.f, el / (float)g_lvlSwapMs); }
-static bool LevelSwapping() { return LevelSwapK() < 1; }
 static bool LevelReacting();
 static DWORD g_lvlMuteT2();
 static bool LevelMoving() {   // anything moving inside the level card, plus a last frame after it, so it always ends drawn at its final state
     DWORD now = GetTickCount();
     auto within = [&](DWORD t0, int ms) { return t0 && (int)(now - t0) < ms + 40; };
-    return LevelEntering() || LevelReacting() || within(g_lvlSwapT0, g_lvlSwapMs) || within(g_lvlEnterT0, g_lvlEnterMs) || within(g_lvlMuteT2(), 260);
-}
-static void LevelSwapStart() {   // before the card's values change: remember what it shows now
-    float k = LevelSwapK(); k = k * k * (3 - 2 * k);
-    float shown = LevelSwapping() ? g_lvlSwapLvl + (g_lvlShown - g_lvlSwapLvl) * k : g_lvlShown;   // switching again mid-change: from where the bar is now
-    g_lvlSwapBri = g_popLvlBri; g_lvlSwapMute = g_popLvlMute; g_lvlSwapLvl = shown; g_lvlSwapPct = g_popLvlPct; g_lvlSwapName = g_popLvlName;
-    g_lvlSwapMs = g_fXfOn ? std::max(0, std::min(600, g_fXfMs)) : 0; g_lvlSwapT0 = GetTickCount();
+    return LevelEntering() || LevelReacting() || within(g_lvlEnterT0, g_lvlEnterMs) || within(g_lvlMuteT2(), 260);
 }
 static void DrawSmallCard(Graphics& g, int kind, float W, float H, Color bg) {   // the speaker card or the lock keys, on the flyout or beside the media flyout; bg: what it sits on
     Font fLock(g_famSemi, S(13.5f), FontStyleBold, UnitPixel);
@@ -7012,47 +7001,32 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     float et = g_lvlEnterMs <= 0 ? 1.f : std::max(0.f, std::min(1.f, el / (float)g_lvlEnterMs));
     float fill = 1 - powf(1 - et, 3);   // the fill: the same time and the same easing as the card's slide, so both arrive together
     float c1 = 1.70158f, c3 = c1 + 1, pop = et >= 1 ? 1.f : 1 + c3 * powf(et - 1, 3) + c1 * powf(et - 1, 2);   // the icon: grows in and settles, a touch of overshoot
-    float sk = LevelSwapK(); sk = sk * sk * (3 - 2 * sk); bool swapping = sk < 1;   // volume <-> brightness changing over
-    auto alphaOf = [](Color c, float a) { a = std::max(0.f, std::min(1.f, a)); return Color((BYTE)(c.GetA() * a), c.GetR(), c.GetG(), c.GetB()); };
-    float lvlNow = std::max(0.f, std::min(100.f, g_lvlShown));
-    float lvl = swapping ? g_lvlSwapLvl + (lvlNow - g_lvlSwapLvl) * sk : lvlNow;
-    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
-    float numW = TextW(g, L"100", &fNum);   // the volume's number column, as wide as "100"
-    auto barW = [&](bool bri) { float num = bri ? 0.f : numW, padR = bri ? pad + S(3) : pad; return std::max(S(20), W - padR - (pad + S(20) + gap) - (num > 0 ? num + gap : 0)); };   // the sun's rays don't reach the edge of its box: its bar stops as far from the right as the rays sit from the left
-    float bx = pad + S(20) + gap, bw = swapping ? barW(g_lvlSwapBri) + (barW(g_popLvlBri) - barW(g_lvlSwapBri)) * sk : barW(g_popLvlBri);
-    {   // the icon; changing over, the old one shrinks away as the new one grows in
-        Color ic = alphaOf(T.t2, std::min(1.f, et * 1.6f));
-        float lf = lvl / 100.f * fill;
-        if (swapping) {
-            LevelIcon(g, g_lvlSwapBri, g_lvlSwapMute, g_lvlSwapLvl / 100.f, S(20) * (1 - 0.3f * sk), alphaOf(ic, 1 - sk), pad + S(10), H / 2);
-            LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lvlNow / 100.f, true), S(20) * (0.7f + 0.3f * sk), alphaOf(ic, sk), pad + S(10), H / 2);
-        } else LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lf, el < g_lvlEnterMs), S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);   // the entrance drives it directly; after that it glides
+    float lvl = std::max(0.f, std::min(100.f, g_lvlShown));
+    {   // the icon
+        Color ic = T.t2; ic = Color((BYTE)(ic.GetA() * std::min(1.f, et * 1.6f)), ic.GetR(), ic.GetG(), ic.GetB());
+        LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lvl / 100.f * fill, el < g_lvlEnterMs), S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);   // the entrance drives it directly; after that it glides
     }
-    auto drawNum = [&](int pct, bool mute, float a) {   // the volume as a number, centred in its column so both sides of it stay even (brightness goes by eye)
-        if (a <= 0.01f) return;
+    Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
+    float num = g_popLvlBri ? 0.f : TextW(g, L"100", &fNum);   // a column as wide as "100", ending where the right margin starts
+    float padR = g_popLvlBri ? pad + S(3) : pad;   // the sun's rays don't reach the edge of its box: the bar stops as far from the right as the rays sit from the left
+    float bx = pad + S(20) + gap, bw = std::max(S(20), W - padR - bx - (num > 0 ? num + gap : 0));
+    if (num > 0) {   // the volume as a number, centred in its column so both sides of it stay even (brightness goes by eye)
         StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
-        std::wstring t = mute ? L"Mute" : std::to_wstring((int)lround(std::max(0, std::min(100, pct)) * fill));   // counts up with the bar
-        float cx = W - pad - numW / 2;
-        SolidBrush b(alphaOf(T.t2, a)); g.DrawString(t.c_str(), -1, &fNum, RectF(cx - S(30), 0, S(60), H), &sf, &b);
-    };
-    if (swapping) { if (!g_lvlSwapBri) drawNum(g_lvlSwapPct, g_lvlSwapMute, 1 - sk); if (!g_popLvlBri) drawNum(g_popLvlPct, g_popLvlMute, sk); }
-    else if (!g_popLvlBri) drawNum(g_popLvlPct, g_popLvlMute, 1);
+        std::wstring t = g_popLvlMute ? L"Mute" : std::to_wstring((int)lround(std::max(0, std::min(100, g_popLvlPct)) * fill));   // counts up with the bar
+        float cx = W - pad - num / 2;
+        SolidBrush b(T.t2); g.DrawString(t.c_str(), -1, &fNum, RectF(cx - S(30), 0, S(60), H), &sf, &b);
+    }
     float cy = H / 2;
-    auto drawName = [&](const std::wstring& nm, float a) {   // which screen, small, over the bar
-        if (nm.empty() || a <= 0.01f) return;
-        StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(alphaOf(T.t2, a));
-        g.DrawString(nm.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
-    };
-    if (swapping) {
-        drawName(g_lvlSwapName, 1 - sk); drawName(g_popLvlName, sk);
-        float c0 = g_lvlSwapName.empty() ? 0.f : S(7), c1n = g_popLvlName.empty() ? 0.f : S(7); cy += c0 + (c1n - c0) * sk;
-    } else if (!g_popLvlName.empty()) { drawName(g_popLvlName, 1); cy = H / 2 + S(7); }
+    if (!g_popLvlName.empty()) {   // which screen, small, over the bar
+        StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap); SolidBrush b(T.t2);
+        g.DrawString(g_popLvlName.c_str(), -1, &fSm, RectF(bx - S(1), H / 2 - S(17), bw + S(2), S(16)), &sf, &b);
+        cy = H / 2 + S(7);
+    }
     float th = S(3.5f), v = lvl / 100.f * fill;
     RectF tr(bx, cy - th / 2, bw, th);   // the media flyout's bar: its track, the accent lightened toward white
     g_lvlBar = tr;
     FillRound(g, T.track, tr, th / 2);
-    float fa = swapping ? (g_lvlSwapMute ? sk : g_popLvlMute ? 1 - sk : 1.f) : (g_popLvlMute ? 0.f : 1.f);   // muted: no fill (fading out or in when it changes over)
-    if (fa > 0.01f) PopBarFill(g, tr, v, alphaOf(T.accent, fa));
+    if (!g_popLvlMute) PopBarFill(g, tr, v, T.accent);
 }
 // "Mic muted": while the default microphone is muted, a red badge on Knob's tray icon and/or a small pill at the top of the main
 // screen (click-through, always on top). Both follow the mute from anywhere: Knob, the Mic key, a headset button, Windows' settings.
@@ -7202,7 +7176,6 @@ static void VolCardShow() {
     int di = DefaultOut(); if (di < 0 || !g_pop) return;
     OsdEnsure();
     bool wasUp = g_vcOn && g_vcDir != -1 && g_vcKind == POP_LVL && !g_popLvlBri;   // the volume card was already beside it
-    if (g_vcOn && g_vcDir != -1 && g_vcKind == POP_LVL && g_popLvlBri) { LevelSwapStart(); SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr); }   // the brightness card was: it changes over in place
     g_vcKind = POP_LVL;
     g_popLvlBri = false; g_popLvlName.clear(); g_popLvlMute = g_out[di].mute != 0; g_popLvlPct = (int)lround(g_out[di].level * 100);
     LevelNoteChange();
@@ -7221,7 +7194,7 @@ static void LevelBesideShow() {   // the small card beside the media flyout (vol
     }
     int w1 = 0, h = 0; SmallCardSize(g_vcKind, w1, h);
     Color bg = T.dark ? Color(255, 22, 22, 22) : Color(255, 243, 243, 243);   // the media flyout's own background
-    int key = g_vcKind;   // which card (volume and brightness are one: the card changes over inside itself)
+    int key = g_vcKind * 2 + (g_vcKind == POP_LVL && g_popLvlBri ? 1 : 0);   // which card: volume and brightness count as two (a crossfade between them)
     if (g_vcOn && g_vcDir != -1 && key != g_vcShownKey && g_fXfOn && g_fXfMs > 0 && g_cvVc.bits && g_cvVc.w > 0) {   // another small card takes this one's place: the old one fades out while the new one fades in, and the card grows or shrinks between them
         float k0 = VcXfK(); int wNow = g_vcXfW0 + (int)lroundf((g_vcXfW1 - g_vcXfW0) * k0);   // turning again mid-change: from the size it has now
         delete g_vcOld; g_vcOld = new Gdiplus::Bitmap(g_cvVc.w, g_cvVc.h, PixelFormat32bppPARGB);
@@ -7229,7 +7202,7 @@ static void LevelBesideShow() {   // the small card beside the media flyout (vol
         if (g_vcOld->LockBits(&rc, ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
             for (int y = 0; y < g_cvVc.h; y++) memcpy((BYTE*)bd.Scan0 + y * bd.Stride, (BYTE*)g_cvVc.bits + (size_t)y * g_cvVc.w * 4, (size_t)g_cvVc.w * 4);
             g_vcOld->UnlockBits(&bd);
-            g_vcXfT0 = GetTickCount(); g_vcXfW0 = wNow;
+            g_vcXfT0 = GetTickCount(); g_vcXfW0 = wNow; SetTimer(g_hwnd, TIMER_VCANIM, 8, nullptr);   // drawn each step until it ends, whoever asked for the change
         } else { delete g_vcOld; g_vcOld = nullptr; }
     }
     g_vcShownKey = key;
@@ -7443,8 +7416,7 @@ static void PopLevel(bool bri, int pct, bool mute, const std::wstring& name) {  
     if (!g_osdReplace) return;   // the switch in Settings: Knob's volume and brightness cards are off
     bool cardUp = LevelCardUp(), up = cardUp && g_popLvlBri == bri;
     bool smallUp = (g_vcOn && g_vcDir != -1) || (g_popShown && g_popDir != -1 && (g_popKind == POP_LOCK || g_popKind == POP_DEV || g_popKind == POP_LVL));   // a small card is up: this one takes its place by crossfade, with no entrance of its own
-    g_lvlSwap = false;
-    if (cardUp && !up) LevelSwapStart();   // volume <-> brightness on a card that's up (on its own or beside the media flyout): it changes over in place
+    g_lvlSwap = cardUp && !up && !(g_vcOn && g_vcKind == POP_LVL);   // volume <-> brightness on a card that's up: the card's picture crossfades, like the other small cards
     g_popLvlBri = bri; g_popLvlPct = pct; g_popLvlMute = mute; g_popLvlName = name;
     LevelGlide(cardUp || smallUp);
     LevelNoteVisual(bri, pct, mute); if (!up) g_lvlMuteT = 0;   // the mute motion only on a card that was already showing
