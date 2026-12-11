@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.203"
+#define APP_VERSION L"1.44.204"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6669,7 +6669,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
             {   // the cover, blurred and faint: there, but quiet behind the words; a new song's crossfades in over the old one's
-                float a = T.dark ? .32f : .26f; RectF br(-S(30), -S(30), W + S(60), H + S(60));   // a little brighter than before: less dimmed
+                float a = T.dark ? .30f : .25f; RectF br(-S(30), -S(30), W + S(60), H + S(60));   // a little brighter than before: less dimmed
                 float k = NextBgFading() ? std::min(1.f, (GetTickCount() - g_nextBgT0) / (float)NEXT_BG_MS) : 1.f; k = k * k * (3 - 2 * k);
                 if (g_fNextBg && k < 1 && g_nextBgOld && g_nextBgOldHad) DrawFaded(g, g_nextBgOld, br, a * (1 - k));
                 if (g_fNextBg && g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);   // Plain in Settings: none
