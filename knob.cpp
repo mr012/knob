@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.207"
+#define APP_VERSION L"1.44.208"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7164,7 +7164,7 @@ static void VolCardULW() {   // the card follows the media flyout: same slide, s
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_vcK))), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
-    if (!IsWindowVisible(g_vc)) SetWindowPos(g_vc, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (!IsWindowVisible(g_vc)) SetWindowPos(g_vc, PopAbove(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);   // under G-Helper's indicators, like the flyout
 }
 static void LevelNoteChange();
 static void LevelBesideShow();
@@ -7343,7 +7343,7 @@ static void PopApplyStyle() {   // the flyouts are always Solid: a layered windo
 static void PopShow(int kind) {
     g_crumb = "PopShow";
     if ((kind == POP_MEDIA || kind == POP_NEXT) && !MediaCur() && !g_popTry) return;
-    if (FullscreenBusy()) return;
+    if (FullscreenBusy() && kind != POP_LVL) return;   // a game or full-screen video: no flyouts, except the volume and brightness card
 #ifdef KNOB_DEMO
     if (g_demo && !g_cover) {   // demo: a cover like the design's, so the layouts can be compared side by side
         g_cover = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB); g_coverGen++;
@@ -7455,8 +7455,8 @@ static void PopVolumeChanged(bool own) {   // the volume moved outside the panel
     if (g_popMedia && ms && ms->status == 4 && !g_volEarly) {   // a song is playing: the media flyout, and the volume card with it
         KLog(L"FLY", L"volume changed -> media flyout and volume card");
         PopShow(POP_MEDIA);
-        if (g_popShown && g_popKind == POP_MEDIA) VolCardShow();
-        return;
+        if (g_popShown && g_popKind == POP_MEDIA) { VolCardShow(); return; }
+        // the media flyout stayed away (full-screen video, a game): the volume card alone
     }
     if (!own && !g_popMedia && !g_osdReplace) {   // keys and Windows' slider: with the media flyout on, or in place of Windows' bar (Knob's own shortcuts always show it, like the speaker card)
         KLog(L"FLY", L"volume changed, no card: media flyout off");
@@ -10425,7 +10425,7 @@ static void PaintSettings(HDC hdc) {
             break;
         }
         case SP_FLYOUTS: {
-            snote(L"Small windows that never take focus and stay hidden during full-screen games and video.");
+            snote(L"Small windows that never take focus. They stay hidden during full-screen games and video, except the volume and brightness cards.");
             // each flyout in its own section: whether it shows, a button to see it, then its own settings
             auto showTry = [&](int chip, bool on, int tryId, const wchar_t* d) {   // "Show" with its switch, and "Try" beside it
                 float bw2 = sbtnW(L"Try");
