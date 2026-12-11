@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.204"
+#define APP_VERSION L"1.44.205"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -99,15 +99,18 @@ static int SI();
 // a short, fixed list of actions (no macros). None has keys until the user picks some.
 // The list in Settings is in this order; "Switch to", "Switch input" and "Apply profile" name a speaker, a screen's input or a profile and can be added more than once.
 enum HkAction { HK_OPEN, HK_TABSOUND, HK_TABAPPS, HK_TABDISPLAY, HK_SWITCHTO, HK_NEXTOUT, HK_VOLUP, HK_VOLDOWN, HK_MUTE, HK_MIC, HK_APPMUTE,
-                HK_BRIUP, HK_BRIDOWN, HK_INPUT, HK_APPLYPROF, HK_SCREENOFF, HK_SYNC, HK_PARTY, HK_COUNT };
+                HK_BRIUP, HK_BRIDOWN, HK_INPUT, HK_APPLYPROF, HK_SCREENOFF, HK_SYNC, HK_PARTY,
+                HK_MEDIASHOW, HK_PLAYPAUSE, HK_NEXTSONG, HK_PREVSONG, HK_COUNT };
 struct HotKey { UINT mods; UINT vk; bool ok; };
 struct Shortcut { int act; std::wstring param; HotKey k; };
 static std::vector<Shortcut> g_sc;   // one row each in Settings; nothing is set until the user adds it
 static const wchar_t* HK_NAMES[HK_COUNT] = {L"Open or close Knob", L"Open on Sound", L"Open on Apps", L"Open on Display", L"Switch to", L"Next speaker",
     L"Volume up", L"Volume down", L"Mute or unmute", L"Mute microphone", L"Mute the app in front", L"Brightness up", L"Brightness down",
-    L"Switch input", L"Apply profile", L"Turn off displays", L"Run Auto sync", L"Show party screen"};
+    L"Switch input", L"Apply profile", L"Turn off displays", L"Run Auto sync", L"Show party screen",
+    L"Show or hide media flyout", L"Play or pause", L"Next song", L"Previous song"};
 static const wchar_t* HK_KEYS[HK_COUNT] = {L"open", L"tabsound", L"tabapps", L"tabdisplay", L"switchto", L"nextout", L"volup", L"voldown", L"mute", L"mic",
-    L"appmute", L"briup", L"bridown", L"input", L"applyprof", L"screenoff", L"sync", L"party"};
+    L"appmute", L"briup", L"bridown", L"input", L"applyprof", L"screenoff", L"sync", L"party",
+    L"mediashow", L"playpause", L"nextsong", L"prevsong"};
 static int HkParamKind(int a) { return a == HK_SWITCHTO ? 1 : a == HK_APPLYPROF ? 2 : a == HK_INPUT ? 3 : 0; }   // 1 a speaker, 2 a profile, 3 a monitor and one of its inputs ("name|code")
 static bool g_noSave = false, g_restartAfterExit = false;
 static int g_themeMode = 0;          // 0 follow Windows, 1 light, 2 dark
@@ -4699,6 +4702,7 @@ static HMONITOR PanelMonitor() {   // the screen Knob's windows open on
     if (g_openOn == 0) { POINT o = {0, 0}; return MonitorFromPoint(o, MONITOR_DEFAULTTOPRIMARY); }
     POINT pt; GetCursorPos(&pt); return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
 }
+static void HkMedia(int a);
 static void RunHotkey(int a, const std::wstring& param = L"") {
     if (a == HK_OPEN) { if (g_set && (g_visible || g_pairHidden)) PairShow(true); else if (g_visible) HideFlyout(); else ShowFlyout(); return; }
     if (a == HK_TABSOUND || a == HK_TABAPPS || a == HK_TABDISPLAY) {   // open straight on that tab
@@ -4769,6 +4773,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
     case HK_SCREENOFF: ScreenOffNow(); break;
     case HK_PARTY: HideFlyout(); PartyStart(); break;
     case HK_SYNC: StartAutoSync(); break;
+    case HK_MEDIASHOW: case HK_PLAYPAUSE: case HK_NEXTSONG: case HK_PREVSONG: HkMedia(a); break;
     }
 }
 
@@ -6697,6 +6702,19 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
     if (g_popXf) PopXfBlend(bits, w, h, T.dark ? (g_popKind == POP_MEDIA ? Color(255, 22, 22, 22) : Color(255, 32, 32, 32)) : Color(255, 243, 243, 243));
     PopShapeMask((BYTE*)bits, w, h, box, rad);
     PopSetRgn(box, rad);
+}
+static void PopHide(); static void PopEnd(); static void PopShow(int kind);
+static void HkMedia(int a) {   // the media shortcuts
+    MediaStart();
+    if (a == HK_PLAYPAUSE) { MediaCmd(MCMD_PLAYPAUSE); return; }   // the song the media flyout would show; its flyout follows as usual
+    if (a == HK_NEXTSONG) { MediaCmd(MCMD_NEXT); return; }
+    if (a == HK_PREVSONG) { MediaCmd(MCMD_PREV); return; }
+    // the media flyout on demand (with nothing playing, the same flyout as Try); pressed again while it's up, it goes
+    if (g_popShown && g_popDir != -1 && g_popKind == POP_MEDIA) { PopHide(); return; }
+    if (!MediaCur()) g_popTry = true;
+    if (g_popShown && g_popKind != POP_MEDIA) PopEnd();
+    if (!MediaCur()) g_popTry = true;   // (PopEnd clears it)
+    PopShow(POP_MEDIA);
 }
 static bool FullscreenBusy() {   // a game, a presentation or a full-screen app is in front: no flyouts
     QUERY_USER_NOTIFICATION_STATE q;
