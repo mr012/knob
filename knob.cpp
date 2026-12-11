@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.206"
+#define APP_VERSION L"1.44.207"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5689,7 +5689,7 @@ static DWORD WINAPI MediaProc(LPVOID) {
             }
             if (!c.title.empty()) {
                 bool newSong = c.aumid == lastId && !lastTitle.empty() && c.title != lastTitle;
-                if (newSong && c.status == 4 && GetTickCount() - g_mediaCmdTick > 3000) m->why = 2;
+                if (newSong && c.status == 4) m->why = 2;   // a new song is Up next, however it came about (on its own, or from a key)
                 lastId = c.aumid; lastTitle = c.title;
             }
         } else if (!coverKey.empty()) { coverKey.clear(); m->newCover = true; }
