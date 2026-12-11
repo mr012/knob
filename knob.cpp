@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.205"
+#define APP_VERSION L"1.44.206"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -100,17 +100,17 @@ static int SI();
 // The list in Settings is in this order; "Switch to", "Switch input" and "Apply profile" name a speaker, a screen's input or a profile and can be added more than once.
 enum HkAction { HK_OPEN, HK_TABSOUND, HK_TABAPPS, HK_TABDISPLAY, HK_SWITCHTO, HK_NEXTOUT, HK_VOLUP, HK_VOLDOWN, HK_MUTE, HK_MIC, HK_APPMUTE,
                 HK_BRIUP, HK_BRIDOWN, HK_INPUT, HK_APPLYPROF, HK_SCREENOFF, HK_SYNC, HK_PARTY,
-                HK_MEDIASHOW, HK_PLAYPAUSE, HK_NEXTSONG, HK_PREVSONG, HK_COUNT };
+                HK_MEDIASHOW, HK_PLAYPAUSE, HK_NEXTSONG, HK_PREVSONG, HK_ENERGY, HK_COUNT };
 struct HotKey { UINT mods; UINT vk; bool ok; };
 struct Shortcut { int act; std::wstring param; HotKey k; };
 static std::vector<Shortcut> g_sc;   // one row each in Settings; nothing is set until the user adds it
 static const wchar_t* HK_NAMES[HK_COUNT] = {L"Open or close Knob", L"Open on Sound", L"Open on Apps", L"Open on Display", L"Switch to", L"Next speaker",
     L"Volume up", L"Volume down", L"Mute or unmute", L"Mute microphone", L"Mute the app in front", L"Brightness up", L"Brightness down",
     L"Switch input", L"Apply profile", L"Turn off displays", L"Run Auto sync", L"Show party screen",
-    L"Show or hide media flyout", L"Play or pause", L"Next song", L"Previous song"};
+    L"Show or hide media flyout", L"Play or pause", L"Next song", L"Previous song", L"Energy saver on or off"};
 static const wchar_t* HK_KEYS[HK_COUNT] = {L"open", L"tabsound", L"tabapps", L"tabdisplay", L"switchto", L"nextout", L"volup", L"voldown", L"mute", L"mic",
     L"appmute", L"briup", L"bridown", L"input", L"applyprof", L"screenoff", L"sync", L"party",
-    L"mediashow", L"playpause", L"nextsong", L"prevsong"};
+    L"mediashow", L"playpause", L"nextsong", L"prevsong", L"energy"};
 static int HkParamKind(int a) { return a == HK_SWITCHTO ? 1 : a == HK_APPLYPROF ? 2 : a == HK_INPUT ? 3 : 0; }   // 1 a speaker, 2 a profile, 3 a monitor and one of its inputs ("name|code")
 static bool g_noSave = false, g_restartAfterExit = false;
 static int g_themeMode = 0;          // 0 follow Windows, 1 light, 2 dark
@@ -184,6 +184,7 @@ static const int CK_N = 5, CK_ORDER[5] = {0, 1, 2, 3, 8};   // swatches left to 
 static int g_fStayMs = 2000, g_fAnimMs = 300, g_lkStayMs = 2000;
 static bool g_fXfOn = true; static int g_fXfMs = 300;   // a flyout that's up changing to another: resize and fade (its own switch and time)
    // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
+static int g_esPrev = -1;   // energy saver turned on by Knob's shortcut: the "turn on at" level it borrowed, to put back (-1: nothing borrowed)
 static int g_fNextBg = 1;   // Up next's background: 0 plain, 1 the song's cover, faint (as before)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 31;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8, Mic 16
 static bool g_fCentre = true, g_fPlayer = true;
@@ -405,7 +406,7 @@ static void LoadSettings() {
         if (!gi(L"logclean", 0, 0, 1)) { DeleteFileW(DdcFile(L"knob-log.txt").c_str()); g_logCleaned = true; }   // once: older logs had song titles in them
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
-        g_fNextBg = gi(L"fnextbg", 1, 0, 1);
+        g_fNextBg = gi(L"fnextbg", 1, 0, 1); g_esPrev = gi(L"esprev", -1, -1, 100);
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
@@ -561,7 +562,7 @@ static void SaveSettingsImpl() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace); wi(L"logclean", 1);
-        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"fnextbg", g_fNextBg); wi(L"lkkeys2", g_lkKeys);
+        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"fnextbg", g_fNextBg); wi(L"esprev", g_esPrev); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     Wps(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
@@ -4702,6 +4703,7 @@ static HMONITOR PanelMonitor() {   // the screen Knob's windows open on
     if (g_openOn == 0) { POINT o = {0, 0}; return MonitorFromPoint(o, MONITOR_DEFAULTTOPRIMARY); }
     POINT pt; GetCursorPos(&pt); return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
 }
+static void EnergySaverToggle();
 static void HkMedia(int a);
 static void RunHotkey(int a, const std::wstring& param = L"") {
     if (a == HK_OPEN) { if (g_set && (g_visible || g_pairHidden)) PairShow(true); else if (g_visible) HideFlyout(); else ShowFlyout(); return; }
@@ -4774,6 +4776,7 @@ static void RunHotkey(int a, const std::wstring& param = L"") {
     case HK_PARTY: HideFlyout(); PartyStart(); break;
     case HK_SYNC: StartAutoSync(); break;
     case HK_MEDIASHOW: case HK_PLAYPAUSE: case HK_NEXTSONG: case HK_PREVSONG: HkMedia(a); break;
+    case HK_ENERGY: EnergySaverToggle(); break;
     }
 }
 
@@ -9398,6 +9401,52 @@ static Gdiplus::Bitmap* ClockPreview(int pw, int ph) {   // the black screen in 
 }
 
 // ---------------------------------------------------------------- refresh rate on battery
+// Energy saver (battery saver before Windows 11 24H2). Windows has no switch for apps, only its "turn on at" battery level, a normal
+// power setting: Knob's shortcut sets it to 100% (on at once), and to put it back off returns the level that was there. On power,
+// where that level doesn't apply, the shortcut opens Windows' page for it instead. A borrowed level is returned on plug-in too, and at
+// the next start if Knob was closed with it borrowed, so the setting never stays at 100%.
+static const GUID kEsSub = {0xde830923, 0xa562, 0x41af, {0xa0, 0x86, 0xe3, 0xa2, 0xc6, 0xba, 0xd2, 0xda}};
+static const GUID kEsThreshold = {0xe69653ca, 0xcf7f, 0x4f05, {0xaa, 0x73, 0xcb, 0x83, 0x3f, 0xa9, 0x0a, 0xd4}};
+static bool EsLevel(int* read, int write) {   // read or write the "turn on at" level of the active power plan (on battery), and apply it
+    typedef DWORD (WINAPI* PGet)(HKEY, GUID**); typedef DWORD (WINAPI* PRead)(HKEY, const GUID*, const GUID*, const GUID*, LPDWORD);
+    typedef DWORD (WINAPI* PWrite)(HKEY, const GUID*, const GUID*, const GUID*, DWORD); typedef DWORD (WINAPI* PSet)(HKEY, const GUID*);
+    static HMODULE m = LoadLibraryW(L"powrprof.dll"); if (!m) return false;
+    auto get = (PGet)(void*)GetProcAddress(m, "PowerGetActiveScheme"); auto rd = (PRead)(void*)GetProcAddress(m, "PowerReadDCValueIndex");
+    auto wr = (PWrite)(void*)GetProcAddress(m, "PowerWriteDCValueIndex"); auto set = (PSet)(void*)GetProcAddress(m, "PowerSetActiveScheme");
+    if (!get || !rd || !wr || !set) return false;
+    GUID* sch = nullptr; if (get(nullptr, &sch) != ERROR_SUCCESS || !sch) return false;
+    bool ok = true;
+    if (read) { DWORD v = 0; ok = rd(nullptr, sch, &kEsSub, &kEsThreshold, &v) == ERROR_SUCCESS; *read = (int)v; }
+    if (write >= 0) ok = wr(nullptr, sch, &kEsSub, &kEsThreshold, (DWORD)write) == ERROR_SUCCESS && set(nullptr, sch) == ERROR_SUCCESS;
+    LocalFree(sch);
+    return ok;
+}
+static void EsGiveBack() {   // the borrowed level back where it was
+    if (g_esPrev < 0) return;
+    if (EsLevel(nullptr, g_esPrev)) { KLog(L"APP", L"energy saver: its turn-on level is back to %d%%", g_esPrev); g_esPrev = -1; SaveSettings(); }
+}
+static void EnergySaverToggle() {
+    SYSTEM_POWER_STATUS ps{}; GetSystemPowerStatus(&ps);
+    bool on = (ps.SystemStatusFlag & 1) != 0;
+    if (ps.ACLineStatus == 1) {   // on power: the level does nothing here; Windows' own page has the switch
+        ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL); return;
+    }
+    if (!on) {
+        int cur = 0; if (!EsLevel(&cur, -1)) { KLog(L"APP", L"energy saver: its setting can't be read"); return; }
+        if (g_esPrev < 0) { g_esPrev = cur; SaveSettings(); }   // remembered before it's changed, so it can always go back
+        if (!EsLevel(nullptr, 100)) { KLog(L"APP", L"energy saver: couldn't turn it on"); EsGiveBack(); return; }
+        KLog(L"APP", L"energy saver on (its turn-on level %d%% borrowed)", g_esPrev);
+    } else {
+        int usual = g_esPrev; if (usual < 0 && !EsLevel(&usual, -1)) return;   // turned on by Windows itself: its own level is the usual one
+        int back = usual;
+        if (ps.BatteryLifePercent != 255 && back >= (int)ps.BatteryLifePercent) back = 0;   // the battery is already under the usual level: it would come straight back on
+        if (back == usual && g_esPrev < 0) { KLog(L"APP", L"energy saver: on by Windows itself, not by its level; its own switch turns it off"); ShellExecuteW(nullptr, L"open", L"ms-settings:batterysaver", nullptr, nullptr, SW_SHOWNORMAL); return; }
+        if (!EsLevel(nullptr, back)) return;
+        KLog(L"APP", L"energy saver off");
+        g_esPrev = back == usual ? -1 : usual;   // at 0 for now: the usual level goes back on plug-in
+        SaveSettings();
+    }
+}
 static void RateBatApply() {   // the laptop screen: 60 Hz on battery, its highest on power (only when the power source changes)
     if (!g_rateBat || !g_monsLoaded) return;
     SYSTEM_POWER_STATUS ps; if (!GetSystemPowerStatus(&ps) || ps.ACLineStatus > 1) return;
@@ -11552,7 +11601,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_POWERBROADCAST:
         if (wp == PBT_APMRESUMEAUTOMATIC) { g_restoreAllNext = true; DdcRearm(h); BrightRequest(true, false); PostMessageW(h, WM_APP_AUDIOCHANGED, 0, 0); }
-        if (wp == PBT_APMPOWERSTATUSCHANGE) RateBatApply();   // plugged in or unplugged
+        if (wp == PBT_APMPOWERSTATUSCHANGE) { RateBatApply(); SYSTEM_POWER_STATUS ps{}; if (GetSystemPowerStatus(&ps) && ps.ACLineStatus == 1) EsGiveBack(); }   // plugged in or unplugged; on power, energy saver's borrowed level goes back
         if (wp == PBT_POWERSETTINGCHANGE && lp) {   // the laptop screen's brightness (its keys, Windows' slider): the same as the WMI event
             auto* ps = (POWERBROADCAST_SETTING*)lp;
             if (IsEqualGUID(ps->PowerSetting, kBriNow) && ps->DataLength >= sizeof(DWORD) && GetTickCount() - g_briPnT > 1500)
@@ -11770,6 +11819,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
 
     InitializeCriticalSection(&g_bcs);
     LoadSettings();
+    { SYSTEM_POWER_STATUS ps{}; if (g_esPrev >= 0 && GetSystemPowerStatus(&ps) && ps.ACLineStatus == 1) EsGiveBack(); }   // Knob was closed with energy saver's level borrowed
     if (g_logCleaned) { SaveSettingsImpl(); LogLine(L"APP", L"older log removed once (it could hold song titles)"); }   // remembered, so it happens only once
     RunFlagStart();
     if (StartupEnabled()) SetStartup(true);   // point "Start with Windows" at this copy 
