@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.209"
+#define APP_VERSION L"1.44.210"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6278,20 +6278,15 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             gg.DrawString(t.c_str(), -1, ft ? ft : &fT, RectF(r.X, r.Y, r.Width, th), &sf, &b1);
             gg.DrawString(a.c_str(), -1, &fA, RectF(r.X, r.Y + th + S(1), r.Width, S(17)), &sf, &b2);
         };
-        auto coverPhoto = [&](Graphics& gg) {   // the cover itself, blurred, fills the flyout in its full colour. Dark at the left and right only a little, and softly dark along the top and the bottom (no hard cut where the picture ends there)
+        auto coverPhoto = [&](Graphics& gg) {   // the cover itself, blurred, fills the flyout evenly, like Up next's: no dark sides, one light even veil so white words read,
+            // and only a soft touch of shade at the bottom where the time and the bar sit
             DrawFaded(gg, g_glowFull, RectF(-S(30), -S(30), W + S(60), H + S(60)), 1.f);
-            {   // an oval, wider than the flyout: its edge is close at the left and right, but not as dark as it was
-                GraphicsPath ov; ov.AddEllipse(RectF(W / 2 - W * 0.8f, H / 2 - H * 1.0f, W * 1.6f, H * 2.0f));
-                PathGradientBrush vg(&ov); vg.SetCenterPoint(PointF(W / 2, H * 0.45f)); vg.SetCenterColor(Color(0, 0, 0, 0));
-                Color sur(185, 0, 0, 0); INT one = 1; vg.SetSurroundColors(&sur, &one);
-                REAL f[4] = {0.f, 0.f, 0.5f, 1.f}, ps[4] = {0.f, 0.3f, 0.7f, 1.f}; vg.SetBlend(f, ps, 4);   // clear in the middle, darkening from a third of the way out
-                gg.FillRectangle(&vg, 0.f, 0.f, W, H);
-            }
-            {   // top and bottom: dark at the very edge, easing out smoothly toward the middle (the bottom more, so white words read)
+            { SolidBrush veil(Color(70, 0, 0, 0)); gg.FillRectangle(&veil, 0.f, 0.f, W, H); }
+            {
                 LinearGradientBrush tb(PointF(0, 0), PointF(0, H), Color(0, 0, 0, 0), Color(0, 0, 0, 0));
-                Color cs[6] = {Color(150, 0, 0, 0), Color(70, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(110, 0, 0, 0), Color(190, 0, 0, 0)};
-                REAL ps2[6] = {0.f, 0.14f, 0.34f, 0.58f, 0.82f, 1.f};
-                tb.SetInterpolationColors(cs, ps2, 6);
+                Color cs[3] = {Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(70, 0, 0, 0)};
+                REAL ps2[3] = {0.f, 0.6f, 1.f};
+                tb.SetInterpolationColors(cs, ps2, 3);
                 gg.FillRectangle(&tb, 0.f, 0.f, W, H);
             }
         };
