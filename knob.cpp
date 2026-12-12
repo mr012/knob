@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.214"
+#define APP_VERSION L"1.44.215"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -11175,7 +11175,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (BriIsOwn(b) || !(g_popMedia || g_osdReplace)) return 0;   // a level Knob set itself (a shortcut shows its own card)
         if (!moved && !(g_popShown && g_popKind == POP_LVL && g_popLvlBri)) return 0;
         // the level is exactly what Windows set: the key's step and repeat speed are Windows' own, Knob only shows it
-        BriCardMaybe(b, g_mons.size() > 1 ? g_mons[ii].name : L"");
+        BriCardMaybe(b, L"");   // the brightness keys are the laptop's own: always its built-in screen, so no name on the card
         return 0;
     }
     case WM_APP_MONITORS: {
