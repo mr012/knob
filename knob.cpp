@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.210"
+#define APP_VERSION L"1.44.211"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6295,6 +6295,56 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             bool island = lay == FL_ISLAND, poster = g_fGlow == 5;   // poster: the cover photo behind, white words on it (any layout)
             INT64 pos = g_popDrag == 7 ? (INT64)(g_popSeek * m->end) : MediaPos(*m);
             float frac = m->end > 0 ? std::max(0.f, std::min(1.f, (float)pos / m->end)) : 0.f;
+            auto edgeLight = [&](float bx, float by, float bw, float bh, float edgeA, bool hits) {   // the progress as the bottom edge lit in the cover's colour up to the current spot,
+                // brightest there, with a soft glow above it (the island's pill and Slim)
+                int rh = (int)ceilf(S(28)), rw = (int)ceilf(bw) + 2;
+                Gdiplus::Bitmap rb(rw, rh, PixelFormat32bppPARGB);
+                {
+                    Graphics rg(&rb); rg.SetSmoothingMode(SmoothingModeAntiAlias); rg.SetPixelOffsetMode(PixelOffsetModeHalf);
+                    rg.TranslateTransform(-bx + 1, -(by + bh - rh));
+                    float px = bw * frac, e = 0.0005f;
+                    float p1 = std::max(e, std::min(1 - 4 * e, (px - S(30)) / bw)), p2 = std::max(p1 + e, std::min(1 - 3 * e, (px - S(2)) / bw)), p3 = std::max(p2 + e, std::min(1 - 2 * e, (px + S(10)) / bw));
+                    auto mix = [&](Color a, Color b, float t) { return Color((BYTE)(a.GetA() + (b.GetA() - a.GetA()) * t), (BYTE)(a.GetR() + (b.GetR() - a.GetR()) * t), (BYTE)(a.GetG() + (b.GetG() - a.GetG()) * t), (BYTE)(a.GetB() + (b.GetB() - a.GetB()) * t)); };
+                    Color cs[5] = {WithAlpha(acc, 190), mix(acc, Color(255, 255, 255, 255), .2f), mix(acc, Color(255, 255, 255, 255), .85f), Color(32, 255, 255, 255), Color(32, 255, 255, 255)};
+                    REAL ps[5] = {0, p1, p2, p3, 1};
+                    LinearGradientBrush lg(PointF(bx - 1, 0), PointF(bx + bw + 1, 0), cs[0], cs[4]); lg.SetInterpolationColors(cs, ps, 5);
+                    Pen pen(&lg, S(2.6f)); rg.DrawLine(&pen, PointF(bx - S(2), by + bh - S(1)), PointF(bx + bw + S(2), by + bh - S(1)));   // a straight line end to end: the pill's rounded corners crop it, it doesn't follow them up
+                }
+                {   // fades out upward, so only the bottom of the edge shows
+                    BitmapData bd; Rect lr(0, 0, rw, rh);
+                    if (rb.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
+                        for (int y = 0; y < rh; y++) { float up = 1 - (y + 0.5f) / rh, mm = up <= .45f ? 1.f : std::max(0.f, 1 - (up - .45f) / .55f);
+                            if (mm >= 1) continue; UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
+                            for (int x = 0; x < rw; x++) { UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
+                        rb.UnlockBits(&bd);
+                    }
+                }
+                ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, edgeA, 0}, {0, 0, 0, 0, 1}}};
+                ImageAttributes ia; ia.SetColorMatrix(&cm);
+                g.DrawImage(&rb, RectF(bx - 1, by + bh - rh, (REAL)rw, (REAL)rh), 0, 0, (REAL)rw, (REAL)rh, UnitPixel, &ia);
+                float hx = bx + bw * frac, ga;
+                if (g_fGlow == 3 || g_fGlow == 4) { float lv = 0; for (int q = 0; q < 8; q++) lv = std::max(lv, LvBar(q, 8) * (q < 3 ? 1.f : .8f)); ga = std::min(1.f, .2f + powf(lv, .6f) * 1.1f); }   // follows the loudest part (the beat), not the average, which barely moved
+                else ga = .4f + .45f * (0.5f + 0.5f * sinf(g_popClock * 6.2832f / 2.8f));   // breathes while the song plays
+                ga *= edgeA;
+                auto blob = [&](float cx, float wdt, float hgt, Color c) {   // a soft oval of light sitting on the bottom edge
+                    GraphicsPath ep; ep.AddEllipse(cx - wdt / 2, by + bh - hgt / 2, wdt, hgt);
+                    PathGradientBrush pg(&ep); pg.SetCenterColor(c); Color sc(0, c.GetR(), c.GetG(), c.GetB()); int one = 1; pg.SetSurroundColors(&sc, &one);
+                    g.FillPath(&pg, &ep);
+                };
+                blob(hx - S(40), S(120), S(24), Color((BYTE)(110 * ga), acc.GetR(), acc.GetG(), acc.GetB()));
+                Color hot((BYTE)(170 * ga), (BYTE)((acc.GetR() + 255 * 2) / 3), (BYTE)((acc.GetG() + 255 * 2) / 3), (BYTE)((acc.GetB() + 255 * 2) / 3));
+                blob(hx - S(4), S(40), S(18), hot);
+                if (g_fGlow == 3 || g_fGlow == 4) {   // over a wave the edge light was the wave's own colour and vanished into it: a clear line on top, near white for what's played
+                    SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
+                    float ly = by + bh - S(1.8f), lx0 = bx - S(2), lx1 = bx + bw + S(2);
+                    Pen sep(Color((BYTE)(70 * edgeA), 0, 0, 0), S(1.2f)); g.DrawLine(&sep, PointF(lx0, ly - S(2.4f)), PointF(lx1, ly - S(2.4f)));   // a thin dark edge above it: apart from the wave
+                    Pen trk(Color((BYTE)(80 * edgeA), 255, 255, 255), S(3)); g.DrawLine(&trk, PointF(hx, ly), PointF(lx1, ly));
+                    Color pc((BYTE)(235 * edgeA), (BYTE)((acc.GetR() + 255 * 3) / 4), (BYTE)((acc.GetG() + 255 * 3) / 4), (BYTE)((acc.GetB() + 255 * 3) / 4));
+                    Pen pl(pc, S(3)); g.DrawLine(&pl, PointF(lx0, ly), PointF(hx, ly));
+                    g.SetSmoothingMode(sm0);
+                }
+                if (hits) g_popHits.push_back({7, RectF(bx - S(4), by + bh - S(10), bw + S(8), S(10))});   // click or drag along the edge to move in the song
+            };
             bool playing = m->status == 4;
             { DWORD now = GetTickCount(); if (g_popClockLast && playing) g_popClock += std::min(0.2f, (now - g_popClockLast) / 1000.f); g_popClockLast = now; }
             float bx = box.X, by = box.Y, bw = box.Width, bh = box.Height;
@@ -6533,7 +6583,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 { float cw = appChip(g, right, S(18), true, true); if (cw > 0) right -= cw + S(8); }   // the app; a click moves to the next player
                 right = volPill(g, right, S(22));
                 textCol(g, m->title, m->artist, RectF(S(60), S(10), right - S(60), S(38)), false);
-                if (m->end > 0) bar(g, RectF(0, H - S(3), W, S(3)), true);
+                if (m->end > 0) edgeLight(0, 0, W, H, playing ? 1.f : .45f, true);   // the island pill's lit edge along the bottom
             } else if (island) {
                 float k = g_isK, restA = std::max(0.f, std::min(1.f, 1 - k / 0.35f)), openA = std::max(0.f, std::min(1.f, (k - 0.4f) / 0.5f));
                 bool fromBottom = g_fPos < 3;
@@ -6621,56 +6671,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                     }
                     playerList(gg);
                 });
-                {   // the progress: the bottom edge lit in the cover's colour up to the current spot, brightest there, with a soft glow above it
-                    float edgeA = (!playing && k < 0.5f) ? .45f : 1.f;
-                    int rh = (int)ceilf(S(28)), rw = (int)ceilf(bw) + 2;
-                    Gdiplus::Bitmap rb(rw, rh, PixelFormat32bppPARGB);
-                    {
-                        Graphics rg(&rb); rg.SetSmoothingMode(SmoothingModeAntiAlias); rg.SetPixelOffsetMode(PixelOffsetModeHalf);
-                        rg.TranslateTransform(-bx + 1, -(by + bh - rh));
-                        float px = bw * frac, e = 0.0005f;
-                        float p1 = std::max(e, std::min(1 - 4 * e, (px - S(30)) / bw)), p2 = std::max(p1 + e, std::min(1 - 3 * e, (px - S(2)) / bw)), p3 = std::max(p2 + e, std::min(1 - 2 * e, (px + S(10)) / bw));
-                        auto mix = [&](Color a, Color b, float t) { return Color((BYTE)(a.GetA() + (b.GetA() - a.GetA()) * t), (BYTE)(a.GetR() + (b.GetR() - a.GetR()) * t), (BYTE)(a.GetG() + (b.GetG() - a.GetG()) * t), (BYTE)(a.GetB() + (b.GetB() - a.GetB()) * t)); };
-                        Color cs[5] = {WithAlpha(acc, 190), mix(acc, Color(255, 255, 255, 255), .2f), mix(acc, Color(255, 255, 255, 255), .85f), Color(32, 255, 255, 255), Color(32, 255, 255, 255)};
-                        REAL ps[5] = {0, p1, p2, p3, 1};
-                        LinearGradientBrush lg(PointF(bx - 1, 0), PointF(bx + bw + 1, 0), cs[0], cs[4]); lg.SetInterpolationColors(cs, ps, 5);
-                        Pen pen(&lg, S(2.6f)); rg.DrawLine(&pen, PointF(bx - S(2), by + bh - S(1)), PointF(bx + bw + S(2), by + bh - S(1)));   // a straight line end to end: the pill's rounded corners crop it, it doesn't follow them up
-                    }
-                    {   // fades out upward, so only the bottom of the edge shows
-                        BitmapData bd; Rect lr(0, 0, rw, rh);
-                        if (rb.LockBits(&lr, ImageLockModeRead | ImageLockModeWrite, PixelFormat32bppPARGB, &bd) == Ok) {
-                            for (int y = 0; y < rh; y++) { float up = 1 - (y + 0.5f) / rh, mm = up <= .45f ? 1.f : std::max(0.f, 1 - (up - .45f) / .55f);
-                                if (mm >= 1) continue; UINT32* row = (UINT32*)((BYTE*)bd.Scan0 + y * bd.Stride);
-                                for (int x = 0; x < rw; x++) { UINT32 c = row[x], o = 0; for (int q = 0; q < 4; q++) o |= (UINT32)(((c >> (q * 8)) & 255) * mm) << (q * 8); row[x] = o; } }
-                            rb.UnlockBits(&bd);
-                        }
-                    }
-                    ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, edgeA, 0}, {0, 0, 0, 0, 1}}};
-                    ImageAttributes ia; ia.SetColorMatrix(&cm);
-                    g.DrawImage(&rb, RectF(bx - 1, by + bh - rh, (REAL)rw, (REAL)rh), 0, 0, (REAL)rw, (REAL)rh, UnitPixel, &ia);
-                    float hx = bx + bw * frac, ga;
-                    if (g_fGlow == 3 || g_fGlow == 4) { float lv = 0; for (int q = 0; q < 8; q++) lv = std::max(lv, LvBar(q, 8) * (q < 3 ? 1.f : .8f)); ga = std::min(1.f, .2f + powf(lv, .6f) * 1.1f); }   // follows the loudest part (the beat), not the average, which barely moved
-                    else ga = .4f + .45f * (0.5f + 0.5f * sinf(g_popClock * 6.2832f / 2.8f));   // breathes while the song plays
-                    ga *= edgeA;
-                    auto blob = [&](float cx, float wdt, float hgt, Color c) {   // a soft oval of light sitting on the bottom edge
-                        GraphicsPath ep; ep.AddEllipse(cx - wdt / 2, by + bh - hgt / 2, wdt, hgt);
-                        PathGradientBrush pg(&ep); pg.SetCenterColor(c); Color sc(0, c.GetR(), c.GetG(), c.GetB()); int one = 1; pg.SetSurroundColors(&sc, &one);
-                        g.FillPath(&pg, &ep);
-                    };
-                    blob(hx - S(40), S(120), S(24), Color((BYTE)(110 * ga), acc.GetR(), acc.GetG(), acc.GetB()));
-                    Color hot((BYTE)(170 * ga), (BYTE)((acc.GetR() + 255 * 2) / 3), (BYTE)((acc.GetG() + 255 * 2) / 3), (BYTE)((acc.GetB() + 255 * 2) / 3));
-                    blob(hx - S(4), S(40), S(18), hot);
-                    if (g_fGlow == 3 || g_fGlow == 4) {   // over a wave the edge light was the wave's own colour and vanished into it: a clear line on top, near white for what's played
-                        SmoothingMode sm0 = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeAntiAlias);
-                        float ly = by + bh - S(1.8f), lx0 = bx - S(2), lx1 = bx + bw + S(2);
-                        Pen sep(Color((BYTE)(70 * edgeA), 0, 0, 0), S(1.2f)); g.DrawLine(&sep, PointF(lx0, ly - S(2.4f)), PointF(lx1, ly - S(2.4f)));   // a thin dark edge above it: apart from the wave
-                        Pen trk(Color((BYTE)(80 * edgeA), 255, 255, 255), S(3)); g.DrawLine(&trk, PointF(hx, ly), PointF(lx1, ly));
-                        Color pc((BYTE)(235 * edgeA), (BYTE)((acc.GetR() + 255 * 3) / 4), (BYTE)((acc.GetG() + 255 * 3) / 4), (BYTE)((acc.GetB() + 255 * 3) / 4));
-                        Pen pl(pc, S(3)); g.DrawLine(&pl, PointF(lx0, ly), PointF(hx, ly));
-                        g.SetSmoothingMode(sm0);
-                    }
-                    if (openA > 0.5f) g_popHits.push_back({7, RectF(bx - S(4), by + bh - S(10), bw + S(8), S(10))});   // opened: click or drag along the edge to move in the song
-                }
+                edgeLight(bx, by, bw, bh, (!playing && k < 0.5f) ? .45f : 1.f, openA > 0.5f);
             }
         } else if (g_popKind == POP_NEXT && m) {   // Up next: the song that just started on its own
             {   // the cover, blurred and faint: there, but quiet behind the words; a new song's crossfades in over the old one's
