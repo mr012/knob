@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.213"
+#define APP_VERSION L"1.44.214"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6782,7 +6782,24 @@ static void OsdEnsure() {   // parked if it should be; cheap when it already is 
     static bool told = false; if (!told) { told = true; LogLine(L"APP", L"Windows' bar parked"); }
 }
 static bool g_osdHookSeen = false;   // the hook has caught the bar being shown at least once: the signal works on this Windows
-static bool BriGateOn() { return g_osdParked && g_osdHookWnd && g_osdHookSeen; }   // otherwise (bar not found, or never seen shown) every change shows the card, as before
+static bool AdaptiveBrightnessOn() {   // Windows' "change brightness automatically when lighting changes", for the power source in use now (looked up at most every 5 s)
+    static DWORD at = 0; static bool on = false;
+    DWORD now = GetTickCount(); if (at && now - at < 5000) return on; at = now;
+    typedef DWORD (WINAPI* PGet)(HKEY, GUID**); typedef DWORD (WINAPI* PRead)(HKEY, const GUID*, const GUID*, const GUID*, LPDWORD);
+    static HMODULE m = LoadLibraryW(L"powrprof.dll"); if (!m) return on = false;
+    auto get = (PGet)(void*)GetProcAddress(m, "PowerGetActiveScheme");
+    SYSTEM_POWER_STATUS ps{}; GetSystemPowerStatus(&ps);
+    auto rd = (PRead)(void*)GetProcAddress(m, ps.ACLineStatus == 1 ? "PowerReadACValueIndex" : "PowerReadDCValueIndex");
+    if (!get || !rd) return on = false;
+    static const GUID sub = {0x7516b95f, 0xf776, 0x4464, {0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99}};    // display
+    static const GUID adapt = {0xfbd9aa66, 0x9553, 0x4097, {0xba, 0x44, 0xed, 0x6e, 0x9d, 0x65, 0xea, 0xb8}};  // adaptive brightness
+    GUID* sch = nullptr; DWORD v = 0; on = false;
+    if (get(nullptr, &sch) == ERROR_SUCCESS && sch) { on = rd(nullptr, sch, &sub, &adapt, &v) == ERROR_SUCCESS && v != 0; LocalFree(sch); }
+    return on;
+}
+// Only with adaptive brightness on can a change come from the light sensor; without it, every change is a key (or Windows' slider) and shows the card.
+// With it on: the bar is parked and watched, and its show is the "key" signal; until the hook has seen it once, every change shows the card, as before.
+static bool BriGateOn() { return AdaptiveBrightnessOn() && g_osdParked && g_osdHookWnd && g_osdHookSeen; }
 static void OsdRecover() {   // at start, before anything else touches the bar: one a Knob that didn't get to clean up left parked or hidden
     HWND w = OsdFind(); if (!w) return;
     RECT r; OsdRect(w, r);
