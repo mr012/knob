@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.211"
+#define APP_VERSION L"1.44.212"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7366,7 +7366,7 @@ static void PopShow(int kind) {
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(hm, &mi);
     RECT wa = mi.rcWork;
     int w = (int)S(kind == POP_MEDIA ? 437 : 380), hh = 0;   // the media flyout is 15% longer than Up next and the lock keys
-    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 136, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
+    if (kind == POP_MEDIA) { static const int lh[6] = {158, 160, 136, 136, 142, 58}; hh = (int)S(lh[std::max(0, std::min(5, g_fLayout))]); }   // the island's window is its opened size; the pill sits inside it
     else if (kind == POP_NEXT) hh = (int)S(56);
     else SmallCardSize(kind, w, hh);   // the small cards: the same size on the flyout and beside the media flyout
     if (wasShown && !sameKind) KLog(L"FLY", L"kind swap %d -> %d while %s (size %dx%d -> %dx%d)", g_popKind, kind, g_popDir == 1 ? L"arriving" : g_popDir == -1 ? L"leaving" : L"resting", g_popW, g_popH, w, hh);
