@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.212"
+#define APP_VERSION L"1.44.213"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5860,7 +5860,7 @@ static DWORD g_popT0 = 0, g_popHideAt = 0;
 static int g_popLift = 0; static bool g_popBottom = false; static RECT g_popWa{};   // Windows' own volume bar is up: the flyout rises above it for this appearance only
 static POINT g_popAt;                    // where it rests
 static float PopMediaLift() {   // the media flyout (and Up next) rest this much higher, always, where they sit when a level card is under them: nothing moves when the card comes or goes
-    return g_popKind == POP_MEDIA || g_popKind == POP_NEXT ? (S(48) + S(8)) * (g_popBottom ? 1.f : -1.f) : 0.f;
+    return g_popKind == POP_MEDIA || g_popKind == POP_NEXT ? g_popBottom ? S(48) + S(8) - S(24) : -(S(48) + S(8)) : 0.f;   // the card at the bottom sits half its height lower, so the flyout above it comes down by as much
 }
 static int g_popSlide = 0;               // pixels it travels while arriving / leaving (signed)
 static bool g_popShown = false, g_popHover = false, g_popList = false, g_popLv = false, g_popChipCycles = false;
@@ -6843,7 +6843,8 @@ static bool g_popRs = false; static int g_popRsW0, g_popRsH0, g_popRsW1, g_popRs
 static POINT PopAnchor(int w, int h) {   // where a flyout of this size rests on its screen
     const RECT& wa = g_popWa; int mH = (int)S(24), mB = (int)S(44);   // rests low; it only rises above Windows' own volume or brightness bar while that bar is up
     int x = g_fPos == 1 || g_fPos == 4 ? wa.left + mH : g_fPos == 2 || g_fPos == 5 ? wa.right - mH - w : wa.left + (wa.right - wa.left - w) / 2;
-    int y = g_fPos >= 3 ? wa.top + mH : wa.bottom - mB - h;
+    int sh = (g_popKind == POP_LOCK || g_popKind == POP_DEV || g_popKind == POP_LVL) && g_fPos < 3 ? h / 2 : 0;   // the small cards (level, lock keys, speaker) sit lower by half their height
+    int y = g_fPos >= 3 ? wa.top + mH : wa.bottom - mB - h + sh;
     return POINT{x, y};
 }
 static void PopResizeStep() {
@@ -7155,7 +7156,7 @@ static void VolCardULW() {   // the card follows the media flyout: same slide, s
     if (!g_vcOn || !g_vc || !g_cvVc.dib) return;
     HDC sdc = GetDC(nullptr), mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvVc.dib);
     int w = g_cvVc.w, h = g_cvVc.h;
-    int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h : g_popAt.y - g_popLift;   // always the card's own spot by the screen edge: at the bottom the media flyout rises above it, at the top it moves down below it
+    int restY = g_popBottom ? g_popAt.y - g_popLift + g_popH - h + h / 2 : g_popAt.y - g_popLift;   // always the card's own spot by the screen edge: at the bottom the media flyout rises above it, at the top it moves down below it
     POINT dst = {g_popAt.x + (g_popW - w) / 2, restY + (int)lroundf(g_popSlide * (1 - g_vcK))}, src = {0, 0}; SIZE sz = {w, h};
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_vcK))), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_vc, sdc, &dst, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
