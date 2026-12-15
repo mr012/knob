@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.215"
+#define APP_VERSION L"1.44.216"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5024,6 +5024,7 @@ static void BlackDestroy() {
 }
 static void BlackoutEnd(bool now = false) {   // now = at exit: no fade, never leave the screens dark
     if (g_blackWnds.empty()) return;
+    if (g_blackDir == -1 && !now) return;   // already ending (every mouse move while it fades out asks again)
     if (g_blackCursorHidden) { ShowCursor(TRUE); g_blackCursorHidden = false; }
     for (auto& bp : g_blackPrev) {   // brightness back first, under the black; a monitor not back yet is owed it
         bool here = false; for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].name == bp.first) { g_mons[i].pct = bp.second; MonSet(i, 0, bp.second); here = true; }
@@ -7349,6 +7350,17 @@ static void PopShow(int kind) {
     g_crumb = "PopShow";
     if ((kind == POP_MEDIA || kind == POP_NEXT) && !MediaCur() && !g_popTry) return;
     if (FullscreenBusy() && kind != POP_LVL) return;   // a game or full-screen video: no flyouts, except the volume and brightness card
+    if (kind == POP_LVL && FullscreenBusy()) {   // what's in front, once per full-screen app: to see why a card might not show over it
+        static HWND seen = nullptr; HWND fg = GetForegroundWindow();
+        if (fg && fg != seen) {
+            seen = fg; wchar_t cls[96] = {}; GetClassNameW(fg, cls, 96);
+            QUERY_USER_NOTIFICATION_STATE q = QUNS_ACCEPTS_NOTIFICATIONS; SHQueryUserNotificationState(&q);
+            DWORD pid = 0; GetWindowThreadProcessId(fg, &pid); wchar_t exe[MAX_PATH] = L"?"; HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (ph) { DWORD n = MAX_PATH; if (QueryFullProcessImageNameW(ph, 0, exe, &n)) { const wchar_t* b = wcsrchr(exe, L'\\'); if (b) memmove(exe, b + 1, (wcslen(b + 1) + 1) * sizeof(wchar_t)); } CloseHandle(ph); }
+            DWORD band = 0; typedef BOOL (WINAPI* PGB)(HWND, DWORD*); static PGB gb = (PGB)(void*)GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetWindowBand"); if (gb) gb(fg, &band);
+            LogLine(L"APP", (L"level card over a full-screen app: " + std::wstring(exe) + L" (" + cls + L"), state " + std::to_wstring((int)q) + L", topmost " + ((GetWindowLongW(fg, GWL_EXSTYLE) & WS_EX_TOPMOST) ? L"yes" : L"no") + L", band " + std::to_wstring(band)).c_str());
+        }
+    }
 #ifdef KNOB_DEMO
     if (g_demo && !g_cover) {   // demo: a cover like the design's, so the layouts can be compared side by side
         g_cover = new Gdiplus::Bitmap(128, 128, PixelFormat32bppPARGB); g_coverGen++;
