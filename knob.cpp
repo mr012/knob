@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.216"
+#define APP_VERSION L"1.44.217"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -69,7 +69,7 @@ enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SH
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
        WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42 };   // the display report is written; Windows tried to show its (parked) bar
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_MEDIAFLIP = 40 };
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_BRIEND = 31, TIMER_MEDIAFLIP = 40 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -7037,13 +7037,10 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
     const float pad = S(16), gap = S(14);
     int el = g_lvlEnterT0 ? (int)(GetTickCount() - g_lvlEnterT0) : LVL_ENTER_MS;
     float et = g_lvlEnterMs <= 0 ? 1.f : std::max(0.f, std::min(1.f, el / (float)g_lvlEnterMs));
-    float fill = 1 - powf(1 - et, 3);   // the fill: the same time and the same easing as the card's slide, so both arrive together
-    float c1 = 1.70158f, c3 = c1 + 1, pop = et >= 1 ? 1.f : 1 + c3 * powf(et - 1, 3) + c1 * powf(et - 1, 2);   // the icon: grows in and settles, a touch of overshoot
+    (void)et;
+    const float fill = 1;   // the card comes in with its bar already at the level, like Windows' own; only the card itself slides and fades in
     float lvl = std::max(0.f, std::min(100.f, g_lvlShown));
-    {   // the icon
-        Color ic = T.t2; ic = Color((BYTE)(ic.GetA() * std::min(1.f, et * 1.6f)), ic.GetR(), ic.GetG(), ic.GetB());
-        LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lvl / 100.f * fill, el < g_lvlEnterMs), S(20) * (0.6f + 0.4f * pop), ic, pad + S(10), H / 2);   // the entrance drives it directly; after that it glides
-    }
+    LevelIcon(g, g_popLvlBri, g_popLvlMute, LevelIconStep(lvl / 100.f, el < g_lvlEnterMs), S(20), T.t2, pad + S(10), H / 2);   // a new card starts at its level; after that the icon glides
     Font fSm(g_famText, S(12), FontStyleRegular, UnitPixel), fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
     float num = g_popLvlBri ? 0.f : TextW(g, L"100", &fNum);   // a column as wide as "100", ending where the right margin starts
     float padR = g_popLvlBri ? pad + S(3) : pad;   // the sun's rays don't reach the edge of its box: the bar stops as far from the right as the rays sit from the left
@@ -7128,7 +7125,7 @@ static void LevelSetFrom(float x) {   // a click or drag on the card's bar: that
 }
 static int LevelCardW() {
     Font fNum(g_famSemi, S(13), FontStyleRegular, UnitPixel);
-    float inner = S(124) + MeasureW(L"100", &fNum) + S(14);   // the volume's slider and number column; brightness has the same length, its slider takes the number's space
+    float inner = S(101) + MeasureW(L"100", &fNum) + S(14);   // (the slider 23 px shorter: the card 10% shorter than it was)   // the volume's slider and number column; brightness has the same length, its slider takes the number's space
     return (int)(S(16) + S(20) + S(14) + inner + S(16));   // one length for both cards (a long screen name is cut short)
 }
 // The volume card beside the media flyout: while a song plays, a volume change shows the media flyout and this card just above it
@@ -9563,7 +9560,9 @@ static void FlyoutKeysSync() {
     g_inKeys = want; InputSync();
 }
 static bool g_volKeyArmed = false;
+static DWORD g_otherKeyT = 0, g_briEvtT = 0;   // a volume or media key (Windows shows its bar for those too); the last brightness change
 static void FlyoutKey(USHORT vk) {
+    g_otherKeyT = GetTickCount();
     if (vk >= VK_VOLUME_MUTE && vk <= VK_VOLUME_UP) {   // a volume key: the level is still moving, so show the flyout a moment later (also covers drivers that don't announce the change)
         KLog(L"FLY", L"volume key %u heard (media flyout %s, player %s, panel %s)", (unsigned)vk, g_popMedia ? L"on" : L"off", MediaCur() ? L"known" : L"none", g_visible ? L"open" : L"closed");
         if (g_popMedia) MediaStart();
@@ -11100,6 +11099,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP_OSDSHOWN:   // Windows tried to show its parked bar: a brightness change waiting for it was a key
         g_osdBarT = GetTickCount();
         if (!g_osdHookSeen) { g_osdHookSeen = true; LogLine(L"APP", L"Windows' parked bar seen on a key press: brightness cards only for keys from now on"); }
+        if (g_hasInternal && g_osdReplace && (g_intPct == 0 || g_intPct >= 100)) SetTimer(h, TIMER_BRIEND, 220, nullptr);   // at 0 or 100 a brightness key changes nothing: no event, only this
         if (g_briPendPct >= 0 && GetTickCount() - g_briPendT <= 450) { int p = g_briPendPct; g_briPendPct = -1; KillTimer(h, TIMER_BRIWAIT); KLog(L"FLY", L"brightness changed (bar came after) -> brightness card"); PopLevel(true, p, false, g_briPendName); }
         return 0;
     case WM_APP_DDCREPORT: {
@@ -11169,6 +11169,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_HOTKEY: if (wp >= 100 && (int)wp < 100 + (int)g_sc.size()) RunHotkey(g_sc[wp - 100].act, g_sc[wp - 100].param); return 0;
     case WM_APP_AUDIOCHANGED: SetTimer(h, TIMER_AUDIODEBOUNCE, 200, nullptr); return 0;
     case WM_APP_BRIKEY: {   // the built-in screen's brightness changed (its keys, Windows' slider, or Knob)
+        g_briEvtT = GetTickCount();
         int b = std::max(0, std::min(100, (int)wp)), ii = -1;
         for (int i = 0; i < (int)g_mons.size(); i++) if (g_mons[i].internal) { ii = i; break; }
         if (ii < 0) {   // the monitor list isn't there yet (Knob just started): the card shows with the level the event carries
@@ -11329,6 +11330,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LASTINPUTINFO li = {sizeof(li)};
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
             if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
+            return 0;
+        } else if (wp == TIMER_BRIEND) {   // Windows showed its bar and nothing else explains it: a brightness key at 0 or 100, the card shows where it stays
+            KillTimer(h, TIMER_BRIEND);
+            DWORD now = GetTickCount();
+            if (now - g_briEvtT > 400 && now - g_otherKeyT > 500 && (g_intPct == 0 || g_intPct >= 100)) { KLog(L"FLY", L"brightness key at %d%% -> brightness card", g_intPct); PopLevel(true, g_intPct, false, L""); }
             return 0;
         } else if (wp == TIMER_BRIWAIT) {   // no bar came: the light sensor changed it; the level is already updated, no card
             KillTimer(h, TIMER_BRIWAIT);
