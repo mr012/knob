@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.217"
+#define APP_VERSION L"1.44.218"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5049,6 +5049,11 @@ static LRESULT CALLBACK BlackProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); if (GetWindowLongPtrW(h, GWLP_USERDATA) & 1) PaintClock(h, dc); EndPaint(h, &ps); return 0; }
     case WM_SETCURSOR: SetCursor(nullptr); return TRUE;
     case WM_TIMER: {   // one fade step; smooth start and end
+        if (wp == 3) {   // Windows' own "last input" time: keyboard, mouse, touchpad, pen, whatever window they went to
+            LASTINPUTINFO li = {sizeof(li)};
+            if (g_blackDir != -1 && GetLastInputInfo(&li) && (int)(li.dwTime - g_blackTick) > 800) { KillTimer(h, 3); BlackoutEnd(); }   // not the click or key that started it
+            return 0;
+        }
         if (wp == 2) { SetWindowLongPtrW(h, GWLP_USERDATA, ((LONG_PTR)(GetTickCount() % 9409) << 1) | 1); InvalidateRect(h, nullptr, FALSE); return 0; }   // the clock: next minute, a little elsewhere
         float t = std::min(1.f, (GetTickCount() - g_blackT0) / (float)BLACK_FADE), e = t * t * (3 - 2 * t);
         int target = g_blackDir == 1 ? 255 : 0;
@@ -5098,6 +5103,7 @@ static void BlackoutStart() {
     GetCursorPos(&g_blackPt); g_blackTick = GetTickCount();
     g_blackDir = 1; g_blackA0 = 0; g_blackA = 0; g_blackT0 = GetTickCount();
     SetTimer(g_blackWnds[0], 1, 15, nullptr);
+    SetTimer(g_blackWnds[0], 3, 100, nullptr);   // any key or mouse anywhere ends it, also when the black isn't the window in front
 }
 static void ClickOutput(int i);
 static std::map<std::wstring, DWORD> g_outArrived;   // when each output last appeared (a default that moved to a device that just connected is Windows' doing, not yours)
