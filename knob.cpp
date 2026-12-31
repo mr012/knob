@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.219"
+#define APP_VERSION L"1.44.220"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -8330,6 +8330,26 @@ static void PartyStart() {
 }
 
 // ---------------------------------------------------------------- Turn off displays: the timer, and the clock on the black screen
+// Something is being watched: an app has asked Windows to keep the screen on (browsers and players do while a video plays where it can
+// be seen, and stop for a video in a background tab or a minimized window), or the player of the song that's playing is the window in front.
+static bool WatchingSomething() {
+    typedef LONG (WINAPI* PCNPI)(int, PVOID, ULONG, PVOID, ULONG);
+    static PCNPI cnpi = (PCNPI)(void*)GetProcAddress(LoadLibraryW(L"powrprof.dll"), "CallNtPowerInformation");
+    static DWORD said = 0; DWORD now = GetTickCount(); bool say = !said || now - said > 600000;   // logged at most every 10 minutes (this is asked every 15 s)
+    ULONG es = 0;
+    if (cnpi && cnpi(16 /* SystemExecutionState */, nullptr, 0, &es, sizeof(es)) == 0 && (es & ES_DISPLAY_REQUIRED)) { if (say) { said = now; KLog(L"OFF", L"idle, but an app keeps the screen on (a video): not turned off"); } return true; }
+    HWND fg = GetForegroundWindow(); MSess* m = MediaCur();
+    if (fg && !IsIconic(fg) && m && m->status == 4) {   // playing, and its player in front?
+        DWORD pid = 0; GetWindowThreadProcessId(fg, &pid); wchar_t exe[MAX_PATH] = {}; HANDLE ph = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (ph) { DWORD n = MAX_PATH; if (!QueryFullProcessImageNameW(ph, 0, exe, &n)) exe[0] = 0; CloseHandle(ph); }
+        std::wstring e = exe; size_t sl = e.find_last_of(L'\\'); if (sl != std::wstring::npos) e = e.substr(sl + 1);
+        size_t dot = e.rfind(L'.'); if (dot != std::wstring::npos) e = e.substr(0, dot);
+        std::wstring a = m->aumid;
+        for (auto& c : e) c = towlower(c); for (auto& c : a) c = towlower(c);
+        if (e.size() >= 3 && a.find(e) != std::wstring::npos) { if (say) { said = now; KLog(L"OFF", L"idle, but the playing player is in front: not turned off"); } return true; }
+    }
+    return false;
+}
 static void ScreenOffNow() { HideFlyout(); SetTimer(g_hwnd, TIMER_SCREENOFF, 500, nullptr); }   // after the click settles
 static bool IsClockScreen(const RECT& rc) {   // does this screen show the clock on the black screen?
     if (!g_offClock) return false;
@@ -11347,7 +11367,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (!mins || !g_blackWnds.empty() || g_party || FullscreenBusy() || SessionLocked()) return 0;   // not set, already off, a party, a full-screen video / game, or locked
             LASTINPUTINFO li = {sizeof(li)};
             static DWORD firedFor = 0;   // the idle period it last turned the screens off for: once per idle period, never again until there's new input
-            if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u) { firedFor = li.dwTime; ScreenOffNow(); }
+            if (GetLastInputInfo(&li) && li.dwTime != firedFor && GetTickCount() - li.dwTime >= (DWORD)mins * 60000u && !WatchingSomething()) { firedFor = li.dwTime; ScreenOffNow(); }   // not while a video plays where you can see it (checked again next time)
             return 0;
         } else if (wp == TIMER_BRIEND) {   // Windows showed its bar and nothing else explains it: a brightness key at 0 or 100, the card shows where it stays
             KillTimer(h, TIMER_BRIEND);
