@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.220"
+#define APP_VERSION L"1.44.221"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5408,45 +5408,67 @@ static DWORD WINAPI LevelProc(LPVOID) {
         for (auto& x : g_lv) x = 0;
         CoUninitialize(); return 0;
     }
-    IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioClient* ac = nullptr; IAudioCaptureClient* cc = nullptr; WAVEFORMATEX* wf = nullptr;
-    bool ok = SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en))
-        && SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))
-        && SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac))
-        && SUCCEEDED(ac->GetMixFormat(&wf))
-        && SUCCEEDED(ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, wf, nullptr))
-        && SUCCEEDED(ac->GetService(__uuidof(IAudioCaptureClient), (void**)&cc))
-        && SUCCEEDED(ac->Start());
-    if (ok) {
+    // Every speaker that's playing, not just Windows' main one: an app sent to another speaker (Spotify only on the Bluetooth one,
+    // say) is heard too. Each speaker is recorded the way Windows plays it, mixed down to one signal, and looked at together.
+    struct Cap { IAudioClient* ac = nullptr; IAudioCaptureClient* cc = nullptr; int ch = 2, bits = 32, fb = 8; float rate = 48000; };
+    std::vector<Cap> caps;
+    IMMDeviceEnumerator* en = nullptr;
+    CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    auto closeAll = [&]() { for (auto& c : caps) { if (c.ac) c.ac->Stop(); if (c.cc) c.cc->Release(); if (c.ac) c.ac->Release(); } caps.clear(); };
+    auto openAll = [&]() {
+        closeAll();
+        IMMDeviceCollection* col = nullptr; UINT n = 0;
+        if (!en || FAILED(en->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col)) || FAILED(col->GetCount(&n))) { if (col) col->Release(); return; }
+        for (UINT k = 0; k < n; k++) {
+            IMMDevice* d = nullptr; Cap c; WAVEFORMATEX* wf = nullptr;
+            if (FAILED(col->Item(k, &d))) continue;
+            bool ok = SUCCEEDED(d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&c.ac)) && SUCCEEDED(c.ac->GetMixFormat(&wf))
+                && SUCCEEDED(c.ac->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, wf, nullptr))
+                && SUCCEEDED(c.ac->GetService(__uuidof(IAudioCaptureClient), (void**)&c.cc)) && SUCCEEDED(c.ac->Start());
+            if (ok) { c.ch = std::max(1, (int)wf->nChannels); c.bits = wf->wBitsPerSample; c.fb = wf->nBlockAlign; c.rate = (float)wf->nSamplesPerSec; caps.push_back(c); }
+            else { if (c.cc) c.cc->Release(); if (c.ac) c.ac->Release(); }
+            if (wf) CoTaskMemFree(wf);
+            d->Release();
+        }
+        col->Release();
+    };
+    openAll();
+    if (!caps.empty()) {
         const int N = 1024;
         std::vector<float> ring(N, 0.f), re(N), im(N), win(N);
         for (int i = 0; i < N; i++) win[i] = 0.5f - 0.5f * cosf(6.2831853f * i / (N - 1));
-        const int ch = std::max(1, (int)wf->nChannels), bits = wf->wBitsPerSample, fb = wf->nBlockAlign;
-        const float rate = (float)wf->nSamplesPerSec;
+        const float rate = caps[0].rate;   // the bands are placed for this rate; other speakers run at the same or close (the mix format is nearly always 48 kHz)
         int lo[LV_N], hi[LV_N];
         for (int b = 0; b < LV_N; b++) {   // 40 Hz .. 14 kHz, evenly on a log scale like hearing
             float f0 = 40.f * powf(350.f, (float)b / LV_N), f1 = 40.f * powf(350.f, (float)(b + 1) / LV_N);
             lo[b] = std::max(1, (int)(f0 * N / rate)); hi[b] = std::max(lo[b] + 1, (int)(f1 * N / rate));
         }
         int wpos = 0; float agc = 0.02f, sm[LV_N] = {};
-        DWORD lastPkt = GetTickCount();
+        DWORD lastPkt = GetTickCount(), lastOpen = GetTickCount();
         while (!g_lvStop) {
             Sleep(16);
-            UINT32 pk = 0;
-            while (SUCCEEDED(cc->GetNextPacketSize(&pk)) && pk) {
-                BYTE* d = nullptr; UINT32 fr = 0; DWORD fl = 0;
-                if (FAILED(cc->GetBuffer(&d, &fr, &fl, nullptr, nullptr))) break;
-                for (UINT32 i = 0; i < fr; i++) {
-                    float v = 0;
-                    if (!(fl & AUDCLNT_BUFFERFLAGS_SILENT)) {
-                        const BYTE* f = d + (size_t)i * fb;
-                        for (int c = 0; c < ch && c < 2; c++) v += bits == 32 ? ((const float*)f)[c] : ((const short*)f)[c] / 32768.f;
+            // the loudest speaker's packets this step go into the ring (one speaker playing is the usual case; two playing the same song look alike)
+            size_t best = 0; float bestE = -1; std::vector<std::vector<float>> got(caps.size());
+            for (size_t ci = 0; ci < caps.size(); ci++) {
+                auto& c = caps[ci]; UINT32 pk = 0; float e = 0;
+                while (SUCCEEDED(c.cc->GetNextPacketSize(&pk)) && pk) {
+                    BYTE* d = nullptr; UINT32 fr = 0; DWORD fl = 0;
+                    if (FAILED(c.cc->GetBuffer(&d, &fr, &fl, nullptr, nullptr))) break;
+                    for (UINT32 i = 0; i < fr; i++) {
+                        float v = 0;
+                        if (!(fl & AUDCLNT_BUFFERFLAGS_SILENT)) {
+                            const BYTE* f = d + (size_t)i * c.fb;
+                            for (int ch = 0; ch < c.ch && ch < 2; ch++) v += c.bits == 32 ? ((const float*)f)[ch] : ((const short*)f)[ch] / 32768.f;
+                        }
+                        got[ci].push_back(v); e += v * v;
                     }
-                    ring[wpos] = v; wpos = (wpos + 1) % N;
+                    c.cc->ReleaseBuffer(fr);
                 }
-                cc->ReleaseBuffer(fr);
-                lastPkt = GetTickCount();
+                if (!got[ci].empty() && e > bestE) { bestE = e; best = ci; }
             }
+            if (bestE >= 0) { for (float v : got[best]) { ring[wpos] = v; wpos = (wpos + 1) % N; } lastPkt = GetTickCount(); }
             if (GetTickCount() - lastPkt > 120) { for (auto& x : ring) x = 0; }   // nothing playing: Windows sends no packets at all
+            if (GetTickCount() - lastPkt > 3000 && GetTickCount() - lastOpen > 3000) { lastOpen = GetTickCount(); openAll(); if (caps.empty()) break; }   // quiet a while: a speaker may have come or gone
             for (int i = 0; i < N; i++) { re[i] = ring[(wpos + i) % N] * win[i]; im[i] = 0; }
             Fft(re.data(), im.data(), N);
             float lv[LV_N], mx = 0;
@@ -5462,9 +5484,9 @@ static DWORD WINAPI LevelProc(LPVOID) {
                 g_lv[b] = sm[b];
             }
         }
-        ac->Stop();
     }
-    if (cc) cc->Release(); if (ac) ac->Release(); if (dev) dev->Release(); if (en) en->Release(); if (wf) CoTaskMemFree(wf);
+    closeAll();
+    if (en) en->Release();
     for (auto& x : g_lv) x = 0;
     CoUninitialize();
     return 0;
