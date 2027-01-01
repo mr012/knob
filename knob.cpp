@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.221"
+#define APP_VERSION L"1.44.222"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -2756,7 +2756,7 @@ enum : wchar_t {
 // ---------------------------------------------------------------- layout model
 enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -2777,7 +2777,6 @@ static float PaneBottom() { return g_H - S(FTR); }
 static float PaneX() { return S(12); }
 static float PaneW() { return g_W - S(24); }   // 12 px each side; the scrollbar sits in the margin, over the window edge
 
-static const float APPLINE = 22;
 static const int SP_SOUND_PAGE = 1;   // Settings › Sound (where the routing lives)
 static bool OutHasApps(int i) {   // some app is sent to this speaker on its own
     for (auto& a : g_apps) { if (a.system) continue; auto r = AppRoutes(a); if (std::find(r.begin(), r.end(), g_out[i].id) != r.end()) return true; }
@@ -2815,7 +2814,6 @@ static void Layout() {
         h3(L"OUTPUT", 24);
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
-            if (OutHasApps(i)) { g_els.back().r.Height += S(APPLINE); y += S(APPLINE); }   // a line of app icons under the name
             if (OutOpen(i) > 0.5f) { std::wstring wt = CopyWarnText(g_out[i].id); if (!wt.empty()) { g_els.push_back({E_NOTE, -1, RectF(x + S(52), y + S(2), w - S(60), S(18)), wt}); y += S(22); } }   // a copy speaker that keeps cutting out, or came back: one line under it
             { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
@@ -2920,6 +2918,7 @@ static RectF DelayPopup(const RectF& chip) {   // the design's "bstep" popup: 25
 static RectF DlMinus(const RectF& pop) { return RectF(pop.X + S(14), pop.Y + S(37), S(34), S(34)); }
 static RectF DlPlus(const RectF& pop) { return RectF(pop.X + pop.Width - S(14) - S(34), pop.Y + S(37), S(34), S(34)); }
 static RectF DlReset(const RectF& pop) { float w = S(22) + MeasureW(L"Reset", g_f11s); return RectF(pop.X + pop.Width - S(14) - w, pop.Y + pop.Height - S(12) - S(24), w, S(24)); }
+static RectF DlZero(const RectF& pop) { RectF r = DlReset(pop); float w = S(22) + MeasureW(L"0 ms", g_f11s); return RectF(r.X - S(8) - w, r.Y, w, r.Height); }   // no wait at all
 static bool InUse(int i) { auto u = UsedSpeakers(); return i >= 0 && i < (int)g_out.size() && std::find(u.begin(), u.end(), g_out[i].id) != u.end(); }
 static int DelayOf(int i) { return ShownDelay(g_out[i].id); }   // how long this speaker waits; the slowest shows 0
 static bool HasDelayChip(int i) { return SpeakersInUse() > 1 && InUse(i) && (DelayOf(i) > 0 || g_delayOpen == i); }
@@ -3066,7 +3065,7 @@ static Hit HitTest(float x, float y) {
     if (g_delayOpen >= 0 && DelayAnchor(dchip)) {
         RectF pop = DelayPopup(dchip);
         if (InRect(pop, x, y)) {
-            h.h = InRect(DlMinus(pop), x, y) ? H_DLMINUS : InRect(DlPlus(pop), x, y) ? H_DLPLUS : InRect(DlReset(pop), x, y) ? H_DLRESET : H_MENUBG;
+            h.h = InRect(DlMinus(pop), x, y) ? H_DLMINUS : InRect(DlPlus(pop), x, y) ? H_DLPLUS : InRect(DlReset(pop), x, y) ? H_DLRESET : InRect(DlZero(pop), x, y) ? H_DLZERO : H_MENUBG;
             return h;
         }
     }
@@ -4003,10 +4002,24 @@ static void DrawEl(Graphics& g, int index) {
             Icon(g, "speaker", S(13), on ? T.accent : (hov ? T.t1 : T.t3), c.X + S(9) + S(6.5f), c.Y + c.Height / 2);
             PillText(g, lbl.c_str(), g_f11, on || hov ? T.t1 : T.t3, RectF(c.X + S(29), c.Y, c.Width - S(29) - S(9), c.Height));
         }
-        if (e.k == E_OUT && OutHasApps(e.idx)) {   // which apps play here: icons only, each covering a fifth of the next
-            float ix = nx, iy = cy1 + S(15), isz = S(18);
+        if (e.k == E_OUT && HasDelayChip(e.idx)) {
+            wchar_t t[32]; swprintf(t, 32, L"+%d ms", DelayOf(e.idx));
+            g_delayChipW = S(9) + S(14) + S(7) + TextW(g, t, g_f11s) + S(11);
+            RectF c = DelayChip(e);
+            maxW = c.X - S(8) - nx;
+            bool hov = hovEl && g_hover.h == H_DELAYCHIP, open = g_delayOpen == e.idx;
+            FillRound(g, hov || open ? T.subtle3 : T.subtle2, c, c.Height / 2);   // neutral pill; only the icon and time in the accent
+            Icon(g, "timer", S(14), T.accent, c.X + S(9) + S(7), c.Y + c.Height / 2);
+            PillText(g, t, g_f11s, T.accent, RectF(c.X + S(30), c.Y, c.Width - S(30), c.Height));
+        }
+        float appsEnd = e.r.X + e.r.Width - S(14);   // which apps play here: small icons at the end of the name line, each covering a fifth of the next
+        if (e.k == E_OUT && HasDelayChip(e.idx)) appsEnd = DelayChip(e).X - S(10);
+        if (e.k == E_OUT && OutHasApps(e.idx)) {
+            float isz = S(18), iy = cy1 - isz / 2;
             std::vector<AppGroup*> here;
             for (auto& a : g_apps) { if (a.system) continue; auto r = AppRoutes(a); if (std::find(r.begin(), r.end(), g_out[e.idx].id) != r.end()) here.push_back(&a); }
+            float gw = here.empty() ? 0.f : isz + (here.size() - 1) * (isz - S(4)), ix = appsEnd - gw;
+            maxW = std::min(maxW, ix - S(10) - nx); appsEnd = ix - S(10);   // the name and its details stop before them
             for (int k = (int)here.size() - 1; k >= 0; k--) {   // right to left, so each icon sits on top of the one after it
                 RectF ir(ix + k * (isz - S(4)), iy, isz, isz);
                 Gdiplus::Bitmap* icn = here[k]->path.empty() ? nullptr : GetProcInfo(here[k]->path).icon;
@@ -4019,16 +4032,6 @@ static void DrawEl(Graphics& g, int index) {
                 }
             }
         }
-        if (e.k == E_OUT && HasDelayChip(e.idx)) {
-            wchar_t t[32]; swprintf(t, 32, L"+%d ms", DelayOf(e.idx));
-            g_delayChipW = S(9) + S(14) + S(7) + TextW(g, t, g_f11s) + S(11);
-            RectF c = DelayChip(e);
-            maxW = c.X - S(8) - nx;
-            bool hov = hovEl && g_hover.h == H_DELAYCHIP, open = g_delayOpen == e.idx;
-            FillRound(g, hov || open ? T.subtle3 : T.subtle2, c, c.Height / 2);   // neutral pill; only the icon and time in the accent
-            Icon(g, "timer", S(14), T.accent, c.X + S(9) + S(7), c.Y + c.Height / 2);
-            PillText(g, t, g_f11s, T.accent, RectF(c.X + S(30), c.Y, c.Width - S(30), c.Height));
-        }
         Font* nf = e.k == E_MASTER ? g_fName600 : g_fName;
         float nw = std::min(TextW(g, name.c_str(), nf), maxW * (detail.empty() ? 1.f : 0.7f));
         Text(g, name.c_str(), nf, T.t1, RectF(nx, cy1 - S(10), nw + S(2), S(20)));
@@ -4039,7 +4042,7 @@ static void DrawEl(Graphics& g, int index) {
             float dw = detail.empty() ? 0.f : std::min(TextW(g, detail.c_str(), g_fSmall), std::max(0.f, maxW - nw - S(10))) + S(9);
             std::wstring pt = std::to_wstring(pc) + L"%";
             float bx0 = after + dw, bw = S(15), bh = S(8), by0 = cy1 - bh / 2;
-            if (bx0 + bw + S(4) + TextW(g, pt.c_str(), g_fSmall) <= e.r.X + e.r.Width - S(8)) {
+            if (bx0 + bw + S(4) + TextW(g, pt.c_str(), g_fSmall) <= appsEnd) {
                 Color bc = pc <= 15 ? Color(255, 226, 74, 63) : T.t3;
                 Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bw, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
                 SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bw + S(1), cy1 - S(1.8f), S(1.5f), S(3.6f));
@@ -4465,6 +4468,7 @@ static void DrawDelayPopupBody(Graphics& g) {
     TextWrap(g, note.c_str(), g_fSmall, T.t3, RectF(pop.X + S(14), pop.Y + S(79), pop.Width - S(28), DelayNoteLines() * S(17.25f) + S(4)));
     bool canReset = DelayOf(g_delayOpen) != MeasuredShown(g_out[g_delayOpen].id);
     GhostBtn(g, DlReset(pop), L"Reset", g_hover.h == H_DLRESET, false, canReset);
+    GhostBtn(g, DlZero(pop), L"0 ms", g_hover.h == H_DLZERO, false, DelayOf(g_delayOpen) != 0);
 }
 
 static void DrawDropdown(Graphics& g) {
@@ -11521,7 +11525,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         Layout();
         Hit ht = HitTest(x, y);
         // an open popup swallows the click that closes it
-        if (g_delayOpen >= 0 && ht.h != H_DLMINUS && ht.h != H_DLPLUS && ht.h != H_DLRESET && ht.h != H_MENUBG) {
+        if (g_delayOpen >= 0 && ht.h != H_DLMINUS && ht.h != H_DLPLUS && ht.h != H_DLRESET && ht.h != H_DLZERO && ht.h != H_MENUBG) {
             bool same = ht.h == H_DELAYCHIP && ht.idx == g_delayOpen;
             g_delayOpen = -1; InvalidateRect(h, nullptr, FALSE);
             if (same || ht.h != H_DELAYCHIP) return 0;
@@ -11595,6 +11599,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             NudgeDelay(g_delayOpen, ht.h == H_DLPLUS ? 5 : -5); SaveSettings();
             SetTimer(h, TIMER_DELAYAPPLY, 350, nullptr);   // apply once the clicking stops
             if (g_set) InvalidateRect(g_set, nullptr, FALSE);
+            break;
+        case H_DLZERO:   // this speaker doesn't wait at all
+            if (g_delayOpen >= 0 && DelayOf(g_delayOpen)) { NudgeDelay(g_delayOpen, -DelayOf(g_delayOpen)); SaveSettings(); SetTimer(h, TIMER_DELAYAPPLY, 50, nullptr); if (g_set) InvalidateRect(g_set, nullptr, FALSE); }
             break;
         case H_DLRESET:   // back to what Auto sync measured
             for (auto& kv : g_delayMeasured) g_delay[kv.first] = kv.second;
