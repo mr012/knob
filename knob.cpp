@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.231"
+#define APP_VERSION L"1.44.232"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7491,7 +7491,7 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
 // screen (click-through, always on top). Both follow the mute from anywhere: Knob, the Mic key, a headset button, Windows' settings.
 static HWND g_micPill = nullptr; static Canvas g_cvMic;
 static void UpdateTrayIcon(); static void UpdateTrayTip();
-static POINT g_micAt{}; static SIZE g_micSz{}; static int g_micDir = 0; static float g_micK = 0, g_micK0 = 0; static DWORD g_micT0 = 0;   // the pill's spot and size; coming in (1) or going (-1); how far in
+static POINT g_micAt{}; static SIZE g_micSz{}; static int g_micDir = 0; static float g_micK = 0, g_micK0 = 0; static LONGLONG g_micT0 = 0; static bool g_micTbp = false;   // the pill's spot and size; coming in (1) or going (-1); how far in
 static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens out from the mic's own round spot into the full pill,
     // the icon gliding from the middle to its place and the words coming up as the pill reaches them; going, the same backwards
     if (!g_micPill) return;
@@ -7499,6 +7499,8 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
     float k = std::max(0.f, std::min(1.f, g_micK));
     float e = g_micDir < 0 ? k * k * (3 - 2 * k) : 1 - powf(1 - k, 3);   // opening eases out; closing eases both ways
     float cw = h + (w - h) * e, x0 = (w - cw) / 2;
+    float sl = 1 - powf(1 - k, 3);   // and, as before, it comes down into place from a little above (and goes back up)
+    POINT at = {g_micAt.x, g_micAt.y - (LONG)lroundf((1 - sl) * S(10))};
     HDC sdc = GetDC(nullptr); void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvMic, sdc, w, h, &bits);
     if (dib) {
         Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits); Graphics g(&canvas);
@@ -7520,7 +7522,7 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
     if (dib) {
         HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
         POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::min(1.f, k * 3)), AC_SRC_ALPHA};   // the round spot itself fades in quickly at the start
-        UpdateLayeredWindow(g_micPill, sdc, &g_micAt, &g_micSz, mdc, &src, 0, &bf, ULW_ALPHA);
+        UpdateLayeredWindow(g_micPill, sdc, &at, &g_micSz, mdc, &src, 0, &bf, ULW_ALPHA);
         SelectObject(mdc, old); DeleteDC(mdc);
     }
     ReleaseDC(nullptr, sdc);
@@ -7528,19 +7530,25 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
 static LRESULT CALLBACK MicPillProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER && wp == 1) {
         int ms = std::max(1, std::min(320, g_fAnimMs + 100));   // a little longer than the flyouts' slide: it has further to go
-        float t = std::min(1.f, (GetTickCount() - g_micT0) / (float)ms);
+        LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq);   // exact time, not the 16 ms tick, so every frame lands where it should
+        float t = std::min(1.f, (float)((q.QuadPart - g_micT0) * 1000.0 / fq.QuadPart) / ms);
         g_micK = g_micDir > 0 ? g_micK0 + (1 - g_micK0) * t : g_micK0 * (1 - t);
         MicPillPlace();
-        if (t >= 1) { KillTimer(h, 1); if (g_micDir < 0) ShowWindow(h, SW_HIDE); g_micDir = 0; }
+        if (t >= 1) { KillTimer(h, 1); if (g_micDir < 0) ShowWindow(h, SW_HIDE); g_micDir = 0; if (g_micTbp) { timeEndPeriod(1); g_micTbp = false; } }
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+static void MicPillTick() {   // start the animation: fine timer ticks (1 ms) only while it runs
+    LARGE_INTEGER q; QueryPerformanceCounter(&q); g_micT0 = q.QuadPart;
+    if (!g_micTbp) { timeBeginPeriod(1); g_micTbp = true; }
+    SetTimer(g_micPill, 1, 4, nullptr);
 }
 static void MicPillShow(bool on) {
     if (!on) {   // folds back into the round spot and fades, from wherever it is
         if (!g_micPill || !IsWindowVisible(g_micPill) || g_micDir == -1) return;
         if (g_fAnimMs <= 0) { g_micK = 0; ShowWindow(g_micPill, SW_HIDE); return; }
-        g_micDir = -1; g_micK0 = g_micK; g_micT0 = GetTickCount(); SetTimer(g_micPill, 1, 8, nullptr); return;
+        g_micDir = -1; g_micK0 = g_micK; MicPillTick(); return;
     }
     if (!g_micPill) {
         WNDCLASSW wc = {}; wc.lpfnWndProc = MicPillProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobMicPill"; RegisterClassW(&wc);
@@ -7554,7 +7562,7 @@ static void MicPillShow(bool on) {
     g_micSz = {w, h};
     bool shown = IsWindowVisible(g_micPill) && g_micDir != -1;
     if (shown || g_fAnimMs <= 0) { if (!shown) g_micK = 1; MicPillPlace(); }   // already up (a redraw, a theme change): in place
-    else { g_micDir = 1; g_micK0 = IsWindowVisible(g_micPill) ? g_micK : 0; g_micT0 = GetTickCount(); MicPillPlace(); SetTimer(g_micPill, 1, 8, nullptr); }   // opens out
+    else { g_micDir = 1; g_micK0 = IsWindowVisible(g_micPill) ? g_micK : 0; MicPillPlace(); MicPillTick(); }   // opens out
     SetWindowPos(g_micPill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 static void MicIndSync(bool force) {
