@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.234"
+#define APP_VERSION L"1.44.235"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3188,11 +3188,11 @@ static RectF TabRect(int i) {
 }
 static RectF GearRect() { return RectF(g_W - S(6) - S(32), g_H - S(FTR) + S(6), S(32), S(32)); }
 static bool IdentShown() { return g_mons.size() > 1; }   // "identify screens" only means something with two or more
-static RectF IdentRect() { RectF g = GearRect(); return IdentShown() ? RectF(g.X - S(10) - S(32), g.Y, S(32), S(32)) : RectF(g.X, g.Y, 0, 0); }   // hidden: the buttons beside it close up
-static RectF RefreshRect() { RectF i = IdentRect(); return RectF(i.X - S(10) - S(32), i.Y, S(32), S(32)); }
-static RectF MicAllRect() { RectF r = RefreshRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }
-static RectF BtSetRect() { RectF r = MicAllRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Windows' Bluetooth & devices page
-static RectF AwakeRect() { RectF r = BtSetRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Keep awake, on or off
+static RectF IdentRect() { RectF g = GearRect(); return IdentShown() ? RectF(g.X - S(4) - S(32), g.Y, S(32), S(32)) : RectF(g.X, g.Y, 0, 0); }   // hidden: the buttons beside it close up
+static RectF RefreshRect() { RectF i = IdentRect(); return RectF(i.X - S(4) - S(32), i.Y, S(32), S(32)); }
+static RectF MicAllRect() { RectF r = RefreshRect(); return RectF(r.X - S(4) - S(32), r.Y, S(32), S(32)); }
+static RectF BtSetRect() { RectF r = MicAllRect(); return RectF(r.X - S(4) - S(32), r.Y, S(32), S(32)); }   // Windows' Bluetooth & devices page
+static RectF AwakeRect() { RectF r = BtSetRect(); return RectF(r.X - S(4) - S(32), r.Y, S(32), S(32)); }   // Keep awake, on or off
 static int g_delayOpen = -1;     // output whose sync-delay popup is open
 static std::map<int, float> g_appChipW;   // measured when drawn: the chip is as wide as its label, up to a limit
 static RectF AppOutChip(const El& e) { auto it = g_appChipW.find(e.idx); float w = it != g_appChipW.end() ? it->second : S(122); return RectF(e.r.X + e.r.Width - S(8) - w, e.r.Y + S(22) - S(13), w, S(26)); }
