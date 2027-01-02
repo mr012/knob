@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.235"
+#define APP_VERSION L"1.44.236"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7519,21 +7519,25 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
 static HWND g_micPill = nullptr; static Canvas g_cvMic;
 static void UpdateTrayIcon(); static void UpdateTrayTip();
 static POINT g_micAt{}; static SIZE g_micSz{}; static int g_micDir = 0; static float g_micK = 0, g_micK0 = 0; static LONGLONG g_micT0 = 0; static bool g_micTbp = false;   // the pill's spot and size; coming in (1) or going (-1); how far in
-static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens out from the mic's own round spot into the full pill,
-    // the icon gliding from the middle to its place and the words coming up as the pill reaches them; going, the same backwards
+static void MicPillPlace() {   // the pill at k (0 gone .. 1 there)
     if (!g_micPill) return;
     int w = g_micSz.cx, h = g_micSz.cy; if (w <= 0 || h <= 0) return;
     float k = std::max(0.f, std::min(1.f, g_micK));
-    float e = k < 0.5f ? 4 * k * k * k : 1 - powf(-2 * k + 2, 3) / 2;   // one curve, eased both ways: coming and going are mirror images at the same pace
+    auto io = [](float t) { t = std::max(0.f, std::min(1.f, t)); return t < 0.5f ? 4 * t * t * t : 1 - powf(-2 * t + 2, 3) / 2; };
+    // two steps, one after the other (going runs them backwards): first the round spot comes down from above the screen's edge,
+    // fading in and growing a little (60% to full size); then, the main part, it opens out into the pill
+    const float SPLIT = 0.4f;
+    float p = io(k / SPLIT), e = io((k - SPLIT) / (1 - SPLIT));
     float cw = h + (w - h) * e, x0 = (w - cw) / 2;
-    float sl = e;   // and, as before, it comes down into place from a little above (and goes back up), on the same curve
-    POINT at = {g_micAt.x, g_micAt.y - (LONG)lroundf((1 - sl) * S(10))};
+    float sc = 0.6f + 0.4f * p;   // the spot's size while it slides
+    POINT at = {g_micAt.x, g_micAt.y - (LONG)lroundf((1 - p) * (h + S(14)))};   // from fully above the edge of the screen
     HDC sdc = GetDC(nullptr); void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvMic, sdc, w, h, &bits);
     if (dib) {
         Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits); Graphics g(&canvas);
         g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
         g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
         g.SetCompositingMode(CompositingModeSourceOver);
+        if (sc < 0.999f) { g.TranslateTransform(w / 2.f, h / 2.f); g.ScaleTransform(sc, sc); g.TranslateTransform(-w / 2.f, -h / 2.f); }
         RectF pill(x0, 0, cw, (REAL)h);
         FillRound(g, T.dark ? Color(235, 22, 22, 22) : Color(240, 243, 243, 243), pill, h / 2.f);
         float icx = w / 2.f + (S(12) + S(8) - w / 2.f) * e;   // the icon: centred in the round spot, then at its place on the left
@@ -7548,7 +7552,7 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
     }
     if (dib) {
         HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
-        POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::min(1.f, e * 2.5f)), AC_SRC_ALPHA};   // the round spot itself fades in quickly at the start
+        POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * p), AC_SRC_ALPHA};   // fades with the slide
         UpdateLayeredWindow(g_micPill, sdc, &at, &g_micSz, mdc, &src, 0, &bf, ULW_ALPHA);
         SelectObject(mdc, old); DeleteDC(mdc);
     }
@@ -7556,7 +7560,7 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
 }
 static LRESULT CALLBACK MicPillProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER && wp == 1) {
-        int ms = std::max(1, std::min(280, g_fAnimMs + 60));   // the same both ways, a little longer than the flyouts' slide
+        int ms = std::max(1, std::min(420, (g_fAnimMs + 60) * 3 / 2));   // the same both ways; two steps, so a little longer than one slide
         LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq);   // exact time, not the 16 ms tick, so every frame lands where it should
         float t = std::min(1.f, (float)((q.QuadPart - g_micT0) * 1000.0 / fq.QuadPart) / ms);
         g_micK = g_micDir > 0 ? g_micK0 + (1 - g_micK0) * t : g_micK0 * (1 - t);
