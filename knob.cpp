@@ -13,6 +13,8 @@
 #define _UNICODE
 #endif
 #define NOMINMAX
+#include <winsock2.h>
+#include <ws2bth.h>
 #include <windows.h>
 #include <csignal>
 #include <exception>
@@ -60,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.224"
+#define APP_VERSION L"1.44.225"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -68,7 +70,7 @@ static void PopRaise();   // the flyout takes the top of the stack again, above 
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
-       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42, WM_APP_BTDONE = WM_APP + 43 };   // ...; a Bluetooth connect or disconnect request went out   // the display report is written; Windows tried to show its (parked) bar
+       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42, WM_APP_BTDONE = WM_APP + 43, WM_APP_BUDS = WM_APP + 44 };   // ...; news from a pair of earbuds Knob talks to   // ...; a Bluetooth connect or disconnect request went out   // the display report is written; Windows tried to show its (parked) bar
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_BRIEND = 31, TIMER_MEDIAFLIP = 40, TIMER_BTCONN = 41 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -239,6 +241,7 @@ struct Endpoint {
     bool bt = false;
     int battery = -1;   // Bluetooth devices that report it, percent
     std::wstring cont;  // Bluetooth devices: the physical device's container id (its music and calls outputs share it)
+    unsigned long long btAddr = 0;   // Bluetooth devices: the device's address, from the id of the driver filter its music plays through
     bool isDefault = false;
     IAudioEndpointVolume* vol = nullptr;
     float level = 0;
@@ -774,6 +777,16 @@ static bool InBtContainer(IPropertyStore* ps, int* battery = nullptr, std::wstri
     }
     PropVariantClear(&pv); return r;
 }
+static unsigned long long BtAddrIn(const std::wstring& id) {   // the twelve hex digits of a Bluetooth address in a driver's id ("...&0&aabbccddeeff_c00000000"), 0 if none
+    unsigned long long found = 0;
+    for (size_t i = 0; i + 12 <= id.size(); i++) {
+        bool hex = true; for (size_t k = i; k < i + 12 && hex; k++) hex = iswxdigit(id[k]) != 0;
+        if (!hex || (i + 12 < id.size() && iswalnum(id[i + 12]))) continue;
+        bool after = (i > 0 && id[i - 1] == L'&') || (i >= 4 && _wcsnicmp(id.c_str() + i - 4, L"dev_", 4) == 0);   // not the end of a GUID (a dash stands before that)
+        if (after) found = wcstoull(id.substr(i, 12).c_str(), nullptr, 16);
+    }
+    return found;
+}
 static void Classify(Endpoint& e, bool capture, UINT ff, const std::wstring& path) {
     std::wstring nm = e.rawName, ifc = e.rawIface, both = ToLower(nm + L" " + ifc);
     bool inCont = path.find(L"|btcontainer") != std::wstring::npos;   // the physical device also has a Bluetooth part: only believed when the sound chip isn't the PC's own
@@ -865,8 +878,9 @@ static void LoadEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
         e.rawName = e.name; e.rawIface = e.detail;
         std::wstring hwPath, cont; int batt = -1;
         if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps))) { hwPath = ToLower(PropStr(ps, PK_HwInstance)); if (InBtContainer(ps, &batt, &cont)) hwPath += L"|btcontainer"; ps->Release(); ps = nullptr; }
-        Classify(e, flow == eCapture, ff, hwPath + L"|" + ConnectedPath(dev));
-        if (e.bt && flow != eCapture) { e.battery = batt; e.cont = cont; }
+        std::wstring filt = ConnectedPath(dev);
+        Classify(e, flow == eCapture, ff, hwPath + L"|" + filt);
+        if (e.bt && flow != eCapture) { e.battery = batt; e.cont = cont; e.btAddr = BtAddrIn(filt); }
         dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&e.vol);
         e.isDefault = (e.id == defId);
         if (e.vol) { e.vol->GetMasterVolumeLevelScalar(&e.level); e.vol->GetMute(&e.mute); if (g_volCb) e.vol->RegisterControlChangeNotify(g_volCb); }
@@ -994,6 +1008,141 @@ static void BtRequest(const std::wstring& cont, bool connect) {   // the user cl
     if (t) CloseHandle(t); else g_btBusy[cont].state = -1;
     SetTimer(g_hwnd, TIMER_BTCONN, 1000, nullptr);
 }
+
+// ---------------------------------------------------------------- earbud controls (one module per maker)
+// Some earbuds take settings from their maker's phone app over a small Bluetooth channel of their own. Knob speaks that language
+// for makers whose earbuds it knows, and only while such earbuds are connected: nothing runs otherwise, and nobody sees controls
+// for earbuds they don't have. Each maker is a small module here; new ones are added the same way, one maker at a time.
+//
+// Nothing / CMF (CMF Buds Pro 2, Nothing Ear): RFCOMM channel 15; frames 0x55 0x60 0x01, command (2 bytes, little-endian),
+// payload length, 0x00, an operation number, the payload, then a Modbus CRC-16. Protocol as documented by the CMF Buds add-on
+// (D1verlin/cmfbuds, MIT); the code here is Knob's own.
+struct BudsState { int anc = -1; int ancLevel = 1; int bl = -1, br = -1, bc = -1; bool cl = false, cr = false, cc = false; };   // anc: 0 noise cancelling, 1 transparent, 2 off
+static BudsState g_buds;
+static bool g_budsLive = false, g_budsRunning = false;   // live: talking to them now; running: the thread is there (connecting or talking)
+static std::wstring g_budsOut; static unsigned long long g_budsAddr = 0;
+static volatile LONG g_budsGen = 0;
+static SOCKET g_budsSock = INVALID_SOCKET;
+static CRITICAL_SECTION g_budsCs; static bool g_budsCsInit = false;
+static BYTE g_budsOp = 1;
+static bool BudsNothing(const Endpoint& o) {   // Nothing and CMF earbuds, by the names they give themselves
+    std::wstring n = ToLower(o.name + L" | " + o.detail + L" | " + o.rawName + L" | " + o.rawIface);
+    return n.find(L"cmf buds") != std::wstring::npos || n.find(L"nothing ear") != std::wstring::npos || n.find(L"ear stick") != std::wstring::npos ||
+           n.rfind(L"ear (", 0) == 0 || n.find(L"| ear (") != std::wstring::npos;
+}
+static bool BudsSend(WORD cmd, const BYTE* pay, int len) {   // one command to the earbuds, from any thread
+    BYTE f[64]; if (len > 48) return false;
+    int n = 0; f[n++] = 0x55; f[n++] = 0x60; f[n++] = 0x01; f[n++] = (BYTE)(cmd & 0xFF); f[n++] = (BYTE)(cmd >> 8); f[n++] = (BYTE)len; f[n++] = 0x00;
+    if (!g_budsCsInit) return false;
+    EnterCriticalSection(&g_budsCs);
+    f[n++] = g_budsOp; g_budsOp = g_budsOp >= 250 ? 1 : g_budsOp + 1;
+    for (int i = 0; i < len; i++) f[n++] = pay[i];
+    WORD crc = 0xFFFF; for (int i = 0; i < n; i++) { crc ^= f[i]; for (int b = 0; b < 8; b++) crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1; }
+    f[n++] = (BYTE)(crc & 0xFF); f[n++] = (BYTE)(crc >> 8);
+    bool ok = g_budsSock != INVALID_SOCKET && send(g_budsSock, (const char*)f, n, 0) == n;
+    LeaveCriticalSection(&g_budsCs);
+    return ok;
+}
+static void BudsAsk() { BudsSend(0xC007, nullptr, 0); Sleep(40); BudsSend(0xC01E, nullptr, 0); }   // battery, then noise control
+struct BudsMsg { int what = 0; BudsState st; };   // what: 1 battery, 2 noise control, 4 connected, 8 gone
+static DWORD WINAPI BudsProc(LPVOID p) {   // the talk with one pair of earbuds: connect, ask, then listen until they go
+    struct Job { LONG gen; unsigned long long addr; }; Job jb = *(Job*)p; delete (Job*)p;
+    LONG gen = jb.gen; unsigned long long addr = jb.addr;
+    auto post = [&](BudsMsg* m) { if (!PostMessageW(g_hwnd, WM_APP_BUDS, (WPARAM)gen, (LPARAM)m)) delete m; };
+    WSADATA wd; if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { post(new BudsMsg{8, {}}); return 0; }
+    SOCKET s = INVALID_SOCKET;
+    for (int tries = 0; tries < 4 && g_budsGen == gen; tries++) {   // just connected earbuds can take a few seconds to answer
+        if (tries) for (int k = 0; k < 30 && g_budsGen == gen; k++) Sleep(100);
+        s = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM);
+        if (s == INVALID_SOCKET) continue;
+        SOCKADDR_BTH a = {}; a.addressFamily = AF_BTH; a.btAddr = addr; a.port = 15;
+        u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
+        bool ok = connect(s, (sockaddr*)&a, sizeof(a)) == 0;
+        if (!ok && WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set wf, ef; FD_ZERO(&wf); FD_ZERO(&ef); FD_SET(s, &wf); FD_SET(s, &ef);
+            timeval tv = {6, 0};
+            if (select(0, nullptr, &wf, &ef, &tv) > 0 && FD_ISSET(s, &wf)) { int e = 0; int l = sizeof(e); ok = getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&e, &l) == 0 && e == 0; }
+        }
+        if (ok) break;
+        closesocket(s); s = INVALID_SOCKET;
+    }
+    bool mine = false;
+    if (s != INVALID_SOCKET) {
+        u_long nb = 0; ioctlsocket(s, FIONBIO, &nb);
+        EnterCriticalSection(&g_budsCs);
+        if (g_budsGen == gen) { g_budsSock = s; mine = true; }
+        LeaveCriticalSection(&g_budsCs);
+    }
+    KLog(L"AUDIO", L"earbuds %s", mine ? L"answered" : L"didn't answer (not a model Knob knows, or busy)");
+    if (mine) {
+        post(new BudsMsg{4, {}});
+        BudsAsk();
+        std::vector<BYTE> buf; char tmp[512];
+        for (;;) {
+            int n = recv(s, tmp, sizeof(tmp), 0);
+            if (n <= 0) break;
+            buf.insert(buf.end(), tmp, tmp + n);
+            while (buf.size() >= 10) {
+                if (buf[0] != 0x55) { buf.erase(buf.begin()); continue; }
+                size_t len = buf[5], fl = 8 + len + 2;
+                if (buf.size() < fl) break;
+                WORD cmd = (WORD)(buf[3] | (buf[4] << 8)); const BYTE* pl = buf.data() + 8;
+                if ((cmd == 0x4007 || cmd == 0xE001) && len >= 1) {   // battery: a count, then (part, level) pairs; the top bit means charging
+                    BudsMsg* m = new BudsMsg{1, {}};
+                    for (int i = 0; i < pl[0] && 1 + i * 2 + 1 < (int)len; i++) {
+                        BYTE id = pl[1 + i * 2], raw = pl[2 + i * 2]; int lv = std::min(100, raw & 0x7F); bool ch = (raw & 0x80) != 0;
+                        if (id == 2) { m->st.bl = lv; m->st.cl = ch; } else if (id == 3) { m->st.br = lv; m->st.cr = ch; } else if (id == 4) { m->st.bc = lv; m->st.cc = ch; }
+                    }
+                    post(m);
+                } else if ((cmd == 0x401E || cmd == 0xE003) && len >= 1) {   // noise control: 1-4 cancelling (its strength), 7 transparent, 5 off
+                    BYTE raw = cmd == 0x401E ? (len >= 5 ? pl[4] : len >= 2 ? pl[1] : pl[0]) : (len >= 2 ? pl[1] : pl[0]);
+                    BudsMsg* m = new BudsMsg{2, {}};
+                    if (raw >= 1 && raw <= 4) { m->st.anc = 0; m->st.ancLevel = raw; } else if (raw == 7) m->st.anc = 1; else if (raw == 5) m->st.anc = 2; else { delete m; m = nullptr; }
+                    if (m) post(m);
+                }
+                buf.erase(buf.begin(), buf.begin() + fl);
+            }
+        }
+        EnterCriticalSection(&g_budsCs);
+        if (g_budsSock == s) g_budsSock = INVALID_SOCKET;
+        LeaveCriticalSection(&g_budsCs);
+    }
+    if (s != INVALID_SOCKET) closesocket(s);
+    post(new BudsMsg{8, {}});
+    WSACleanup();
+    return 0;
+}
+static void BudsStop() {
+    if (!g_budsCsInit) return;
+    EnterCriticalSection(&g_budsCs);
+    InterlockedIncrement(&g_budsGen);
+    if (g_budsSock != INVALID_SOCKET) shutdown(g_budsSock, SD_BOTH);   // its thread wakes, closes and ends
+    g_budsSock = INVALID_SOCKET;
+    LeaveCriticalSection(&g_budsCs);
+    g_budsLive = g_budsRunning = false; g_budsAddr = 0; g_budsOut.clear(); g_buds = BudsState();
+}
+static void BudsSync() {   // after the speakers were read: talk to known earbuds while they're connected, and only then
+    if (g_demo) return;
+    const Endpoint* pick = nullptr;
+    for (auto& o : g_out) if (o.bt && o.btAddr && BudsNothing(o) && (!pick || o.isDefault)) pick = &o;
+    if (!pick) { if (g_budsRunning || g_budsAddr) BudsStop(); return; }
+    if (pick->btAddr == g_budsAddr && g_budsRunning) { g_budsOut = pick->id; return; }
+    BudsStop();
+    if (!g_budsCsInit) { InitializeCriticalSection(&g_budsCs); g_budsCsInit = true; }
+    g_budsAddr = pick->btAddr; g_budsOut = pick->id; g_budsRunning = true;
+    struct Job { LONG gen; unsigned long long addr; };
+    Job* jb = new Job{g_budsGen, g_budsAddr};
+    HANDLE t = CreateThread(nullptr, 0, BudsProc, jb, 0, nullptr);
+    if (t) CloseHandle(t); else { delete jb; g_budsRunning = false; }
+}
+static void BudsSetAnc(int mode) {   // 0 noise cancelling (at its last strength), 1 transparent, 2 off
+    if (!g_budsLive || mode < 0 || mode > 2) return;
+    BYTE wire = mode == 0 ? (BYTE)std::max(1, std::min(4, g_buds.ancLevel)) : mode == 1 ? 0x07 : 0x05, pay[3] = {0x01, wire, 0x00};
+    if (BudsSend(0xF00F, pay, 3)) g_buds.anc = mode;
+}
+static bool BudsLiveFor(int i) { return g_budsLive && g_buds.anc >= 0 && i >= 0 && i < (int)g_out.size() && g_out[i].id == g_budsOut; }
+static const wchar_t* BUDS_ANC[3] = {L"Noise cancelling", L"Transparent", L"Off"};
+static const float BUDSH = 40;   // the earbuds' own line under a speaker row
 static void LoadBtOffLater() { LoadBtOff(); }
 static int BtOutIndex(const std::wstring& cont) { for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].cont == cont) return i; return -1; }
 
@@ -2883,9 +3032,9 @@ enum : wchar_t {
 };
 
 // ---------------------------------------------------------------- layout model
-enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF };
+enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF, E_BUDS };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_BTCONN, H_BTDISC };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_BTCONN, H_BTDISC, H_BUDSANC };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -2943,6 +3092,7 @@ static void Layout() {
         h3(L"OUTPUT", 24);
         for (int i = 0; i < (int)g_out.size(); i++) {
             row(E_OUT, i);
+            if (BudsLiveFor(i)) { float ex = S(BUDSH) * OutOpen(i); g_els.back().r.Height += ex; y += ex; }   // earbuds Knob can talk to: their own line inside the row
             if (OutOpen(i) > 0.5f) { std::wstring wt = CopyWarnText(g_out[i].id); if (!wt.empty()) { g_els.push_back({E_NOTE, -1, RectF(x + S(52), y + S(2), w - S(60), S(18)), wt}); y += S(22); } }   // a copy speaker that keeps cutting out, or came back: one line under it
             { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
@@ -2989,7 +3139,7 @@ static void ClampScroll() {
 // row geometry, as in the design: padding 7 8 5 10; name line 30; control line 36
 static bool IsRowKind(ElKind k) { return k == E_OUT || k == E_IN || k == E_MASTER || k == E_APP; }
 static float RowCy1(const El& e) { return e.r.Y + S(22); }
-static float RowCy2(const El& e) { return e.r.Y + e.r.Height - S(23); }
+static float RowCy2(const El& e) { return e.r.Y + (e.k == E_OUT ? std::min(e.r.Height, S(ROWH)) : e.r.Height) - S(23); }   // a speaker row can be taller below (its earbuds' line)
 static float CtlPadL(const El& e) { return IsRowKind(e.k) ? S(8) : S(6); }    // rows sit 2 px further in than the display lines
 static float CtlPadR(const El& e) { return IsRowKind(e.k) ? S(8) : S(6); }
 static RectF CtlMute(const El& e, float cy) { return RectF(e.r.X + CtlPadL(e), cy - S(16), S(32), S(32)); }
@@ -3042,6 +3192,17 @@ static RectF BtDiscRect(const El& e) {   // Disconnect: a small round button at 
     float right = HasDelayChip(e.idx) ? DelayChip(e).X - S(6) : e.r.X + e.r.Width - S(8);
     return RectF(right - S(28), e.r.Y + S(22) - S(14), S(28), S(28));
 }
+static float MeasureW(const wchar_t* s, Font* f);
+static RectF BudsSeg(const El& e, float cy, int k) {   // noise control: three segments in one pill, left under the volume line
+    float x = e.r.X + CtlPadL(e);
+    for (int i = 0; i < 3; i++) {
+        float w = S(12) + MeasureW(BUDS_ANC[i], g_f11) + S(12);
+        if (i == k) return RectF(x, cy - S(14), w, S(28));
+        x += w;
+    }
+    return RectF();
+}
+static float BudsCy(const El& e) { return e.r.Y + S(ROWH) - S(23) + S(BUDSH); }
 static bool DelayAnchor(RectF& chip) { for (auto& e : g_els) if (e.k == E_OUT && e.idx == g_delayOpen) { chip = DelayChip(e); return true; } return false; }
 static std::wstring DelayNote(int i, bool* bold = nullptr);
 static float DelayNoteLines();
@@ -3232,6 +3393,10 @@ static Hit HitTest(float x, float y) {
         h.el = i; h.idx = e.idx;
         if (e.k == E_BTOFF) { h.h = H_BTCONN; return h; }   // a paired device that isn't connected: the whole row connects it
         if (e.k == E_OUT && BtDiscCan(e.idx) && InRect(BtDiscRect(e), x, y)) { h.h = H_BTDISC; return h; }
+        if (e.k == E_OUT && BudsLiveFor(e.idx) && OutOpen(e.idx) > 0.9f && y >= e.r.Y + S(ROWH) - S(2)) {   // the earbuds' line
+            for (int k = 0; k < 3; k++) if (InRect(BudsSeg(e, BudsCy(e), k), x, y)) { h.h = H_BUDSANC; h.idx = k; return h; }
+            return h;
+        }
         if (e.k == E_OUT && OutOpen(e.idx) < 0.5f) { h.h = H_ROW; return h; }   // only its name: a click plays there
         if (IsRowKind(e.k)) {
             float cy2 = RowCy2(e);
@@ -4245,10 +4410,28 @@ static void DrawEl(Graphics& g, int index) {
             float v = ElValue(e);
             DrawSlider(gc, CtlSlider(e, cyC), v, muted, st);
             DrawValue(gc, CtlVal(e, cyC), (int)lround(v * 100));
+            if (e.k == E_OUT && BudsLiveFor(e.idx)) {   // the earbuds' own line: noise control, then each part's battery
+                float by = cyC + S(BUDSH);
+                RectF all = BudsSeg(e, by, 0); RectF last = BudsSeg(e, by, 2); all.Width = last.X + last.Width - all.X;
+                FillRound(gc, T.subtle2, all, all.Height / 2);
+                for (int k = 0; k < 3; k++) {
+                    RectF sr = BudsSeg(e, by, k); bool on = g_buds.anc == k, hov = hovEl && g_hover.h == H_BUDSANC && g_hover.idx == k;
+                    RectF in(sr.X + S(2), sr.Y + S(2), sr.Width - S(4), sr.Height - S(4));
+                    if (on) FillRound(gc, T.accent, in, in.Height / 2); else if (hov) FillRound(gc, T.subtle3, in, in.Height / 2);
+                    PillText(gc, BUDS_ANC[k], g_f11, on ? T.onAccent : hov ? T.t1 : T.t2, sr, StringAlignmentCenter);
+                }
+                auto part = [](const wchar_t* n, int v, bool ch) { return v < 0 ? std::wstring() : std::wstring(n) + std::to_wstring(v) + L"%" + (ch ? L"+" : L""); };
+                std::wstring lr = part(L"L ", g_buds.bl, g_buds.cl), rr2 = part(L"R ", g_buds.br, g_buds.cr), cs = part(L"Case ", g_buds.bc, g_buds.cc);
+                std::wstring bt = lr; if (!rr2.empty()) bt += (bt.empty() ? L"" : L" \u00B7 ") + rr2;
+                float right = e.r.X + e.r.Width - S(14), room = right - (all.X + all.Width + S(10));
+                std::wstring full = cs.empty() ? bt : bt + (bt.empty() ? L"" : L" \u00B7 ") + cs;
+                const std::wstring& show = TextW(gc, full.c_str(), g_fSmall) <= room ? full : bt;   // no room: the case goes first
+                if (!show.empty() && TextW(gc, show.c_str(), g_fSmall) <= room) Text(gc, show.c_str(), g_fSmall, T.t3, RectF(right - room, by - S(9), room, S(18)), StringAlignmentFar);
+            }
         };
         if (fa >= 0.99f) controls(g);
         else {   // drawn aside, then laid on with the fade
-            int bw = (int)ceilf(e.r.Width) + 2, bh = (int)ceilf(S(ROWH)) + 2;
+            int bw = (int)ceilf(e.r.Width) + 2, bh = (int)ceilf(std::max(e.r.Height, S(ROWH))) + 2;
             Gdiplus::Bitmap layer(bw, bh, PixelFormat32bppPARGB);
             { Graphics gl(&layer); gl.SetSmoothingMode(SmoothingModeAntiAlias); gl.SetPixelOffsetMode(g.GetPixelOffsetMode()); gl.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
               gl.TranslateTransform(-floorf(e.r.X), -floorf(e.r.Y)); controls(gl); }
@@ -5095,6 +5278,8 @@ static void ShowFlyout() {
     KillTimer(g_hwnd, TIMER_TRIM);
     LoadEndpoints(eRender, g_out);
     LoadEndpoints(eCapture, g_in);
+    BudsSync();
+    if (g_budsLive) BudsSend(0xC007, nullptr, 0);   // earbuds Knob talks to: fresh battery for each part
     LoadApps();
     UpdatePeaks();
     UpdateTrayTip();
@@ -11365,6 +11550,18 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP_BUDS: {   // news from the earbuds' thread (only the latest talk counts)
+        BudsMsg* m = (BudsMsg*)lp;
+        if (m && (LONG)wp == g_budsGen) {
+            if (m->what & 4) g_budsLive = true;
+            if (m->what & 8) { g_budsLive = false; g_budsRunning = false; g_buds = BudsState(); }
+            if (m->what & 1) { if (m->st.bl >= 0) { g_buds.bl = m->st.bl; g_buds.cl = m->st.cl; } if (m->st.br >= 0) { g_buds.br = m->st.br; g_buds.cr = m->st.cr; } if (m->st.bc >= 0) { g_buds.bc = m->st.bc; g_buds.cc = m->st.cc; } }
+            if (m->what & 2) { g_buds.anc = m->st.anc; if (m->st.anc == 0) g_buds.ancLevel = m->st.ancLevel; }
+            if (g_visible) InvalidateRect(h, nullptr, FALSE);
+        }
+        delete m;
+        return 0;
+    }
     case WM_APP_BTDONE: {   // a Connect or Disconnect request went out: it worked when the device shows up or goes away (BtBusyCheck)
         BtJob* j = (BtJob*)lp;
         if (j) {
@@ -11560,6 +11757,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LoadEndpoints(eCapture, g_in);
             AutoSwitchCheck();
             BattWatch();
+            BudsSync();
             if (!g_btBusy.empty()) BtBusyCheck();
             if (g_visible && g_tab == T_APPS) LoadApps();
             RestartRouter();
@@ -11854,6 +12052,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case H_BTCONN: if (ht.idx >= 0 && ht.idx < (int)g_btOff.size()) BtRequest(g_btOff[ht.idx].cont, true); break;
         case H_BTDISC: if (BtDiscCan(ht.idx)) BtRequest(g_out[ht.idx].cont, false); break;
+        case H_BUDSANC: BudsSetAnc(ht.idx); break;
         case H_ROW: {
             El& e = g_els[ht.el];
             if (e.k == E_OUT) { g_outPickedT = GetTickCount(); ClickOutput(e.idx); }
@@ -12190,6 +12389,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR cmd, int) {
     MicMuteCheck(false);   // the mic's state now: only later changes show
     { int di = DefaultOut(); if (di >= 0) g_volSig = (int)lround(g_out[di].level * 100) * 2 + (g_out[di].mute ? 1 : 0); }   // so the very first real change shows the card
     AutoSwitchCheck();   // remember what's connected now, so only new headphones trigger a switch
+    BudsSync();   // earbuds Knob can talk to, if they're connected already
     BattWatch(true);   // Bluetooth batteries: first look 10 s after start
     RestartRouter();
     TrayAdd();
