@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.225"
+#define APP_VERSION L"1.44.226"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -6953,7 +6953,7 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
                 }
                 g.DrawImage(g_popDiscBmp, RectF(cx - g_popDiscBmp->GetWidth() / 2.f, cy - g_popDiscBmp->GetHeight() / 2.f, (REAL)g_popDiscBmp->GetWidth(), (REAL)g_popDiscBmp->GetHeight()));
                 {   // the label: the cover, turning once every 6 seconds of play
-                    float lr = r * 0.4f; GraphicsState st = g.Save();
+                    float lr = r * 0.58f; GraphicsState st = g.Save();   // the black ring round the cover is 30% thinner (0.6 r -> 0.42 r): the cover is bigger, the record's edge stays
                     g.TranslateTransform(cx, cy); g.RotateTransform(fmodf(g_popClock / 6.f, 1.f) * 360.f);
                     GraphicsPath lp; lp.AddEllipse(-lr, -lr, 2 * lr, 2 * lr);
                     if (g_cover) { TextureBrush tb(g_cover); tb.TranslateTransform(-lr, -lr); tb.ScaleTransform(2 * lr / g_cover->GetWidth(), 2 * lr / g_cover->GetHeight()); g.FillPath(&tb, &lp); }
