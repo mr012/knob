@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.233"
+#define APP_VERSION L"1.44.234"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7524,9 +7524,9 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
     if (!g_micPill) return;
     int w = g_micSz.cx, h = g_micSz.cy; if (w <= 0 || h <= 0) return;
     float k = std::max(0.f, std::min(1.f, g_micK));
-    float e = g_micDir < 0 ? k * k * (3 - 2 * k) : 1 - powf(1 - k, 3);   // opening eases out; closing eases both ways
+    float e = k < 0.5f ? 4 * k * k * k : 1 - powf(-2 * k + 2, 3) / 2;   // one curve, eased both ways: coming and going are mirror images at the same pace
     float cw = h + (w - h) * e, x0 = (w - cw) / 2;
-    float sl = 1 - powf(1 - k, 3);   // and, as before, it comes down into place from a little above (and goes back up)
+    float sl = e;   // and, as before, it comes down into place from a little above (and goes back up), on the same curve
     POINT at = {g_micAt.x, g_micAt.y - (LONG)lroundf((1 - sl) * S(10))};
     HDC sdc = GetDC(nullptr); void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvMic, sdc, w, h, &bits);
     if (dib) {
@@ -7548,7 +7548,7 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
     }
     if (dib) {
         HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
-        POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::min(1.f, k * 3)), AC_SRC_ALPHA};   // the round spot itself fades in quickly at the start
+        POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::min(1.f, e * 2.5f)), AC_SRC_ALPHA};   // the round spot itself fades in quickly at the start
         UpdateLayeredWindow(g_micPill, sdc, &at, &g_micSz, mdc, &src, 0, &bf, ULW_ALPHA);
         SelectObject(mdc, old); DeleteDC(mdc);
     }
@@ -7556,7 +7556,7 @@ static void MicPillPlace() {   // the pill at k (0 gone .. 1 there): it opens ou
 }
 static LRESULT CALLBACK MicPillProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_TIMER && wp == 1) {
-        int ms = std::max(1, std::min(320, g_fAnimMs + 100));   // a little longer than the flyouts' slide: it has further to go
+        int ms = std::max(1, std::min(280, g_fAnimMs + 60));   // the same both ways, a little longer than the flyouts' slide
         LARGE_INTEGER q, fq; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&fq);   // exact time, not the 16 ms tick, so every frame lands where it should
         float t = std::min(1.f, (float)((q.QuadPart - g_micT0) * 1000.0 / fq.QuadPart) / ms);
         g_micK = g_micDir > 0 ? g_micK0 + (1 - g_micK0) * t : g_micK0 * (1 - t);
