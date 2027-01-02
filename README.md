@@ -7,8 +7,9 @@ A tiny Windows 10/11 tray app for sound and screens: one ~700 KB exe, no install
 **Sound**
 - Volume and mute for every output and input device
 - Click a speaker to switch to it; in Settings › Sound, drag lines to play on several speakers at once
-- A connected Bluetooth speaker or earbuds has a Disconnect button on hover, to hand them back to your phone
-- Nothing and CMF earbuds: a Controls button opens a small window with what the phone app sets: battery of each bud and the case, noise control, presets and a custom one, Ultra Bass, spatial audio, low lag, in-ear detection, two devices at once, LDAC, touch controls and the smart dial, find my earbuds and the ear tip test (built for the CMF Buds Pro 2; others show what they answer). Knob talks to them only while they're connected
+- A connected Bluetooth speaker or earbuds has a Disconnect button on hover, to hand them back to your phone; its row stays, faded, with Connect to take them back
+- Nothing and CMF earbuds: a button on their row opens a window beside the panel with what the phone app sets, in a few sections of which one is open: battery of each bud and the case, noise control, presets and a custom one, Ultra Bass, spatial audio, low lag, in-ear detection, two devices at once, LDAC, touch controls and the smart dial, find my earbuds and the ear tip test (built for the CMF Buds Pro 2; others show what they answer). You can add your own picture of them. Knob talks to them only while they're connected
+- realme speakers (Brick, Cobble, Pocket): the same button for the audio mode, low lag and battery, if the speaker answers
 - Battery of other connected Bluetooth devices (mouse, keyboard, controller, phone) at the end of the Sound tab, with the same 20% and 10% warning cards
 - Auto sync lines speakers up with your microphone; each delay can also be typed in
 - Pick the microphone; mute every microphone with one button

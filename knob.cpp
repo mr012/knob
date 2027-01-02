@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.238"
+#define APP_VERSION L"1.44.239"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -70,7 +70,7 @@ static void PopRaise();   // the flyout takes the top of the stack again, above 
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
-       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42, WM_APP_BTDONE = WM_APP + 43, WM_APP_BUDS = WM_APP + 44 };   // ...; news from a pair of earbuds Knob talks to   // ...; a Bluetooth connect or disconnect request went out   // the display report is written; Windows tried to show its (parked) bar
+       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42, WM_APP_BTDONE = WM_APP + 43, WM_APP_BUDS = WM_APP + 44, WM_APP_RM = WM_APP + 45 };   // ...; news from a pair of earbuds Knob talks to   // ...; a Bluetooth connect or disconnect request went out   // the display report is written; Windows tried to show its (parked) bar
 enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_BRIEND = 31, TIMER_MEDIAFLIP = 40, TIMER_BTCONN = 41, TIMER_BUDSQ = 42 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
@@ -165,6 +165,7 @@ static float g_picZ[2] = {100, 100}, g_picX[2] = {0, 0}, g_picY[2] = {0, 0}; sta
 static int g_pipPos = 0;   // where the PiP picture sits against the clock: above, left of it, right of it (always stuck to the clock)
 static int g_ckPos = 0, g_ckDrift = 0;   // where the clock sits (a 3 x 3 grid, 0 = centre) and how far it wanders each minute (off, a little, more)
 static bool g_ckDate = true, g_ckNow = false, g_picFull = false, g_picSmall = false;
+static std::wstring g_devPic[2];   // your own picture of the earbuds, and of the speaker, for their window
 static std::wstring g_picFile, g_picFile2;   // the full-screen picture and the small one are separate files
 static bool g_offClock = false;         // the time and date in dim grey on the black screen
 static bool g_offFull = false;          // also tell monitors to power their screen down (DDC/CI), so an LCD's backlight goes dark too
@@ -403,7 +404,7 @@ static void LoadSettings() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); int zt = gi(kt, -1, -1, 4000); g_picZ[q] = zt >= 250 ? zt / 10.f : (float)gi(kz, 100, 25, 400); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); g_picX[q] = gi(mx, -9999, -9999, 1000); g_picY[q] = gi(my, -9999, -9999, 1000); if (g_picX[q] == -9999) g_picX[q] = gi(kx, 0, -100, 100) * 10; if (g_picY[q] == -9999) g_picY[q] = gi(ky, 0, -100, 100) * 10; } }   // the old "Small" style is Light at the small size
         g_ckBright = gi(L"ckbr", 0, 0, 100); g_ckColour = gi(L"ckcolour", 0, 0, 8); g_ckCustom = gi(L"ckcustom", 0x00FF8C3C, 0, 0xFFFFFF); if (g_ckColour >= 4 && g_ckColour <= 7) { static const int old[4] = {RGB(255, 112, 112), RGB(126, 224, 148), RGB(188, 150, 255), RGB(255, 150, 205)}; g_ckCustom = old[g_ckColour - 4]; g_ckColour = 8; } g_ckHour = gi(L"ckhour", 0, 0, 2); if (g_ckHour == 0) { DWORD it = 0; GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_ITIME | LOCALE_RETURN_NUMBER, (LPWSTR)&it, 2); g_ckHour = it ? 2 : 1; }   // the old "Follow Windows": settle on what Windows uses now
         { int v = gi(L"ckwt", -1, -1, 5); if (v >= 0) { g_ckWt = v; g_ckStack = gi(L"cksk", 0, 0, 1); } else { g_ckWt = g_ckStyle == 1 ? 4 : 0; g_ckStack = g_ckStyle == 3; } g_ckItal = gi(L"ckit", 0, 0, 1); g_ckFont = gs(L"ckfont"); if (g_ckFont.empty()) g_ckFont = L"Segoe UI Variable"; }
-        g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
+        g_diagLog = gi(L"diaglog", 0, 0, 1) != 0; g_ckDate = gi(L"ckdate", 1, 0, 1); g_ckNow = gi(L"cknow", 0, 0, 1); g_picFull = gi(L"picfull", 0, 0, 1); g_picSmall = gi(L"picsmall", 0, 0, 1); g_picDim = gi(L"picbri", 31, 0, 100); g_devPic[0] = gs(L"devpic1"); g_devPic[1] = gs(L"devpic2"); g_picFile = gs(L"picfile"); g_picFile2 = gs(L"picfile2"); if (g_picFile2.empty() && gi(L"picsmall", 0, 0, 1)) g_picFile2 = g_picFile; g_crashLog = gi(L"crashlog", 1, 0, 1); g_ckPos = gi(L"ckpos", 0, 0, 8); g_ckDrift = gi(L"ckdrift", 0, 0, 1);
         g_partyNp = gi(L"partynp", 7, 0, 8); g_npSize = gi(L"npsize", 0, 0, 2); g_partyNpSize = gi(L"partynpsize", 1, 0, 2); g_partyScr = gs(L"partyscr"); { int old2 = gi(L"partylook2", 0, 0, 3); if (old2 == 3) old2 = 0; /* (Ambient is gone) */ g_partyLook = gi(L"partylook3", old2, 0, 3); } g_partyInfo = gi(L"partyinfo", 1, 0, 1); g_partyCover = gi(L"partycover", 1, 0, 1); g_partyClose = gi(L"partyclose", 0, 0, 1); g_rateBat = gi(L"ratebat", 0, 0, 1);   // the old look list had Mirror bars second
         g_popMedia = gi(L"popmedia", 0, 0, 1); g_popNext = gi(L"popnext", 0, 0, 1); g_popLock = gi(L"poplock", 0, 0, 1); g_micInd = gi(L"micind", 3, 0, 3); g_osdReplace = gi(L"osdreplace", 1, 0, 1) != 0;
         if (!gi(L"logclean", 0, 0, 1)) { DeleteFileW(DdcFile(L"knob-log.txt").c_str()); g_logCleaned = true; }   // once: older logs had song titles in them
@@ -562,7 +563,7 @@ static void SaveSettingsImpl() {
         wi(L"offdelay2", g_offDelay); wi(L"offclock", g_offClock); wi(L"offfull", g_offFull); Wps(L"main", L"clockscr", g_clockScr.c_str(), g_iniPath.c_str());
         wi(L"ckstyle", g_ckStyle); wi(L"ckwt", g_ckWt); wi(L"cksk", g_ckStack); wi(L"ckit", g_ckItal); Wps(L"main", L"ckfont", g_ckFont.c_str(), g_iniPath.c_str()); wi(L"cksz", g_ckSize); wi(L"ckbr", g_ckBright); wi(L"ckcolour", g_ckColour); wi(L"ckcustom", g_ckCustom); wi(L"ckhour", g_ckHour); wi(L"ckdate", g_ckDate); wi(L"cknow", g_ckNow);
         wi(L"picfull", g_picFull); wi(L"picsmall", g_picSmall); wi(L"picbri", g_picDim); wi(L"crashlog", g_crashLog); wi(L"diaglog", g_diagLog); wi(L"ckpos", g_ckPos); wi(L"nppos", g_npPos); wi(L"pippos", g_pipPos); wi(L"pipfx", (int)lroundf(g_pipFX)); wi(L"pipfy", (int)lroundf(g_pipFY)); wi(L"pipfx10", (int)lroundf(g_pipFX * 10)); wi(L"pipfy10", (int)lroundf(g_pipFY * 10)); wi(L"piprnd", g_pipRound);
-        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
+        for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"devpic1", g_devPic[0].c_str(), g_iniPath.c_str()); Wps(L"main", L"devpic2", g_devPic[1].c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace); wi(L"logclean", 1);
         wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"fpill", g_fPill); wi(L"esprev", g_esPrev); wi(L"lkkeys2", g_lkKeys);
@@ -736,6 +737,10 @@ static std::set<std::wstring> g_btContainers;
 static std::map<std::wstring, int> g_btBattery;   // container -> battery percent, for Bluetooth devices that report it
 struct BtOther { std::wstring cont, name; int icon = DI_BTDEV; int battery = -1; };   // a connected Bluetooth device that isn't a speaker, with its battery
 static std::vector<BtOther> g_btOthers;
+struct BtOff { std::wstring cont, name; int icon = DI_SPEAKER; unsigned long long addr = 0; };   // the speaker or earbuds Knob disconnected last: its row stays, faded, so one click brings it back
+static BtOff g_btOff, g_btOffNext;   // ...; the one being let go now
+static std::wstring g_budsOut, g_rmOut;   // the output of the earbuds, and of the realme speaker, Knob is talking to
+static volatile LONG g_btJobGen = 0;   // a newer request makes an older one stop where it is
 struct BtBusy { bool connect; DWORD t0; int state; DWORD tEnd; };   // state: 0 asking / waiting for it to show up, -1 it didn't work
 static std::map<std::wstring, BtBusy> g_btBusy;   // container -> a Connect or Disconnect in progress
 static void KLog(const wchar_t* tag, const wchar_t* fmt, ...);
@@ -943,7 +948,21 @@ static std::wstring ContainerKeyOf(IPropertyStore* ps) {
     }
     PropVariantClear(&pv); return key;
 }
-struct BtJob { std::wstring cont; bool connect; unsigned long long addr = 0; };
+struct BtJob { std::wstring cont; bool connect; unsigned long long addr = 0; LONG gen = 0; };
+// The driver can say yes to "disconnect" and the device stays anyway (seen with the newer "sideband" drivers), so Knob looks, and if
+// it's still there drops the Bluetooth link itself (IOCTL_BTH_DISCONNECT_DEVICE, the documented request for exactly that).
+struct BthDevInfo { DWORD size; unsigned long long addr; ULONG cod; BOOL connected, remembered, authenticated; SYSTEMTIME seen, used; WCHAR name[248]; };   // BLUETOOTH_DEVICE_INFO
+static int BtLink(unsigned long long addr, bool drop) {   // is the device connected to this PC (1, 0, -1 unknown); drop: cut the link
+    static HMODULE m = LoadLibraryExW(L"bluetoothapis.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!m || !addr) return -1;
+    typedef HANDLE (WINAPI *FindT)(DWORD*, HANDLE*); typedef BOOL (WINAPI *CloseT)(HANDLE); typedef DWORD (WINAPI *InfoT)(HANDLE, BthDevInfo*);
+    static FindT find = (FindT)(void*)GetProcAddress(m, "BluetoothFindFirstRadio"); static CloseT fclose_ = (CloseT)(void*)GetProcAddress(m, "BluetoothFindRadioClose"); static InfoT info = (InfoT)(void*)GetProcAddress(m, "BluetoothGetDeviceInfo");
+    if (!find || !fclose_ || !info) return -1;
+    DWORD prm = sizeof(DWORD); HANDLE radio = nullptr, f = find(&prm, &radio); if (!f) return -1;
+    BthDevInfo d = {}; d.size = sizeof(d); d.addr = addr; int r = info(radio, &d) == ERROR_SUCCESS ? (d.connected ? 1 : 0) : -1;
+    if (drop && r != 0) { DWORD got = 0; BOOL ok = DeviceIoControl(radio, 0x41000C, &addr, sizeof(addr), nullptr, 0, &got, nullptr); KLog(L"AUDIO", L"  Bluetooth link cut: %s (error %lu)", ok ? L"yes" : L"no", ok ? 0ul : GetLastError()); if (ok) r = 0; }
+    CloseHandle(radio); fclose_(f); return r;
+}
 static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; it can take a moment, so never on the panel's thread
     BtJob* j = (BtJob*)p;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -993,19 +1012,29 @@ static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; 
         en->Release();
     }
     KLog(L"AUDIO", L"Bluetooth %s: %d of %d parts took it (last error 0x%08lx)", j->connect ? L"connect" : L"disconnect", taken, tried, (unsigned long)last);
+    if (!j->connect) {   // did it really go? give it a moment, then cut the link
+        int on = 1; for (int i = 0; i < 6 && on == 1 && g_btJobGen == j->gen; i++) { Sleep(250); on = BtLink(j->addr, false); }
+        if (on == 1 && g_btJobGen == j->gen) { if (BtLink(j->addr, true) == 0) taken++; Sleep(700); on = BtLink(j->addr, false); }
+        KLog(L"AUDIO", L"after the disconnect: %s", on == 0 ? L"gone" : on == 1 ? L"still connected" : L"can't tell");
+    }
     CoUninitialize();
     if (!PostMessageW(g_hwnd, WM_APP_BTDONE, taken > 0 ? 1 : 0, (LPARAM)j)) delete j;
     return 0;
 }
+static void BudsStop(); static void RmStop();
 static void BtRequest(const std::wstring& cont, bool connect) {   // the user clicked Connect or Disconnect
     if (cont.empty()) return;
     auto it = g_btBusy.find(cont);
-    if (it != g_btBusy.end() && it->second.state == 0 && GetTickCount() - it->second.t0 < 20000) return;   // already on it
+    if (it != g_btBusy.end() && it->second.state == 0 && it->second.connect == connect && GetTickCount() - it->second.t0 < 20000) return;   // already on it (the opposite is allowed: it takes the first back)
     g_btBusy[cont] = {connect, GetTickCount(), 0, 0};
-    if (g_demo) { PostMessageW(g_hwnd, WM_APP_BTDONE, 0, (LPARAM)new BtJob{cont, connect}); return; }
+    if (g_demo) { for (auto& o : g_out) if (o.cont == cont) g_btOff = {cont, o.name, o.icon, 0}; PostMessageW(g_hwnd, WM_APP_BTDONE, 0, (LPARAM)new BtJob{cont, connect}); return; }
     unsigned long long addr = 0; for (auto& o : g_out) if (o.cont == cont && o.btAddr) addr = o.btAddr;
     if (!addr) { auto bi = g_btInfo.find(cont); if (bi != g_btInfo.end()) addr = bi->second.addr; }
-    HANDLE t = CreateThread(nullptr, 0, BtJobProc, new BtJob{cont, connect, addr}, 0, nullptr);
+    if (!addr && g_btOff.cont == cont) addr = g_btOff.addr;
+    if (!connect) {
+        for (auto& o : g_out) if (o.cont == cont) { g_btOffNext = {cont, o.name, o.icon, addr}; if (o.id == g_budsOut) BudsStop(); if (o.id == g_rmOut) RmStop(); break; }   // Knob's own channel to it would keep the link up
+    }
+    HANDLE t = CreateThread(nullptr, 0, BtJobProc, new BtJob{cont, connect, addr, InterlockedIncrement(&g_btJobGen)}, 0, nullptr);
     if (t) CloseHandle(t); else g_btBusy[cont].state = -1;
     SetTimer(g_hwnd, TIMER_BTCONN, 1000, nullptr);
 }
@@ -1030,7 +1059,7 @@ struct BudsState {   // -1: the earbuds haven't said (or can't): the window leav
 };
 static BudsState g_buds;
 static bool g_budsLive = false, g_budsRunning = false;   // live: talking to them now; running: the thread is there (connecting or talking)
-static std::wstring g_budsOut; static unsigned long long g_budsAddr = 0;
+static unsigned long long g_budsAddr = 0;
 static volatile LONG g_budsGen = 0;
 static SOCKET g_budsSock = INVALID_SOCKET;
 static CRITICAL_SECTION g_budsCs; static bool g_budsCsInit = false;
@@ -1062,10 +1091,12 @@ static void BudsPut(WORD cmd, std::vector<BYTE> pay = {}, DWORD after = 0) {
     g_budsQ.push_back({cmd, std::move(pay), GetTickCount() + after});
     SetTimer(g_hwnd, TIMER_BUDSQ, 50, nullptr);
 }
+static bool RmPump(DWORD now);
 static void BudsPump() {
     DWORD now = GetTickCount();
     for (size_t i = 0; i < g_budsQ.size(); i++) if ((int)(now - g_budsQ[i].due) >= 0) { BudsCmd c = g_budsQ[i]; g_budsQ.erase(g_budsQ.begin() + i); BudsSend(c.cmd, c.pay.data(), (int)c.pay.size()); break; }
-    if (g_budsQ.empty()) KillTimer(g_hwnd, TIMER_BUDSQ);
+    bool more = RmPump(now);
+    if (g_budsQ.empty() && !more) KillTimer(g_hwnd, TIMER_BUDSQ);
 }
 static void BudsAskAll() {   // everything the earbuds window shows
     for (WORD c : {0xC007, 0xC01E, 0xC050, 0xC044, 0xC04E, 0xC04F, 0xC041, 0xC00E, 0xC027, 0xC029, 0xC018, 0xC042}) BudsPut(c, c == 0xC01E ? std::vector<BYTE>{3} : std::vector<BYTE>{});
@@ -1089,7 +1120,9 @@ static void BudsTake(WORD cmd, const std::vector<BYTE>& p) {   // an answer or n
         }
         break;
     case 0x4050: if (p[0] <= 6) b.eq = p[0]; break;
-    case 0x4044:   // the custom preset: a count, a pre-gain, then three bands of 13 bytes (number, gain, frequency, width): mid, treble, bass
+    case 0x4044:   // (an answer of another shape is only noted)
+        if (n < 45 || p[0] != 3) { KLog(L"AUDIO", L"earbuds: custom curve of %d bytes, first %d", n, p[0]); break; }
+        // the custom preset: a count, a pre-gain, then three bands of 13 bytes (number, gain, frequency, width): mid, treble, bass
         if (n >= 45 && p[0] == 3) { b.ceqRaw = p; static const int at[3] = {32, 6, 19}; for (int i = 0; i < 3; i++) { float f; memcpy(&f, p.data() + at[i], 4); b.ceq[i] = f >= -6.f && f <= 6.f ? f : 0.f; } }
         break;
     case 0x404E: if (n >= 2) { b.bass = p[0] == 1; if (p[1] >= 2) b.bassLv = std::max(1, std::min(5, p[1] / 2)); } break;
@@ -1185,10 +1218,13 @@ static void BudsStop() {
     BudsWinRefresh(true);
 }
 static void BudsDemo();
+static bool BtLeaving(const std::wstring& cont) { auto it = g_btBusy.find(cont); return it != g_btBusy.end() && !it->second.connect && it->second.state == 0; }   // being disconnected: don't open a channel to it again
+static void RmSync();
 static void BudsSync() {   // after the speakers were read: talk to known earbuds while they're connected, and only then
     if (g_demo) { if (!g_budsLive) BudsDemo(); return; }
+    RmSync();
     const Endpoint* pick = nullptr;
-    for (auto& o : g_out) if (o.bt && o.btAddr && BudsNothing(o) && (!pick || o.isDefault)) pick = &o;
+    for (auto& o : g_out) if (o.bt && o.btAddr && BudsNothing(o) && !BtLeaving(o.cont) && (!pick || o.isDefault)) pick = &o;
     if (!pick) {
         static bool toldNo = false;
         for (auto& o : g_out) if (o.bt && BudsNothing(o) && !o.btAddr && !toldNo) { toldNo = true; KLog(L"AUDIO", L"earbuds %s: no Bluetooth address found, so their controls can't start", o.name.c_str()); }
@@ -1211,6 +1247,12 @@ static void BudsSetAnc(int mode, int level = 0) {   // 0 noise cancelling, 1 tra
     BudsPut(0xF00F, {1, (BYTE)(mode == 0 ? std::max(1, std::min(4, g_buds.ancLevel)) : mode == 1 ? 7 : 5), 0}); BudsPut(0xC01E, {3}, 500);
 }
 static void BudsSetEq(int k) { g_buds.eq = k; BudsPut(0xF01D, {(BYTE)k, 0}); BudsPut(0xC050, {}, 500); if (k == 6) BudsPut(0xC044, {}, 200); }
+static void BudsFlatCurve() {   // the Buds Pro 2 don't always send their curve: start from the flat one, with their own three bands (980 Hz, 3.5 kHz, 140 Hz)
+    if (!g_buds.ceqRaw.empty()) return;
+    std::vector<BYTE> c(53, 0); c[0] = 3; static const BYTE id[3] = {1, 2, 0}; static const float fr[3] = {980, 3500, 140}, q[3] = {0.66f, 1.f, 0.8f};
+    for (int i = 0; i < 3; i++) { int o = 5 + i * 13; c[o] = id[i]; memcpy(&c[o + 5], &fr[i], 4); memcpy(&c[o + 9], &q[i], 4); }
+    g_buds.ceqRaw = c;
+}
 static void BudsSetCustom() {   // the three gains into the curve the earbuds sent; the rest of it stays theirs
     std::vector<BYTE> c = g_buds.ceqRaw; if (c.size() < 45 || c.size() > 72) return;
     float* q = g_buds.ceq; static const int at[3] = {32, 6, 19};
@@ -1222,13 +1264,113 @@ static void BudsSetBass(bool on, int lv) { g_buds.bass = on; g_buds.bassLv = lv;
 static void BudsSetGes(int key, int act) { g_buds.ges[key] = act; BudsPut(0xF003, {1, (BYTE)(key >> 16), (BYTE)(key >> 8), (BYTE)key, (BYTE)act}); BudsPut(0xC018, {}, 500); }
 static void BudsRing(bool left, bool on) { (left ? g_buds.ringL : g_buds.ringR) = on; BudsPut(0xF002, {(BYTE)(left ? 2 : 3), (BYTE)on}); }
 static bool BudsLiveFor(int i) { return g_budsLive && i >= 0 && i < (int)g_out.size() && g_out[i].id == g_budsOut; }
+// ---------------------------------------------------------------- realme speakers (Brick, Cobble, Pocket)
+// They take settings from the realme Link app over a serial Bluetooth service of their own. Messages: 0xAA, the length, two zeros, a
+// command (2 bytes, little-endian), a number that comes back with the answer, the payload's length (2 bytes), the payload. Questions are
+// 0x01xx, settings 0x04xx, answers the same with the top bit set, news 0x02xx / 0x05xx. The first answer says what the speaker can do,
+// and Knob asks for and shows nothing else. The code is Knob's own, from the protocol as spizganed/QuickBuds documents it.
+struct RmState { int batt = -1, eq = -1, lag = -1; bool chg = false; };   // -1: it hasn't said
+static RmState g_rm; static bool g_rmLive = false, g_rmRunning = false; static unsigned long long g_rmAddr = 0, g_rmNo = 0;   // g_rmNo: this one didn't answer; not asked again until it has been away
+static volatile LONG g_rmGen = 0; static SOCKET g_rmSock = INVALID_SOCKET; static BYTE g_rmSeq = 1; static int g_rmTold = 0;
+static std::vector<BudsCmd> g_rmQ; static DWORD g_rmLast = 0;
+static void RmPut(WORD cmd, std::vector<BYTE> pay = {}, DWORD after = 0) {   // 200 ms between messages, like the phone app
+    DWORD now = GetTickCount(), due = g_rmQ.empty() && (int)(now - g_rmLast) > 200 ? now : std::max(now, g_rmLast + 200);
+    g_rmLast = due + after; g_rmQ.push_back({cmd, std::move(pay), g_rmLast}); SetTimer(g_hwnd, TIMER_BUDSQ, 50, nullptr);
+}
+static bool RmPump(DWORD now) {
+    if (!g_rmQ.empty() && (int)(now - g_rmQ[0].due) >= 0) {
+        BudsCmd c = g_rmQ[0]; g_rmQ.erase(g_rmQ.begin()); int n = (int)c.pay.size(); BYTE f[64] = {0xAA, (BYTE)(7 + n), 0, 0, (BYTE)c.cmd, (BYTE)(c.cmd >> 8), g_rmSeq, (BYTE)n, 0};
+        g_rmSeq = g_rmSeq >= 0xBF ? 1 : g_rmSeq + 1; if (n < 50) { for (int i = 0; i < n; i++) f[9 + i] = c.pay[i]; if (g_budsCsInit) { EnterCriticalSection(&g_budsCs); if (g_rmSock != INVALID_SOCKET) send(g_rmSock, (const char*)f, 9 + n, 0); LeaveCriticalSection(&g_budsCs); } }
+    }
+    return !g_rmQ.empty();
+}
+static void RmTake(WORD cmd, const std::vector<BYTE>& p) {   // an answer or news from the speaker, on the panel's thread
+    int n = (int)p.size(); if (!n) return;
+    if (g_rmTold < 40) { g_rmTold++; std::wstring t; for (int i = 0; i < n && i < 24; i++) { wchar_t x[4]; swprintf(x, 4, L"%02X ", p[i]); t += x; } KLog(L"AUDIO", L"realme speaker: %04X %s", cmd, t.c_str()); }   // the first ones, to check the protocol against a real speaker
+    auto batt = [&](int at) { int best = -1; for (int i = 0; i < p[at] && at + 2 + i * 2 < n; i++) { BYTE r = p[at + 2 + i * 2]; int lv = r & 0x7F; if (lv > 0 && lv <= 100 && lv > best) { best = lv; g_rm.chg = (r & 0x80) != 0; } } if (best > 0) g_rm.batt = best; };
+    switch (cmd) {
+    case 0x8100: {
+        if (g_rmLive) break;
+        g_rmLive = true; auto can = [&](int bit) { int i = 1 + bit / 8; return i < n && (p[i] >> (bit % 8) & 1); };
+        RmPut(0x0201, {1}); RmPut(0x0201, {5}); RmPut(0x0106);   // news about the battery and low lag, then the battery now
+        if (can(7)) RmPut(0x010D, {3, 5, 6, 7});
+        if (can(10)) RmPut(0x010F);
+        RmPut(0x0105); break;
+    }
+    case 0x8106: if (n >= 2 && !p[0]) batt(1); break;
+    case 0x810D: if (!p[0] && n >= 2) for (int i = 0; i < p[1] && 3 + i * 2 < n; i++) if (p[2 + i * 2] == 6) g_rm.lag = p[3 + i * 2] == 1; break;
+    case 0x810F: if (!p[0] && n >= 2) g_rm.eq = p[1]; break;
+    case 0x0504: g_rm.eq = p[0]; break;
+    case 0x0204: if (p[0] == 1 && n >= 2) batt(1); else if (p[0] == 5 && n >= 2) g_rm.lag = p[n - 1] == 1; break;
+    default: return;
+    }
+    BudsWinRefresh();
+}
+static void RmSetEq(int k) { g_rm.eq = k; RmPut(0x0406, {(BYTE)k}); RmPut(0x010F, {}, 400); }   // each setting is followed by its question: the window shows what the speaker really did
+static void RmSetLag(bool on) { g_rm.lag = on; RmPut(0x0403, {6, (BYTE)on}); RmPut(0x010D, {2, 5, 6}, 1200); }
+static DWORD WINAPI RmProc(LPVOID pv) {   // the talk with one speaker: connect, then listen until it goes
+    struct Job { LONG gen; unsigned long long addr; }; Job jb = *(Job*)pv; delete (Job*)pv; LONG gen = jb.gen;
+    auto post = [&](BudsMsg* m) { if (!PostMessageW(g_hwnd, WM_APP_RM, (WPARAM)gen, (LPARAM)m)) delete m; };
+    WSADATA wd; if (WSAStartup(MAKEWORD(2, 2), &wd) != 0) { post(new BudsMsg{8}); return 0; }
+    SOCKET s = INVALID_SOCKET; int err = 0;
+    for (int k = 0; k < 4 && s == INVALID_SOCKET && g_rmGen == gen; k++) {
+        for (int w = 0; w < (k ? 20 : 8) && g_rmGen == gen; w++) Sleep(100);
+        s = socket(AF_BTH, SOCK_STREAM, BTHPROTO_RFCOMM); if (s == INVALID_SOCKET) continue;
+        SOCKADDR_BTH a = {}; a.addressFamily = AF_BTH; a.btAddr = jb.addr;
+        a.serviceClassId = {k == 3 ? 0x00001107u : 0x0000079Au, 0xD102, 0x11E1, {0x9B, 0x23, 0x00, 0x02, 0x5B, 0x00, 0xA5, 0xA5}};   // Windows looks the channel up
+        if (connect(s, (sockaddr*)&a, sizeof(a)) != 0) { err = WSAGetLastError(); closesocket(s); s = INVALID_SOCKET; }
+    }
+    bool mine = false;
+    if (s != INVALID_SOCKET) { EnterCriticalSection(&g_budsCs); if (g_rmGen == gen) { g_rmSock = s; mine = true; } LeaveCriticalSection(&g_budsCs); }
+    KLog(L"AUDIO", mine ? L"realme speaker: connected to its controls" : L"realme speaker: no controls (error %d)", err);
+    if (mine) {
+        DWORD to = 2000; setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&to, sizeof(to));
+        post(new BudsMsg{4}); std::vector<BYTE> b; char tmp[512];
+        for (;;) {
+            int n = recv(s, tmp, sizeof(tmp), 0); if (n <= 0) break;
+            b.insert(b.end(), tmp, tmp + n);
+            while (b.size() >= 2) {
+                if (b[0] != 0xAA) { b.erase(b.begin()); continue; }
+                size_t h = 2, len = b[1] & 0x7F; if (b[1] & 0x80) { if (b.size() < 3) break; len |= (size_t)(b[2] & 0x7F) << 7; h = 3; }
+                if (len < 2 || len > 4096) { b.erase(b.begin()); continue; }
+                if (b.size() < h + len) break;
+                if (len >= 7 && !(b[h] & 7)) { size_t pl = std::min<size_t>(b[h + 5] | b[h + 6] << 8, len - 7); BudsMsg* m = new BudsMsg{1, (WORD)(b[h + 2] | b[h + 3] << 8)}; if (m->cmd == 0x8100) pl = len - 7; m->pay.assign(b.begin() + h + 7, b.begin() + h + 7 + pl); post(m); }   // whole messages; nothing Knob asks for comes in pieces
+                b.erase(b.begin(), b.begin() + h + len);
+            }
+        }
+        EnterCriticalSection(&g_budsCs); if (g_rmSock == s) g_rmSock = INVALID_SOCKET; LeaveCriticalSection(&g_budsCs);
+    }
+    if (s != INVALID_SOCKET) closesocket(s);
+    post(new BudsMsg{8}); WSACleanup(); return 0;
+}
+static void RmStop() {
+    if (!g_budsCsInit) return;
+    EnterCriticalSection(&g_budsCs); InterlockedIncrement(&g_rmGen); if (g_rmSock != INVALID_SOCKET) shutdown(g_rmSock, SD_BOTH); g_rmSock = INVALID_SOCKET; LeaveCriticalSection(&g_budsCs);
+    g_rmLive = g_rmRunning = false; g_rmAddr = 0; g_rmOut.clear(); g_rm = RmState(); g_rmQ.clear(); BudsWinRefresh(true);
+}
+static void RmSync() {   // like BudsSync: only while such a speaker is connected
+    const Endpoint* pick = nullptr;
+    for (auto& o : g_out) { if (!o.bt || !o.btAddr || BtLeaving(o.cont)) continue; std::wstring n = ToLower(o.name + L" " + o.rawName + L" " + o.rawIface); if (n.find(L"realme") != std::wstring::npos && n.find(L"speaker") != std::wstring::npos && (!pick || o.isDefault)) pick = &o; }
+    if (!pick) { g_rmNo = 0; if (g_rmRunning || g_rmAddr) RmStop(); return; }
+    if (pick->btAddr == g_rmNo) return;
+    if (pick->btAddr == g_rmAddr && g_rmRunning) { g_rmOut = pick->id; return; }
+    RmStop();
+    if (!g_budsCsInit) { InitializeCriticalSection(&g_budsCs); g_budsCsInit = true; }
+    g_rmAddr = pick->btAddr; g_rmOut = pick->id; g_rmRunning = true; g_rmTold = 0;
+    struct Job { LONG gen; unsigned long long addr; }; Job* jb = new Job{g_rmGen, g_rmAddr};
+    HANDLE t = CreateThread(nullptr, 0, RmProc, jb, 0, nullptr); if (t) CloseHandle(t); else { delete jb; g_rmRunning = false; }
+}
+static int CtlFor(int i) { return BudsLiveFor(i) ? 1 : g_rmLive && i >= 0 && i < (int)g_out.size() && g_out[i].id == g_rmOut ? 2 : 0; }   // a device Knob has controls for: 1 the earbuds, 2 the realme speaker
 static void BudsDemo() {   // the demo's earbuds, for looking at the window
+    g_rmLive = true; g_rmOut = L"demo-out-2"; g_rm.batt = 65; g_rm.eq = 1; g_rm.lag = 0;
     BudsState& b = g_buds; g_budsLive = true; g_budsOut = L"demo-out-3"; b.anc = 0; b.ancLevel = 4; b.bl = 100; b.br = 85; b.cr = true; b.eq = 6; b.ceq[0] = 3; b.ceq[1] = -1; b.ceq[2] = 2; b.ceqRaw.assign(53, 0); b.ceqRaw[0] = 3; b.bass = 1; b.bassLv = 3;
     b.spatial = 0; b.lag = 0; b.inEar = 1; b.dual = 1; b.codec = 0; b.fw = L"1.0.1.72"; b.devs = {{L"OnePlus 11R 5G", {1}, true, false}, {L"ROG Zephyrus G14", {2}, true, true}};
     for (int d : {2, 3}) { b.ges[d << 16 | 0x102] = 9; b.ges[d << 16 | 0x103] = 8; b.ges[d << 16 | 0x107] = 22; b.ges[d << 16 | 0x109] = 1; }
     for (int t : {1, 2, 3, 7, 9, 10}) b.ges[4 << 16 | 0x100 | t] = t == 10 ? 23 : 1;
 }
-static void OpenBudsWin();
+static void OpenBudsWin(int dev = 0);
+static void BudsWinClose();
+static int BudsWinOpen();   // 0 closed, 1 the earbuds' window, 2 the realme speaker's
 static int BtKind(const BtInfo& b) {   // mouse, keyboard, controller or phone: by its class of device, else by its name
     unsigned major = (b.cod >> 8) & 0x1F, minor = (b.cod >> 2) & 0x3F;
     if (major == 4) return -1;   // sound: it's among the speakers (or the faded ones) already
@@ -3143,9 +3285,9 @@ enum : wchar_t {
 };
 
 // ---------------------------------------------------------------- layout model
-enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTDEV };
+enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTDEV, E_BTOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_AWAKE, H_BTDISC, H_BUDSWIN };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_AWAKE, H_BTDISC, H_BUDSWIN, H_BTCONN };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -3206,6 +3348,7 @@ static void Layout() {
             if (OutOpen(i) > 0.5f) { std::wstring wt = CopyWarnText(g_out[i].id); if (!wt.empty()) { g_els.push_back({E_NOTE, -1, RectF(x + S(52), y + S(2), w - S(60), S(18)), wt}); y += S(22); } }   // a copy speaker that keeps cutting out, or came back: one line under it
             { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
+        if (!g_btOff.cont.empty()) { row(E_BTOFF, 0); g_els.back().r.Height = S(OUTIDLEH); y -= S(ROWH) - S(OUTIDLEH); }   // the one Knob just disconnected
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
         if (!g_btOthers.empty()) {   // other Bluetooth devices' batteries: mouse, keyboard, controller
@@ -3302,12 +3445,12 @@ static float g_delayChipW = 88;
 static RectF DelayChip(const El& e) { float w = g_delayChipW; return RectF(e.r.X + e.r.Width - S(8) - w, e.r.Y + S(22) - S(13), w, S(26)); }
 static bool HasDelayChip(int i);
 static bool BtDiscCan(int i) { return i >= 0 && i < (int)g_out.size() && g_out[i].bt && !g_out[i].cont.empty() && !g_calibrating; }
-static RectF BudsPill(const El& e) {   // "Controls" at the end of the earbuds' name line: opens their window
+static RectF BudsPill(const El& e) {   // the controls button at the end of the name line: opens the window beside the panel
     float right = HasDelayChip(e.idx) ? DelayChip(e).X - S(6) : e.r.X + e.r.Width - S(8);
-    return RectF(right - S(68), e.r.Y + S(22) - S(13), S(68), S(26));
+    return RectF(right - S(28), e.r.Y + S(22) - S(14), S(28), S(28));
 }
 static RectF BtDiscRect(const El& e) {   // Disconnect: a small round button at the end of a Bluetooth speaker's name line, while the row is hovered
-    float right = BudsLiveFor(e.idx) ? BudsPill(e).X - S(6) : HasDelayChip(e.idx) ? DelayChip(e).X - S(6) : e.r.X + e.r.Width - S(8);
+    float right = CtlFor(e.idx) ? BudsPill(e).X - S(6) : HasDelayChip(e.idx) ? DelayChip(e).X - S(6) : e.r.X + e.r.Width - S(8);
     return RectF(right - S(28), e.r.Y + S(22) - S(14), S(28), S(28));
 }
 static bool DelayAnchor(RectF& chip) { for (auto& e : g_els) if (e.k == E_OUT && e.idx == g_delayOpen) { chip = DelayChip(e); return true; } return false; }
@@ -3499,8 +3642,9 @@ static Hit HitTest(float x, float y) {
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
+        if (e.k == E_BTOFF) { h.h = H_BTCONN; return h; }
         if (e.k == E_OUT && BtDiscCan(e.idx) && InRect(BtDiscRect(e), x, y)) { h.h = H_BTDISC; return h; }
-        if (e.k == E_OUT && BudsLiveFor(e.idx) && InRect(BudsPill(e), x, y)) { h.h = H_BUDSWIN; return h; }   // earbuds Knob can talk to: their own window
+        if (e.k == E_OUT && CtlFor(e.idx) && InRect(BudsPill(e), x, y)) { h.h = H_BUDSWIN; return h; }   // earbuds Knob can talk to: their own window
         if (e.k == E_OUT && OutOpen(e.idx) < 0.5f) { h.h = H_ROW; return h; }   // only its name: a click plays there
         if (IsRowKind(e.k)) {
             float cy2 = RowCy2(e);
@@ -4076,6 +4220,7 @@ static const struct { const char* n; const char* s; } ICONS_EXTRA[] = {
     {"mouse", "<rect x=\"6\" y=\"3\" width=\"8\" height=\"14\" rx=\"4\"/><path d=\"M10 3v4\"/>"},
     {"gamepad", "<path d=\"M6.5 6.5h7a3.5 3.5 0 0 1 3.4 2.7l.9 4a2 2 0 0 1-3.4 1.8L12.5 13h-5l-1.9 2a2 2 0 0 1-3.4-1.8l.9-4a3.5 3.5 0 0 1 3.4-2.7z\"/><path d=\"M6.5 9v2.5M5.25 10.25h2.5M13 9.5h.01M14.5 11h.01\"/>"},
     {"phone", "<rect x=\"6\" y=\"2.5\" width=\"8\" height=\"15\" rx=\"1.8\"/><path d=\"M9 15h2\"/>"},
+    {"sliders", "<path d=\"M3 7h6.2M13.8 7H17M3 13h2.2M9.8 13H17\"/><circle cx=\"11.5\" cy=\"7\" r=\"2.1\"/><circle cx=\"7.5\" cy=\"13\" r=\"2.1\"/>"},
     {"btOff", "<path d=\"M7 7l6 6-3 3V4l3 3-6 6\"/><path d=\"M4 3.5l12 13\"/>"},
     {"mNext", "<path d=\"M14.5 5v10\"/><path d=\"M5 5.4v9.2L12 10z\" fill=\"currentColor\" stroke=\"none\"/>"},
 };
@@ -4356,6 +4501,17 @@ static void DrawEl(Graphics& g, int index) {
         Text(g, b.name.c_str(), g_fName, T.t1, RectF(nx, cy - S(10), std::max(0.f, bx0 - S(10) - nx), S(20)));
         return;
     }
+    if (e.k == E_BTOFF) {   // just disconnected: faded, a click takes it back
+        const BtOff& b = g_btOff; auto bi = g_btBusy.find(b.cont); int st = bi == g_btBusy.end() ? 1 : bi->second.state;   // 1 idle, 0 connecting, -1 didn't work
+        if (hovEl) FillRound(g, T.hover, e.r, S(12));
+        float lx = e.r.X + S(10) + S(16), cy = e.r.Y + S(22);
+        FillRound(g, WithAlpha(T.badge, T.badge.GetA() / 2), RectF(lx - S(16), cy - S(16), S(32), S(32)), S(10)); DrawDevIcon(g, b.icon, lx, cy, hovEl ? T.t2 : T.t3);
+        const wchar_t* lbl = st == 0 ? L"Connecting\u2026" : st < 0 ? L"Didn't connect" : L"Connect"; float pw = S(24) + TextW(g, lbl, g_f11);
+        RectF pill(e.r.X + e.r.Width - S(8) - pw, cy - S(13), pw, S(26)); FillRound(g, hovEl ? T.subtle3 : T.subtle2, pill, pill.Height / 2);
+        PillText(g, lbl, g_f11, st < 0 ? Color(255, 226, 74, 63) : T.accent, pill, StringAlignmentCenter);
+        float nx = e.r.X + S(52); Text(g, b.name.c_str(), g_fName, hovEl ? T.t2 : T.t3, RectF(nx, cy - S(10), std::max(0.f, pill.X - S(10) - nx), S(20)));
+        return;
+    }
     if (e.k == E_NOTE) {
         StringFormat sf; sf.SetLineAlignment(StringAlignmentNear); SolidBrush b(T.t3);
         g.DrawString(e.text.c_str(), -1, g_fSmall, e.r, &sf, &b); return;
@@ -4447,10 +4603,10 @@ static void DrawEl(Graphics& g, int index) {
         }
         float appsEnd = e.r.X + e.r.Width - S(14);   // which apps play here: small icons at the end of the name line, each covering a fifth of the next
         if (e.k == E_OUT && HasDelayChip(e.idx)) appsEnd = DelayChip(e).X - S(10);
-        if (e.k == E_OUT && BudsLiveFor(e.idx)) {
-            RectF c = BudsPill(e); bool hov = hovEl && g_hover.h == H_BUDSWIN;
-            FillRound(g, hov ? T.subtle3 : T.subtle2, c, c.Height / 2);
-            PillText(g, L"Controls", g_f11, hov ? T.t1 : T.accent, c, StringAlignmentCenter);
+        if (e.k == E_OUT && CtlFor(e.idx)) {
+            RectF c = BudsPill(e); bool hov = hovEl && g_hover.h == H_BUDSWIN, open = BudsWinOpen() == CtlFor(e.idx);   // in the accent while its window is open
+            FillRound(g, open ? T.accent : hov ? T.subtle3 : T.subtle2, c, c.Height / 2);
+            Icon(g, "sliders", S(15), open ? T.onAccent : hov ? T.t1 : T.t2, c.X + c.Width / 2, c.Y + c.Height / 2);
             appsEnd = c.X - S(8); maxW = std::min(maxW, c.X - S(8) - nx); detail.clear();   // the name and its battery, then the button
         }
         if (e.k == E_OUT && BtDiscCan(e.idx)) {   // Bluetooth: Disconnect, shown while the row is hovered (or while it's letting go)
@@ -5134,7 +5290,7 @@ static void ForceForeground(HWND h) {   // Windows only lets the active app take
 static void ShowFlyout();
 static void PairHide() {   // Settings lost the foreground to another app: tuck the panel away with it
     if (!g_set || !g_visible || g_pairHidden) return;
-    g_pairHidden = true;
+    g_pairHidden = true; BudsWinClose();
     ShowWindow(g_hwnd, SW_HIDE);
 }
 static void PairBack() {   // you clicked another app: panel and Settings both stay on screen, behind that app like normal windows
@@ -5414,6 +5570,7 @@ static void HideFlyout() {
     KillTimer(g_hwnd, TIMER_ANIM);
     PanelInStop();
     ShowWindow(g_hwnd, SW_HIDE);
+    BudsWinClose();   // part of the panel: they go together
     g_hideTick = GetTickCount();
     FreeApps();
     SetTimer(g_hwnd, TIMER_TRIM, 60000, nullptr);   // hidden for a minute: give back the memory used for drawing
@@ -5629,11 +5786,12 @@ static void BtBusyCheck() {   // a Connect or Disconnect in progress: done once 
         BtBusy& b = it->second; int oi = BtOutIndex(it->first); bool drop = false;
         if (b.state < 0) drop = now - b.tEnd > 4000;   // "Didn't connect" stays a moment, then the row is back to Connect
         else if (b.connect && oi >= 0) { KLog(L"AUDIO", L"connected: %s", g_out[oi].name.c_str()); if (!g_out[oi].isDefault) { g_outPickedT = now; ClickOutput(oi); } drop = true; }
-        else if (!b.connect && oi < 0) drop = true;
-        else if (now - b.t0 > 20000) { b.state = -1; b.tEnd = now; }   // nothing happened: off, out of range, or busy with a phone
+        else if (!b.connect && oi < 0) { if (g_btOffNext.cont == it->first) g_btOff = g_btOffNext; drop = true; }   // gone: its row stays, faded, with Connect
+        else if (now - b.t0 > (b.connect ? 20000u : 9000u)) { b.state = -1; b.tEnd = now; }   // nothing happened: off, out of range, or busy with a phone
         it = drop ? g_btBusy.erase(it) : std::next(it);
     }
-    if (g_btBusy.empty() && g_hwnd) KillTimer(g_hwnd, TIMER_BTCONN);
+    if (!g_btOff.cont.empty() && BtOutIndex(g_btOff.cont) >= 0 && !g_demo) g_btOff = BtOff();   // it's back
+    if (g_btBusy.empty() && g_hwnd) { KillTimer(g_hwnd, TIMER_BTCONN); BudsSync(); }   // (one that wouldn't go gets its controls back)
     if (g_visible && g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 static void ClickOutput(int i) {   // a click switches to that speaker alone, like Windows; several speakers live in Settings › Sound
@@ -9548,215 +9706,253 @@ static void OpenColourPicker() {   // the app's own colour picker: drag in the s
     ShowWindow(g_cp, SW_SHOW); SetForegroundWindow(g_cp);
 }
 // ---------------------------------------------------------------- the earbuds window
-// One small window with everything the maker's phone app sets: battery, noise control, sound, switches, touch controls, finding
-// them, the fit test. Drawn and laid out in one pass (BwDraw): each control also leaves its click area, so the two never disagree.
-// Only what the connected earbuds answered is shown.
-enum { BW_CLOSE = 1, BW_RETRY, BW_ANC, BW_LEVEL, BW_EQ, BW_CEQ, BW_BASS, BW_BASSLV, BW_SPATIAL, BW_LAG, BW_INEAR, BW_DUAL, BW_DEV, BW_CODEC, BW_GTAB, BW_GROW, BW_GSET, BW_RING, BW_FIT };
+// What the maker's phone app sets, beside the panel, as tall as the panel and always the same size. Battery and noise control stay at
+// the top; the rest is a few sections of which one is open, so the window is always full and never long. A realme speaker uses the same
+// window with the little it has. Drawn and laid out in one pass (BwDraw): each control also leaves its click area, so the two never
+// disagree. Only what the connected device answered is shown.
+enum { BW_CLOSE = 1, BW_RETRY, BW_ANC, BW_LEVEL, BW_EQ, BW_CEQ, BW_BASS, BW_BASSLV, BW_SPATIAL, BW_LAG, BW_INEAR, BW_DUAL, BW_DEV, BW_CODEC, BW_GTAB, BW_GSET, BW_RING, BW_FIT, BW_SEC, BW_DEVS, BW_MENU, BW_NOMENU, BW_PIC, BW_PICX, BW_REQ, BW_RLAG };
+enum { BS_SOUND, BS_CONN, BS_TOUCH, BS_FIND, BS_N };
 struct BwHit { RectF r; int id, k; };
 struct BwTw { float from, to, now; DWORD t0; };
-static HWND g_bw = nullptr; static Canvas g_cvBw; static std::vector<BwHit> g_bwHits; static std::map<int, BwTw> g_bwTw;
-static int g_bwHov = -1, g_bwHovK = 0, g_bwDrag = 0, g_bwDragK = 0, g_bwGTab = 0, g_bwGOpen = 0, g_bwRingAsk = -1; static DWORD g_bwRingT = 0;
-static float g_bwScroll = 0, g_bwScrollTo = 0, g_bwContent = 0; static bool g_bwMoving = false, g_bwGone = false; static std::wstring g_bwName;
-static const float BW_W = 348, BW_HEAD = 52;
-static float BwEase(int key, float to) {   // a value on its way to where it should be: 200 ms, slow-fast-slow
+static HWND g_bw = nullptr; static int g_bwDev = 1; static Canvas g_cvBw; static std::vector<BwHit> g_bwHits; static std::map<int, BwTw> g_bwTw;
+static int g_bwHov = -1, g_bwHovK = 0, g_bwDrag = 0, g_bwDragK = 0, g_bwGTab = 0, g_bwRingAsk = -1; static DWORD g_bwRingT = 0;
+static bool g_bwMoving = false, g_bwGone = false, g_bwDevs = false; static std::wstring g_bwName;
+static int g_bwSec = BS_SOUND; static float g_bwFrom[BS_N] = {1, 0, 0, 0}, g_bwK[BS_N] = {1, 0, 0, 0}; static DWORD g_bwSecT = 0;   // the open section, and how open each one is
+static float g_bwScroll = 0, g_bwScrollTo = 0, g_bwOver = 0;   // the open section's own scroll, when it holds more than fits
+static int g_bwMenu = 0, g_bwMenuK = 0;   // the open list: which choice it is for (BW_EQ, BW_GSET, BW_REQ) and its key
+static int g_bwInX = 0, g_bwInY = 0, g_bwInFrom = 0; static DWORD g_bwInT = 0;   // coming out from the panel's side
+static Gdiplus::Bitmap* g_bwPic = nullptr; static std::wstring g_bwPicKey;
+static const float BW_W = 340, BW_HEAD = 46;
+static float BwCubic(DWORD t0, DWORD ms) { float p = std::min(1.f, (GetTickCount() - t0) / (float)ms); return p < .5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2; }   // slow-fast-slow, like the speaker rows
+static float BwEase(int key, float to) {   // a value on its way to where it should be
     DWORD now = GetTickCount(); auto it = g_bwTw.find(key);
     if (it == g_bwTw.end()) { g_bwTw[key] = {to, to, to, now}; return to; }
     BwTw& w = it->second; if (w.to != to) { w.from = w.now; w.to = to; w.t0 = now; }
-    float p = std::min(1.f, (now - w.t0) / 200.f), e = p < .5f ? 4 * p * p * p : 1 - powf(-2 * p + 2, 3) / 2;
-    w.now = w.from + (w.to - w.from) * e; if (p < 1) g_bwMoving = true;
+    w.now = w.from + (w.to - w.from) * BwCubic(w.t0, 200); if (now - w.t0 < 200) g_bwMoving = true;
     return w.now;
 }
 static const wchar_t* BudsAct(int a) {
     switch (a) {
     case 1: return L"Nothing"; case 2: return L"Play / pause"; case 8: return L"Previous"; case 9: return L"Next"; case 11: return L"Assistant"; case 17: return L"Low lag on / off";
-    case 18: return L"Volume up"; case 19: return L"Volume down"; case 23: return L"Volume"; case 10: return L"All noise modes"; case 22: return L"Cancelling / transparent"; case 20: return L"Cancelling / off"; case 21: return L"Transparent / off";
+    case 18: return L"Volume up"; case 19: return L"Volume down"; case 23: return L"Volume"; case 10: return L"All noise modes"; case 22: return L"Cancel / transparent"; case 20: return L"Cancel / off"; case 21: return L"Transparent / off";
     default: return L"Set in the phone app"; }
 }
+struct BudsGes { int part, type; const wchar_t* n; std::vector<int> o; };
+static const std::vector<BudsGes>& BudsGestures() {   // what each tap can do (part 2 and 3 the earbuds, 4 the smart dial)
+    static const std::vector<BudsGes> GD = {
+        {2, 2, L"Double tap", {2, 9, 8, 11, 1}}, {2, 3, L"Triple tap", {9, 8, 11, 1}}, {2, 7, L"Tap and hold", {22, 20, 21, 10, 11, 1}}, {2, 9, L"Double tap, hold", {18, 19, 11, 1}},
+        {4, 1, L"Press", {2, 9, 8, 11, 17, 1}}, {4, 2, L"Double press", {2, 9, 8, 11, 17, 1}}, {4, 3, L"Triple press", {2, 9, 8, 11, 17, 1}}, {4, 7, L"Press and hold", {22, 20, 21, 10, 11, 17, 1}}, {4, 10, L"Turn", {23, 1}}};
+    return GD;
+}
+static const wchar_t* BudsEqName(int k) { static const wchar_t* n[7] = {L"Dirac", L"Rock", L"Electronic", L"Pop", L"Vocals", L"Classical", L"Custom"}; return k >= 0 && k < 7 ? n[k] : L"\u2013"; }
+static const wchar_t* RmEqName(int k) { static const wchar_t* n[3] = {L"Bass Boost+", L"Dynamic", L"Bright"}; return k >= 0 && k < 3 ? n[k] : L"Another one"; }   // in the order the maker lists them
+static bool BwPro2() { return ToLower(g_bwName).find(L"buds pro 2") != std::wstring::npos; }
+static std::vector<std::pair<int, const wchar_t*>> BwMenuItems(int& sel) {
+    std::vector<std::pair<int, const wchar_t*>> v; sel = -1;
+    if (g_bwMenu == BW_EQ) { for (int k : {0, 3, 1, 2, 4, 5, 6}) v.push_back({k, BudsEqName(k)}); sel = g_buds.eq; }
+    else if (g_bwMenu == BW_REQ) { for (int k : {0, 1, 2}) v.push_back({k, RmEqName(k)}); sel = g_rm.eq; }
+    else if (g_bwMenu == BW_GSET) { int part = g_bwMenuK >> 16; for (auto& d : BudsGestures()) if (d.part == (part == 4 ? 4 : 2) && d.type == (g_bwMenuK & 0xFF)) for (int a : d.o) v.push_back({a, BudsAct(a)}); auto it = g_buds.ges.find(g_bwMenuK); if (it != g_buds.ges.end()) sel = it->second; }
+    return v;
+}
+static Gdiplus::Bitmap* BwPicture(int w, int h) {   // your picture, fitted once to the size it's drawn at
+    const std::wstring& f = g_devPic[g_bwDev - 1]; std::wstring key = f.empty() ? L"" : f + L"|" + std::to_wstring(w);
+    if (key == g_bwPicKey) return g_bwPic;
+    delete g_bwPic; g_bwPic = nullptr; g_bwPicKey = key; if (f.empty()) return nullptr;
+    Gdiplus::Bitmap src(f.c_str()); int sw = src.GetLastStatus() == Ok ? (int)src.GetWidth() : 0, sh = sw ? (int)src.GetHeight() : 0; if (!sw || !sh) return nullptr;
+    g_bwPic = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB); Graphics g(g_bwPic); g.SetInterpolationMode(InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(PixelOffsetModeHalf); g.SetSmoothingMode(SmoothingModeAntiAlias);
+    float k = std::min(w / (float)sw, h / (float)sh), dw = sw * k, dh = sh * k; RectF d((w - dw) / 2, (h - dh) / 2, dw, dh);
+    Gdiplus::Bitmap fit((int)std::max(1.f, dw), (int)std::max(1.f, dh), PixelFormat32bppPARGB); { Graphics fg(&fit); fg.SetInterpolationMode(InterpolationModeHighQualityBicubic); fg.SetPixelOffsetMode(PixelOffsetModeHalf); fg.DrawImage(&src, Rect(0, 0, fit.GetWidth(), fit.GetHeight()), 0, 0, sw, sh, UnitPixel); }
+    TextureBrush tb(&fit); tb.TranslateTransform(d.X, d.Y); GraphicsPath p; AddRound(p, d, S(8)); g.FillPath(&tb, &p);   // rounded, so a photo on white looks fine too
+    return g_bwPic;
+}
 static void BwDraw(Graphics& g, float W, float H) {
-    BudsState& b = g_buds; g_bwHits.clear(); g_bwMoving = false;
-    const Color bg = T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), red(255, 226, 74, 63);
+    BudsState& b = g_buds; g_bwHits.clear(); g_bwMoving = false; const bool rm = g_bwDev == 2;
+    const Color bg = T.dark ? Color(255, 32, 32, 32) : Color(255, 243, 243, 243), red(255, 226, 74, 63), green(255, 63, 185, 80);
     g.Clear(bg);
-    const float M = S(12), P = S(14), cw = W - 2 * M;
-    bool live = true; float clipT = S(BW_HEAD), clipB = H;
+    const float M = S(12), P = S(12), cw = W - 2 * M;
+    bool live = true; float clipT = 0, clipB = H; RectF menuAt;
     auto hov = [&](int id, int k) { return g_bwHov == id && g_bwHovK == k; };
     auto hit = [&](RectF r, int id, int k) { if (!live) return; float t = std::max(r.Y, clipT), bt = std::min(r.Y + r.Height, clipB); if (bt > t) g_bwHits.push_back({RectF(r.X, t, r.Width, bt - t), id, k}); };
-    float y = S(BW_HEAD) - g_bwScroll;
-    g.SetClip(RectF(0, clipT, W, H - clipT));
-    auto head = [&](const wchar_t* t) { y += S(14); SpacedText(g, t, g_fH3, T.t3, M + S(4), y + S(7), S(1)); y += S(22); };
-    auto card = [&](float h) { FillRound(g, T.subtle, RectF(M, y, cw, h), S(12)); };
-    auto seg = [&](float x, float yy, float w, const std::vector<const wchar_t*>& l, int sel, int id, int tw) {   // one pill, the chosen part slides
-        float h = S(32), pw = w / l.size(); FillRound(g, T.subtle2, RectF(x, yy, w, h), h / 2);
-        if (sel >= 0) { float p = BwEase(tw, (float)sel); FillRound(g, T.accent, RectF(x + p * pw + S(2), yy + S(2), pw - S(4), h - S(4)), h / 2 - S(2)); }
-        for (int i = 0; i < (int)l.size(); i++) { RectF r(x + i * pw, yy, pw, h); PillText(g, l[i], g_f11, i == sel ? T.onAccent : hov(id, i) ? T.t1 : T.t2, r, StringAlignmentCenter); hit(r, id, i); }
+    auto seg = [&](float x, float yy, float w, float h, const std::vector<const wchar_t*>& l, int sel, int id, int tw, float on = 1) {   // one pill, the chosen part slides; on: how lit it is
+        float pw = w / l.size(); FillRound(g, T.subtle2, RectF(x, yy, w, h), h / 2);
+        if (sel >= 0) { float p = BwEase(tw, (float)sel); FillRound(g, LerpColor(T.dark ? Color(255, 74, 74, 74) : Color(255, 205, 205, 205), T.accent, on), RectF(x + p * pw + S(2), yy + S(2), pw - S(4), h - S(4)), h / 2 - S(2)); }
+        for (int i = 0; i < (int)l.size(); i++) { RectF r(x + i * pw, yy, pw, h); PillText(g, l[i], g_f11, i == sel ? LerpColor(T.t1, T.onAccent, on) : hov(id, i) ? T.t1 : T.t2, r, StringAlignmentCenter); hit(r, id, i); }
     };
-    auto chips = [&](float yy, const std::vector<std::pair<int, const wchar_t*>>& l, int sel, int id, bool draw) {   // small choices, wrapped; returns the height
-        float x = M + P, y0 = yy, h = S(28);
-        for (auto& c : l) {
-            float w = TextW(g, c.second, g_f11) + S(22); if (x > M + P && x + w > M + cw - P) { x = M + P; yy += h + S(6); }
-            if (draw) { RectF r(x, yy, w, h); bool on = c.first == sel; FillRound(g, on ? T.accent : hov(id, c.first) ? T.subtle3 : T.subtle2, r, h / 2); PillText(g, c.second, g_f11, on ? T.onAccent : T.t1, r, StringAlignmentCenter); hit(r, id, c.first); }
-            x += w + S(6);
-        }
-        return yy + h - y0;
-    };
-    auto fold = [&](int key, bool open, float h, auto body) {   // a part that opens and closes smoothly
-        float k = BwEase(key, open ? 1.f : 0.f); if (k <= 0.001f) return 0.f;
-        GraphicsState gs = g.Save(); g.SetClip(RectF(M, y, cw, h * k), CombineModeIntersect); bool l0 = live; live = live && k > 0.98f; body(y); live = l0; g.Restore(gs); return h * k;
-    };
-    auto sw = [&](const wchar_t* t, const wchar_t* d, int v, int id) {   // name, what it does, a switch
-        float h = *d ? S(52) : S(42); RectF r(M, y, cw, h); if (hov(id, 0)) FillRound(g, T.subtle, r, S(12));
-        Text(g, t, g_fName, T.t1, RectF(M + P, y + (*d ? S(7) : S(11)), cw - 2 * P - S(48), S(20)));
-        if (*d) Text(g, d, g_fSmall, T.t3, RectF(M + P, y + S(27), cw - 2 * P - S(48), S(18)));
-        float k = BwEase(1000 + id, v ? 1.f : 0.f), sx = M + cw - P - S(36), sy = y + h / 2; RectF tr(sx, sy - S(9), S(36), S(18));
-        FillRound(g, LerpColor(Color(255, T.dark ? 92 : 170, T.dark ? 92 : 170, T.dark ? 92 : 170), T.accent, k), tr, S(9));
-        SolidBrush kb(LerpColor(Color(255, 255, 255, 255), T.onAccent, k)); g.FillEllipse(&kb, sx + S(3) + k * S(18), sy - S(6), S(12), S(12));
-        hit(r, id, 0); y += h;
-    };
-    auto slide = [&](float yy, const wchar_t* t, float v, const wchar_t* val, int id, int k) {
-        Text(g, t, g_fSmall, T.t2, RectF(M + P, yy + S(8), S(52), S(18)));
-        RectF r(M + P + S(60), yy + S(2), cw - 2 * P - S(60) - S(38), S(30)); DrawSlider(g, r, v, false, g_bwDrag == id && g_bwDragK == k ? 2 : hov(id, k) ? 1 : 0);
-        Text(g, val, g_fSmall, T.t2, RectF(M + cw - P - S(32), yy + S(8), S(32), S(18)), StringAlignmentFar);
-        hit(r, id, k);
+    auto swAt = [&](float right, float cy, bool v, int id) {   // a switch
+        float k = BwEase(1000 + id, v ? 1.f : 0.f), sx = right - S(36); FillRound(g, LerpColor(T.dark ? Color(255, 92, 92, 92) : Color(255, 170, 170, 170), T.accent, k), RectF(sx, cy - S(9), S(36), S(18)), S(9));
+        SolidBrush kb(LerpColor(Color(255, 255, 255, 255), T.onAccent, k)); g.FillEllipse(&kb, sx + S(3) + k * S(18), cy - S(6), S(12), S(12));
     };
     auto button = [&](RectF r, const wchar_t* t, int id, int k, bool on, Color c) { FillRound(g, on ? T.accent : hov(id, k) ? T.subtle3 : T.subtle2, r, r.Height / 2); PillText(g, t, g_f11, on ? T.onAccent : c, r, StringAlignmentCenter); hit(r, id, k); };
-    if (!g_budsLive) {
-        y += S(40); Icon(g, "earbuds", S(40), T.t3, W / 2, y + S(20)); y += S(56);
-        Text(g, g_budsRunning ? L"Connecting\u2026" : L"Not connected", g_fName, T.t1, RectF(M, y, cw, S(22)), StringAlignmentCenter); y += S(24);
-        Text(g, g_budsRunning ? L"They restart for some settings; that takes a few seconds" : L"Close other apps that control them, like the CMF Buds add-on", g_fSmall, T.t3, RectF(M, y, cw, S(18)), StringAlignmentCenter); y += S(32);
-        if (!g_budsRunning) button(RectF(W / 2 - S(52), y, S(104), S(30)), L"Try again", BW_RETRY, 0, false, T.accent);
-        y += S(50);
-    } else {
-        {   // battery: left, right, case
-            const wchar_t* nm[3] = {L"Left", L"Right", L"Case"}; const char* ic[3] = {"budL", "budR", "budCase"}; int v[3] = {b.bl, b.br, b.bc}; bool ch[3] = {b.cl, b.cr, b.cc};
-            float gap = S(8), w = (cw - 2 * gap) / 3, h = S(98);
-            for (int i = 0; i < 3; i++) {
-                RectF r(M + i * (w + gap), y, w, h); FillRound(g, T.subtle, r, S(12)); float cx = r.X + w / 2; bool low = v[i] >= 0 && v[i] <= 20 && !ch[i];
-                Icon(g, ic[i], S(28), v[i] < 0 ? T.t3 : T.t1, cx, y + S(26));
-                Text(g, nm[i], g_fSmall, T.t3, RectF(r.X, y + S(44), w, S(18)), StringAlignmentCenter);
-                std::wstring t = v[i] < 0 ? L"\u2013" : std::to_wstring(v[i]) + L"%"; Text(g, t.c_str(), g_fName600, low ? red : T.t1, RectF(r.X, y + S(60), w, S(20)), StringAlignmentCenter);
-                RectF br(r.X + S(14), y + h - S(13), w - S(28), S(4)); FillRound(g, T.subtle3, br, S(2));
-                if (v[i] > 0) { br.Width = std::max(S(4), br.Width * v[i] / 100.f); FillRound(g, low ? red : ch[i] ? Color(255, 63, 185, 80) : T.accent, br, S(2)); }   // green while charging
-            }
-            y += h;
-        }
-        if (b.anc >= 0) {
-            head(L"NOISE CONTROL"); float h0 = S(12) + S(32) + S(12), x = M + P, w = cw - 2 * P; float k = BwEase(1, b.anc == 0 ? 1.f : 0.f); card(h0 + S(42) * k);
-            seg(x, y + S(12), w, {L"Cancelling", L"Transparent", L"Off"}, b.anc, BW_ANC, 2); y += S(12) + S(32);
-            static const int lv[4] = {1, 2, 3, 4}; int sel = 0; for (int i = 0; i < 4; i++) if (lv[i] == b.ancLevel) sel = i;
-            y += fold(1, b.anc == 0, S(42), [&](float yy) { seg(x, yy + S(10), w, {L"High", L"Mid", L"Low", L"Adaptive"}, sel, BW_LEVEL, 3); }); y += S(12);
-        }
-        if (b.eq >= 0 || b.bass >= 0 || b.spatial >= 0) {
-            head(L"SOUND"); float y0 = y; static float cardH = 0; if (cardH > 0) card(cardH);   // as tall as what it held when last drawn
-            if (b.eq >= 0) {
-                y += S(12); y += chips(y, {{0, L"Dirac"}, {3, L"Pop"}, {1, L"Rock"}, {2, L"Electronic"}, {4, L"Vocals"}, {5, L"Classical"}, {6, L"Custom"}}, b.eq, BW_EQ, true); y += S(8);
-                y += fold(4, b.eq == 6 && !b.ceqRaw.empty(), S(108), [&](float yy) {
-                    static const wchar_t* bn[3] = {L"Bass", L"Mid", L"Treble"};
-                    for (int i = 0; i < 3; i++) { wchar_t t[12]; int v = (int)lroundf(b.ceq[i]); swprintf(t, 12, v > 0 ? L"+%d" : L"%d", v); slide(yy + i * S(34), bn[i], (b.ceq[i] + 6) / 12, t, BW_CEQ, i); }
-                });
-            }
-            if (b.bass >= 0) { sw(L"Ultra Bass", L"", b.bass, BW_BASS); y += fold(5, b.bass == 1, S(40), [&](float yy) { wchar_t t[8]; swprintf(t, 8, L"%d", b.bassLv); slide(yy, L"Strength", (b.bassLv - 1) / 4.f, t, BW_BASSLV, 0); }); }
-            if (b.spatial >= 0) sw(L"Spatial audio", L"", b.spatial, BW_SPATIAL);
-            if (cardH != y - y0) { cardH = y - y0; g_bwMoving = true; }
-        }
-        if (b.lag >= 0 || b.inEar >= 0 || b.dual >= 0 || b.codec >= 0) {
-            head(L"CONNECTION"); float y0 = y; static float cardH = 0; if (cardH > 0) card(cardH);
-            if (b.lag >= 0) sw(L"Low lag", L"Less delay, for games and video", b.lag, BW_LAG);
-            if (b.inEar >= 0) sw(L"In-ear detection", L"Pauses when you take one out", b.inEar, BW_INEAR);
-            if (b.dual >= 0) {
-                sw(L"Two devices at once", L"The earbuds restart", b.dual, BW_DUAL);
-                y += fold(6, b.dual == 1 && !b.devs.empty(), S(34) * b.devs.size() + S(4), [&](float yy) {
-                    for (int i = 0; i < (int)b.devs.size(); i++) {
-                        float ry = yy + i * S(34); const BudsDev& d = b.devs[i];
-                        SolidBrush db(d.on ? Color(255, 63, 185, 80) : T.t3); g.FillEllipse(&db, M + P + S(2), ry + S(14), S(6), S(6));
-                        Text(g, d.name.c_str(), g_fSmall, T.t1, RectF(M + P + S(16), ry + S(8), cw - 2 * P - S(108), S(18)));
-                        RectF r(M + cw - P - S(82), ry + S(4), S(82), S(26));
-                        if (d.self) Text(g, L"This PC", g_fSmall, T.t3, RectF(r.X, ry + S(8), r.Width, S(18)), StringAlignmentFar); else button(r, d.on ? L"Disconnect" : L"Connect", BW_DEV, i, false, T.t1);
-                    }
-                });
-            }
-            if (b.codec >= 0) sw(L"LDAC", L"Phones only. The earbuds restart", b.codec == 2, BW_CODEC);
-            if (cardH != y - y0) { cardH = y - y0; g_bwMoving = true; }
-        }
-        {   // what a tap does
-            static const struct { int part, type; const wchar_t* n; std::vector<std::pair<int, const wchar_t*>> o; } GD[] = {
-                {2, 2, L"Double tap", {{2, 0}, {9, 0}, {8, 0}, {11, 0}, {1, 0}}}, {2, 3, L"Triple tap", {{9, 0}, {8, 0}, {11, 0}, {1, 0}}}, {2, 7, L"Tap and hold", {{22, 0}, {20, 0}, {21, 0}, {10, 0}, {11, 0}, {1, 0}}}, {2, 9, L"Double tap and hold", {{18, 0}, {19, 0}, {11, 0}, {1, 0}}},
-                {4, 1, L"Press", {{2, 0}, {9, 0}, {8, 0}, {11, 0}, {17, 0}, {1, 0}}}, {4, 2, L"Double press", {{2, 0}, {9, 0}, {8, 0}, {11, 0}, {17, 0}, {1, 0}}}, {4, 3, L"Triple press", {{2, 0}, {9, 0}, {8, 0}, {11, 0}, {17, 0}, {1, 0}}},
-                {4, 7, L"Press and hold", {{22, 0}, {20, 0}, {21, 0}, {10, 0}, {11, 0}, {17, 0}, {1, 0}}}, {4, 10, L"Turn", {{23, 0}, {1, 0}}}};
-            auto has = [&](int part) { for (auto& k : b.ges) if (k.first >> 16 == part) return true; return false; };
-            if (ToLower(g_bwName).find(L"buds pro 2") != std::wstring::npos && has(2)) {
-                head(L"TOUCH CONTROLS"); float y0 = y; static float cardH = 0; if (cardH > 0) card(cardH);
-                std::vector<const wchar_t*> tabs = {L"Left", L"Right"}; if (has(4)) tabs.push_back(L"Smart dial");
-                seg(M + P, y + S(12), cw - 2 * P, tabs, g_bwGTab, BW_GTAB, 7); y += S(50);
-                int part = 2 + g_bwGTab;
-                for (auto& d : GD) {
-                    if (d.part != (part == 4 ? 4 : 2)) continue;
-                    int key = part << 16 | 0x100 | d.type; auto it = b.ges.find(key); if (it == b.ges.end()) continue;
-                    RectF r(M, y, cw, S(38)); if (hov(BW_GROW, key)) FillRound(g, T.subtle, r, S(12));
-                    bool open = g_bwGOpen == key; Text(g, d.n, g_fName, T.t1, RectF(M + P, y + S(9), S(150), S(20)));
-                    Text(g, BudsAct(it->second), g_fSmall, T.t3, RectF(M + cw - P - S(178), y + S(10), S(158), S(18)), StringAlignmentFar);
-                    Icon(g, "chevron", S(13), T.t3, M + cw - P - S(6), y + S(19), 180.f * roundf(BwEase(5000 + key, open ? 1.f : 0.f) * 12) / 12);
-                    hit(r, BW_GROW, key); y += S(38);
-                    std::vector<std::pair<int, const wchar_t*>> o = d.o; for (auto& c : o) c.second = BudsAct(c.first);
-                    float ch = chips(0, o, -1, 0, false) + S(10);
-                    y += fold(key, open, ch, [&](float yy) { chips(yy + S(2), o, it->second, BW_GSET, true); });
-                }
-                y += S(4); if (cardH != y - y0) { cardH = y - y0; g_bwMoving = true; }
-            }
-        }
-        head(L"FIND AND FIT"); {
-            bool ask = g_bwRingAsk >= 0; bool fit = b.fitT != 0, pro = b.ges.size() > 0; float h = S(54) + (pro ? S(54) : 0); card(h);
-            Text(g, L"Find my earbuds", g_fName, T.t1, RectF(M + P, y + S(8), S(150), S(20)));
-            Text(g, ask ? L"Loud! Take them out first" : L"They play a loud sound", g_fSmall, ask ? red : T.t3, RectF(M + P, y + S(28), cw - 2 * P - S(116), S(18)));
-            float bw = S(54); button(RectF(M + cw - P - 2 * bw - S(6), y + S(13), bw, S(28)), b.ringL ? L"Stop" : L"Left", BW_RING, 0, b.ringL, g_bwRingAsk == 0 ? red : T.t1);
-            button(RectF(M + cw - P - bw, y + S(13), bw, S(28)), b.ringR ? L"Stop" : L"Right", BW_RING, 1, b.ringR, g_bwRingAsk == 1 ? red : T.t1); y += S(54);
-            if (pro) {
-                auto res = [](int v) { return v == 0 ? L"good seal" : v == 1 ? L"try another tip" : L"couldn't tell"; };
-                std::wstring t = fit ? L"Testing\u2026 keep both in" : b.fitL >= 0 ? std::wstring(L"Left: ") + res(b.fitL) + L" \u00B7 Right: " + res(b.fitR) : L"Wear both; they play a short sound";
-                Text(g, L"Ear tip fit", g_fName, T.t1, RectF(M + P, y + S(4), S(150), S(20))); Text(g, t.c_str(), g_fSmall, T.t3, RectF(M + P, y + S(24), cw - 2 * P - S(62), S(18)));
-                button(RectF(M + cw - P - bw, y + S(9), bw, S(28)), L"Test", BW_FIT, 0, false, T.t1); y += S(54);
-            }
-        }
-        if (!b.fw.empty()) { y += S(10); Text(g, (L"Firmware " + b.fw + L" \u00B7 update it in the phone app").c_str(), g_fSmall, T.t3, RectF(M, y, cw, S(18)), StringAlignmentCenter); y += S(18); }
-        y += S(14);
+    auto drop = [&](RectF r, const wchar_t* t, int id, int k) {   // the chosen one; a click opens the list
+        bool open = g_bwMenu == id && g_bwMenuK == k, hv = hov(id, k); FillRound(g, hv || open ? T.subtle3 : T.subtle2, r, r.Height / 2);
+        PillText(g, t, g_f11, T.t1, RectF(r.X + S(12), r.Y, r.Width - S(34), r.Height)); Icon(g, "chevron", S(12), T.t2, r.X + r.Width - S(15), r.Y + r.Height / 2, open ? 180.f : 0.f); hit(r, id, k); if (open) menuAt = r;
+    };
+    auto tile = [&](RectF r, const wchar_t* t, const wchar_t* d, bool on, int id) {   // a name, what it does; filled while on
+        float k = BwEase(2000 + id, on ? 1.f : 0.f); FillRound(g, LerpColor(hov(id, 0) ? T.subtle3 : T.subtle2, T.accent, k), r, S(10));
+        Text(g, t, g_f11, LerpColor(T.t1, T.onAccent, k), RectF(r.X + S(11), r.Y + S(5), r.Width - S(16), S(18))); Text(g, d, g_fSmall, LerpColor(T.t3, WithAlpha(T.onAccent, 200), k), RectF(r.X + S(11), r.Y + S(22), r.Width - S(16), S(17))); hit(r, id, 0);
+    };
+    // the top: name and close
+    Text(g, g_bwName.c_str(), g_fName600, T.t1, RectF(M + S(4), S(13), W - S(70), S(22)));
+    { RectF x(W - S(42), S(8), S(32), S(32)); if (hov(BW_CLOSE, 0)) FillRound(g, T.hover, x, S(8)); Icon(g, "exit", S(13), T.t2, x.X + S(16), x.Y + S(16)); hit(x, BW_CLOSE, 0); }
+    float y = S(BW_HEAD);
+    if (!(rm ? g_rmLive : g_budsLive)) {
+        bool run = rm ? g_rmRunning : g_budsRunning; y = H / 2 - S(66);
+        Icon(g, rm ? "speakerBox" : "earbuds", S(38), T.t3, W / 2, y + S(18)); y += S(48);
+        Text(g, run ? L"Connecting\u2026" : L"Not connected", g_fName, T.t1, RectF(M, y, cw, S(22)), StringAlignmentCenter); y += S(24);
+        Text(g, run ? L"Some settings restart them for a few seconds" : rm ? L"Close realme Link on your phone if it's open" : L"Close other apps that control them", g_fSmall, T.t3, RectF(M, y, cw, S(18)), StringAlignmentCenter); y += S(28);
+        if (!run) button(RectF(W / 2 - S(52), y, S(104), S(30)), L"Try again", BW_RETRY, 0, false, T.accent);
+        return;
     }
-    g_bwContent = y + g_bwScroll - S(BW_HEAD);
-    float view = H - S(BW_HEAD);
-    if (g_bwContent > view + 1) { float th = std::max(S(30), view * view / g_bwContent), ty = S(BW_HEAD) + (view - th) * g_bwScroll / (g_bwContent - view); FillRound(g, T.subtle3, RectF(W - S(6), ty + S(2), S(3), th - S(4)), S(1.5f)); }
-    g.ResetClip(); live = true; clipT = 0;
-    Text(g, g_bwName.c_str(), g_fName600, T.t1, RectF(M + S(4), S(16), W - S(70), S(22)));
-    RectF x(W - S(44), S(10), S(32), S(32)); if (hov(BW_CLOSE, 0)) FillRound(g, T.hover, x, S(8)); Icon(g, "exit", S(13), T.t2, x.X + S(16), x.Y + S(16)); hit(x, BW_CLOSE, 0);
+    {   // battery, beside your picture of them
+        float h = S(82); FillRound(g, T.subtle, RectF(M, y, cw, h), S(12)); RectF pr(M + S(6), y + S(6), S(92), h - S(12)); bool hv = hov(BW_PIC, 0) || hov(BW_PICX, 0); if (hv) FillRound(g, T.subtle2, pr, S(9));
+        Gdiplus::Bitmap* pic = BwPicture((int)(pr.Width - S(8)), (int)(pr.Height - S(8))); hit(pr, BW_PIC, 0);
+        if (pic) { g.DrawImage(pic, RectF(floorf(pr.X + S(4)), floorf(pr.Y + S(4)), (REAL)pic->GetWidth(), (REAL)pic->GetHeight())); if (hv) { RectF x(pr.X + pr.Width - S(20), pr.Y + S(2), S(18), S(18)); FillRound(g, hov(BW_PICX, 0) ? red : T.dark ? Color(230, 60, 60, 60) : Color(230, 225, 225, 225), x, S(9)); Icon(g, "exit", S(8), hov(BW_PICX, 0) ? Color(255, 255, 255, 255) : T.t1, x.X + S(9), x.Y + S(9)); hit(x, BW_PICX, 0); } }
+        else { Icon(g, rm ? "speakerBox" : "earbuds", S(34), T.t2, pr.X + pr.Width / 2, pr.Y + S(27)); Text(g, L"Add picture", g_fSmall, hv ? T.t1 : T.t3, RectF(pr.X, pr.Y + S(49), pr.Width, S(16)), StringAlignmentCenter); }
+        const wchar_t* nm[3] = {rm ? L"Battery" : L"Left", L"Right", L"Case"}; int v[3] = {rm ? g_rm.batt : b.bl, b.br, b.bc}; bool ch[3] = {rm ? g_rm.chg : b.cl, b.cr, b.cc}; int n = rm ? 1 : 3;
+        float x0 = pr.X + pr.Width + S(12), w = (M + cw - S(12) - x0 - (n - 1) * S(12)) / n;
+        for (int i = 0; i < n; i++) {
+            float x = x0 + i * (w + S(12)); bool low = v[i] >= 0 && v[i] <= 20 && !ch[i];
+            Text(g, nm[i], g_fSmall, T.t3, RectF(x, y + S(13), w, S(16))); std::wstring t = v[i] < 0 ? L"\u2013" : std::to_wstring(v[i]) + L"%"; Text(g, t.c_str(), g_fName600, low ? red : T.t1, RectF(x, y + S(30), w + S(8), S(20)));
+            RectF br(x + S(2), y + S(59), w - S(4), S(4)); FillRound(g, T.subtle3, br, S(2)); if (v[i] > 0) { br.Width = std::max(S(4), br.Width * v[i] / 100.f); FillRound(g, low ? red : ch[i] ? green : T.accent, br, S(2)); }   // green while charging
+        }
+        y += h + S(8);
+    }
+    if (rm) {   // the speaker: its two settings, no sections needed
+        int n = (g_rm.eq >= 0) + (g_rm.lag >= 0); if (n) FillRound(g, T.subtle, RectF(M, y, cw, n * S(42) + S(4)), S(12)); y += S(2);
+        if (g_rm.eq >= 0) { Text(g, L"Audio mode", g_fName, T.t1, RectF(M + P, y + S(11), S(130), S(20))); drop(RectF(M + cw - P - S(140), y + S(7), S(140), S(28)), RmEqName(g_rm.eq), BW_REQ, 0); y += S(42); }
+        if (g_rm.lag >= 0) { Text(g, L"Low lag", g_fName, T.t1, RectF(M + P, y + S(11), S(200), S(20))); swAt(M + cw - P, y + S(21), g_rm.lag == 1, BW_RLAG); hit(RectF(M, y, cw, S(42)), BW_RLAG, 0); y += S(42); }
+    } else {
+        if (b.anc >= 0) {
+            float h = S(84), x = M + S(10), w = cw - S(20); FillRound(g, T.subtle, RectF(M, y, cw, h), S(12));
+            seg(x, y + S(10), w, S(30), {L"Cancelling", L"Transparent", L"Off"}, b.anc, BW_ANC, 2);
+            seg(x, y + S(46), w, S(28), {L"High", L"Mid", L"Low", L"Adaptive"}, std::max(0, std::min(3, b.ancLevel - 1)), BW_LEVEL, 3, BwEase(1, b.anc == 0 ? 1.f : 0.f)); y += h + S(8);   // how strong; grey while cancelling is off, and a click turns it on
+        }
+        bool has[BS_N] = {b.eq >= 0 || b.bass >= 0 || b.spatial >= 0, b.lag >= 0 || b.inEar >= 0 || b.dual >= 0 || b.codec >= 0, false, true};
+        auto part = [&](int p) { for (auto& k : b.ges) if (k.first >> 16 == p) return true; return false; }; has[BS_TOUCH] = BwPro2() && part(2);
+        if (!has[g_bwSec]) for (int i = 0; i < BS_N; i++) if (has[i]) { g_bwSec = i; for (int j = 0; j < BS_N; j++) g_bwK[j] = g_bwFrom[j] = j == i; break; }
+        float e = BwCubic(g_bwSecT, 240); if (GetTickCount() - g_bwSecT < 240) g_bwMoving = true;
+        for (int i = 0; i < BS_N; i++) g_bwK[i] = g_bwFrom[i] + ((i == g_bwSec ? 1.f : 0.f) - g_bwFrom[i]) * e;   // one closes exactly as much as the other opens
+        static const wchar_t* SN[BS_N] = {L"Sound", L"Connection", L"Touch controls", L"Find and fit"};
+        int n = 0; for (bool q : has) n += q; const float HH = S(38), GAP = S(6), body = H - M - y - n * HH - (n - 1) * GAP;
+        for (int i = 0; i < BS_N; i++) {
+            if (!has[i]) continue;
+            float k = g_bwK[i], h = HH + body * k; RectF card(M, y, cw, h), hd(M, y, cw, HH); FillRound(g, hov(BW_SEC, i) && i != g_bwSec ? T.subtle2 : T.subtle, card, S(12));
+            Text(g, SN[i], g_fName, T.t1, RectF(M + P, y + S(9), S(150), S(20)));
+            std::wstring sum; if (i == BS_SOUND) sum = b.eq >= 0 ? BudsEqName(b.eq) : L""; else if (i == BS_CONN && b.dual == 1) { int on = 0; for (auto& d : b.devs) on += d.on; if (on) sum = std::to_wstring(on) + (on == 1 ? L" device" : L" devices"); }
+            if (!sum.empty() && k < 1) Text(g, sum.c_str(), g_fSmall, WithAlpha(T.t3, (int)(T.t3.GetA() * (1 - k))), RectF(M + cw - S(174), y + S(10), S(140), S(18)), StringAlignmentFar);
+            Icon(g, "chevron", S(13), T.t3, M + cw - P - S(6), y + HH / 2, 180.f * roundf(k * 12) / 12); hit(hd, BW_SEC, i);
+            if (k > 0.001f) {
+                GraphicsState gs = g.Save(); RectF cl(M, y + HH, cw, h - HH - S(2)); g.SetClip(cl); bool l0 = live; live = i == g_bwSec && k > 0.97f; clipT = cl.Y; clipB = cl.Y + cl.Height;
+                float yy = y + HH - (i == g_bwSec ? g_bwScroll : 0), y0 = yy; const float x = M + P, w = cw - 2 * P, col = (w - S(6)) / 2;
+                if (i == BS_SOUND) {
+                    if (b.eq >= 0) {
+                        Text(g, L"Audio mode", g_f11, T.t1, RectF(x, yy + S(7), S(110), S(20))); drop(RectF(x + w - S(146), yy + S(3), S(146), S(28)), BudsEqName(b.eq), BW_EQ, 0); yy += S(38);
+                        float ck = BwEase(4, b.eq == 6 && !b.ceqRaw.empty() ? 1.f : 0.f);   // Custom: three sliders side by side
+                        if (ck > 0.001f) {
+                            GraphicsState g2 = g.Save(); g.SetClip(RectF(M, yy, cw, S(46) * ck), CombineModeIntersect); bool l1 = live; live = live && ck > 0.97f; static const wchar_t* bn[3] = {L"Bass", L"Mid", L"Treble"}; float sw = (w - 2 * S(12)) / 3;
+                            for (int q = 0; q < 3; q++) { float sx = x + q * (sw + S(12)); wchar_t t[12]; int v = (int)lroundf(b.ceq[q]); swprintf(t, 12, v > 0 ? L"+%d" : L"%d", v); Text(g, bn[q], g_fSmall, T.t3, RectF(sx, yy - S(1), sw, S(16))); Text(g, t, g_fSmall, T.t1, RectF(sx, yy - S(1), sw, S(16)), StringAlignmentFar);
+                                RectF r(sx, yy + S(14), sw, S(26)); DrawSlider(g, r, (b.ceq[q] + 6) / 12, false, g_bwDrag == BW_CEQ && g_bwDragK == q ? 2 : hov(BW_CEQ, q) ? 1 : 0); hit(r, BW_CEQ, q); }
+                            live = l1; g.Restore(g2); yy += S(46) * ck;
+                        }
+                    }
+                    if (b.bass >= 0) {   // five steps and the switch, on one line
+                        float cy = yy + S(18), on = BwEase(5, b.bass == 1 ? 1.f : 0.f), bw = S(18), gp = S(4), bx = x + w - S(36) - S(14) - 5 * bw - 4 * gp; Text(g, L"Ultra Bass", g_f11, T.t1, RectF(x, yy + S(8), S(110), S(20)));
+                        hit(RectF(M, yy, cw, S(36)), BW_BASS, 0);
+                        for (int q = 1; q <= 5; q++) { RectF r(bx + (q - 1) * (bw + gp), cy - S(4), bw, S(8)); bool hv = hov(BW_BASSLV, q); FillRound(g, q <= b.bassLv ? LerpColor(T.dark ? Color(255, 92, 92, 92) : Color(255, 170, 170, 170), T.accent, on) : hv ? T.t3 : T.subtle3, r, S(4)); hit(RectF(r.X - gp / 2, yy + S(4), bw + gp, S(28)), BW_BASSLV, q); }
+                        swAt(x + w, cy, b.bass == 1, BW_BASS); yy += S(36);
+                    }
+                    if (b.spatial >= 0) { Text(g, L"Spatial audio", g_f11, T.t1, RectF(x, yy + S(8), S(140), S(20))); swAt(x + w, yy + S(18), b.spatial == 1, BW_SPATIAL); hit(RectF(M, yy, cw, S(36)), BW_SPATIAL, 0); yy += S(36); }
+                } else if (i == BS_CONN) {
+                    int q = 0; auto put = [&](int v, const wchar_t* t, const wchar_t* d, bool on, int id) { if (v < 0) return; tile(RectF(x + (q & 1) * (col + S(6)), yy + q / 2 * S(50), col, S(44)), t, d, on, id); q++; };
+                    put(b.lag, L"Low lag", L"Games and video", b.lag == 1, BW_LAG); put(b.inEar, L"In-ear pause", L"Pauses the music", b.inEar == 1, BW_INEAR); put(b.dual, L"Two devices", L"Restarts the earbuds", b.dual == 1, BW_DUAL); put(b.codec, L"LDAC", L"Phones; restarts them", b.codec == 2, BW_CODEC);
+                    yy += (q + 1) / 2 * S(50);
+                    if (b.dual == 1 && !b.devs.empty()) {   // the devices they know: folded until you want them
+                        int on = 0; for (auto& d : b.devs) on += d.on; std::wstring t = std::to_wstring(on) + L" of " + std::to_wstring(b.devs.size()) + L" connected"; RectF r(x, yy, w, S(34)); if (hov(BW_DEVS, 0)) FillRound(g, T.subtle2, r, S(10)); float dk = BwEase(6, g_bwDevs ? 1.f : 0.f);
+                        Text(g, L"Devices", g_f11, T.t1, RectF(x + S(11), yy + S(7), S(90), S(20))); Text(g, t.c_str(), g_fSmall, T.t3, RectF(x + w - S(170), yy + S(8), S(142), S(18)), StringAlignmentFar); Icon(g, "chevron", S(12), T.t3, x + w - S(14), yy + S(17), 180.f * roundf(dk * 12) / 12); hit(r, BW_DEVS, 0); yy += S(36);
+                        float dh = S(34) * b.devs.size();
+                        if (dk > 0.001f) {
+                            GraphicsState g2 = g.Save(); g.SetClip(RectF(M, yy, cw, dh * dk), CombineModeIntersect); bool l1 = live; live = live && dk > 0.97f;
+                            for (int z = 0; z < (int)b.devs.size(); z++) { float ry = yy + z * S(34); const BudsDev& d = b.devs[z]; SolidBrush db(d.on ? green : T.t3); g.FillEllipse(&db, x + S(12), ry + S(14), S(6), S(6)); Text(g, d.name.c_str(), g_fSmall, T.t1, RectF(x + S(26), ry + S(8), w - S(118), S(18)));
+                                RectF br(x + w - S(84), ry + S(4), S(84), S(26)); if (d.self) Text(g, L"This PC", g_fSmall, T.t3, RectF(br.X, ry + S(8), br.Width - S(8), S(18)), StringAlignmentFar); else button(br, d.on ? L"Disconnect" : L"Connect", BW_DEV, z, false, T.t1); }
+                            live = l1; g.Restore(g2); yy += dh * dk;
+                        }
+                    }
+                } else if (i == BS_TOUCH) {
+                    std::vector<const wchar_t*> tabs = {L"Left", L"Right"}; if (part(4)) tabs.push_back(L"Smart dial"); seg(x, yy, w, S(28), tabs, g_bwGTab, BW_GTAB, 7); yy += S(35);
+                    int pt = 2 + g_bwGTab, q = 0;
+                    for (auto& d : BudsGestures()) {   // two side by side: the tap, and what it does
+                        int key = pt << 16 | 0x100 | d.type; auto it = b.ges.find(key); if (d.part != (pt == 4 ? 4 : 2) || it == b.ges.end()) continue;
+                        RectF r(x + (q & 1) * (col + S(6)), yy + q / 2 * S(42), col, S(37)); bool open = g_bwMenu == BW_GSET && g_bwMenuK == key; FillRound(g, hov(BW_GSET, key) || open ? T.subtle3 : T.subtle2, r, S(10));
+                        Text(g, d.n, g_fSmall, T.t3, RectF(r.X + S(10), r.Y + S(3), col - S(28), S(16))); Text(g, BudsAct(it->second), g_fSmall, T.t1, RectF(r.X + S(10), r.Y + S(18), col - S(26), S(16))); Icon(g, "chevron", S(11), T.t3, r.X + col - S(13), r.Y + S(18.5f), open ? 180.f : 0.f); hit(r, BW_GSET, key); if (open) menuAt = r; q++;
+                    }
+                    yy += (q + 1) / 2 * S(42) - S(4);
+                } else {
+                    bool ask = g_bwRingAsk >= 0, pro = !b.ges.empty(); float ch = S(104), fw = pro ? col : w; RectF r(x, yy, fw, ch); FillRound(g, T.subtle2, r, S(10));
+                    Text(g, L"Find them", g_f11, T.t1, RectF(r.X + S(11), r.Y + S(7), fw - S(16), S(18))); TextWrap(g, ask ? L"Loud! Take them out, then press again" : L"They play a loud sound", g_fSmall, ask ? red : T.t3, RectF(r.X + S(11), r.Y + S(26), fw - S(16), S(38)));
+                    float bw = (fw - S(18) - S(6)) / 2; for (int q = 0; q < 2; q++) { bool on = q ? b.ringR : b.ringL; button(RectF(r.X + S(9) + q * (bw + S(6)), r.Y + ch - S(35), bw, S(26)), on ? L"Stop" : q ? L"Right" : L"Left", BW_RING, q, on, g_bwRingAsk == q ? red : T.t1); }
+                    if (pro) {
+                        auto res = [](int v) { return v == 0 ? L"good seal" : v == 1 ? L"try another tip" : L"couldn't tell"; }; RectF f(x + col + S(6), yy, col, ch); FillRound(g, T.subtle2, f, S(10));
+                        std::wstring t = b.fitT ? L"Testing\u2026 keep both in" : b.fitL >= 0 ? std::wstring(L"Left: ") + res(b.fitL) + L"\nRight: " + res(b.fitR) : L"Wear both; a short sound plays";
+                        Text(g, L"Ear tip fit", g_f11, T.t1, RectF(f.X + S(11), f.Y + S(7), col - S(16), S(18))); TextWrap(g, t.c_str(), g_fSmall, T.t3, RectF(f.X + S(11), f.Y + S(26), col - S(16), S(38))); button(RectF(f.X + S(9), f.Y + ch - S(35), col - S(18), S(26)), L"Test", BW_FIT, 0, false, T.t1);
+                    }
+                    yy += ch + S(8); if (!b.fw.empty()) { Text(g, (L"Firmware " + b.fw + L" \u00B7 update it in the phone app").c_str(), g_fSmall, T.t3, RectF(x, yy, w, S(18)), StringAlignmentCenter); yy += S(22); }
+                }
+                if (i == g_bwSec) { g_bwOver = std::max(0.f, yy - y0 + S(2) - body); if (g_bwOver < S(4)) g_bwOver = 0; if (g_bwOver > 0 && k > 0.97f) { float th = body * body / (body + g_bwOver); FillRound(g, T.subtle3, RectF(M + cw - S(6), y + HH + (body - th) * std::min(1.f, g_bwScroll / g_bwOver), S(3), th - S(4)), S(1.5f)); } }
+                g.Restore(gs); live = l0; clipT = 0; clipB = H;
+            }
+            y += h + GAP;
+        }
+    }
+    if (g_bwMenu && menuAt.Width > 0) {   // the open list, over everything else
+        int sel; auto v = BwMenuItems(sel); float ih = S(29), w = std::max(menuAt.Width, S(150)), h = v.size() * ih + S(8), x = std::min(menuAt.X + menuAt.Width - w < M ? menuAt.X : menuAt.X + menuAt.Width - w, W - M - w), my = menuAt.Y + menuAt.Height + S(4);
+        if (my + h > H - S(6)) my = menuAt.Y - S(4) - h >= S(6) ? menuAt.Y - S(4) - h : std::max(S(6), H - S(6) - h);
+        g_bwHits.clear(); hit(RectF(0, 0, W, H), BW_NOMENU, 0); RectF r(x, my, w, h); FillRound(g, T.dark ? Color(255, 48, 48, 48) : Color(255, 252, 252, 252), r, S(10)); { Pen pn(T.subtle3, S(1)); GraphicsPath p; AddRound(p, r, S(10)); g.DrawPath(&pn, &p); }
+        for (int i = 0; i < (int)v.size(); i++) { RectF ir(x + S(4), my + S(4) + i * ih, w - S(8), ih); bool on = v[i].first == sel; if (hov(BW_MENU, v[i].first)) FillRound(g, T.subtle2, ir, S(7)); Text(g, v[i].second, g_f11, on ? T.accent : T.t1, RectF(ir.X + S(8), ir.Y, ir.Width - S(12), ih)); hit(ir, BW_MENU, v[i].first); }
+    } else g_bwMenu = 0;
 }
 static void BwRedraw() { if (g_bw) InvalidateRect(g_bw, nullptr, FALSE); }
+static int BudsWinOpen() { return g_bw ? g_bwDev : 0; }
+static void BudsWinClose() { if (g_bw) DestroyWindow(g_bw); }
 static void BudsWinRefresh(bool gone) {
     if (!g_bw) return;
-    if (gone) { g_bwGone = true; g_bwRingAsk = -1; SetTimer(g_bw, 3, 4000, nullptr); }   // some settings restart them: look again by itself
-    else if (g_bwGone && g_budsLive) { g_bwGone = false; BudsAskAll(); }   // back after a restart: read everything again
+    bool lv = g_bwDev == 2 ? g_rmLive : g_budsLive;
+    if (gone && !lv) { g_bwGone = true; g_bwRingAsk = -1; g_bwMenu = 0; SetTimer(g_bw, 3, 4000, nullptr); }   // some settings restart them: look again by itself
+    else if (g_bwGone && lv) { g_bwGone = false; if (g_bwDev == 1) BudsAskAll(); }   // back after a restart: read everything again
     BwRedraw();
 }
 static void BwDragTo(float x) {
-    for (auto& h : g_bwHits) if (h.id == g_bwDrag && h.k == g_bwDragK) {
-        float v = std::max(0.f, std::min(1.f, (x - h.r.X) / h.r.Width));
-        if (g_bwDrag == BW_CEQ) g_buds.ceq[g_bwDragK] = roundf(v * 12) - 6; else g_buds.bassLv = 1 + (int)lroundf(v * 4);
-        BwRedraw(); return;
-    }
+    for (auto& h : g_bwHits) if (h.id == g_bwDrag && h.k == g_bwDragK) { g_buds.ceq[g_bwDragK] = roundf(std::max(0.f, std::min(1.f, (x - h.r.X) / h.r.Width)) * 12) - 6; BwRedraw(); return; }
+}
+static void BwScrollTo(float v) { g_bwScrollTo = std::max(0.f, v); SetTimer(g_bw, 1, 10, nullptr); }
+static void BwPick() {   // your own picture of the device
+    wchar_t f[MAX_PATH] = {}; OPENFILENAMEW of = {sizeof(of)}; of.hwndOwner = g_bw; of.lpstrFilter = L"Pictures\0*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff\0All files\0*.*\0"; of.lpstrFile = f; of.nMaxFile = MAX_PATH;
+    of.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR; of.lpstrTitle = L"A picture of your device"; int d = g_bwDev - 1;
+    if (GetOpenFileNameW(&of)) { g_devPic[d] = f; SaveSettings(); }
 }
 static void BwClick(int id, int k) {
     BudsState& b = g_buds;
     switch (id) {
     case BW_CLOSE: DestroyWindow(g_bw); return;
-    case BW_RETRY: BudsSync(); break;
+    case BW_RETRY: if (g_bwDev == 2) g_rmNo = 0; BudsSync(); break;
+    case BW_PIC: BwPick(); break;
+    case BW_PICX: g_devPic[g_bwDev - 1].clear(); SaveSettings(); break;
+    case BW_SEC: if (k != g_bwSec) { for (int i = 0; i < BS_N; i++) g_bwFrom[i] = g_bwK[i]; g_bwSec = k; g_bwSecT = GetTickCount(); g_bwScroll = g_bwScrollTo = 0; } break;
+    case BW_EQ: case BW_REQ: case BW_GSET: g_bwMenu = id; g_bwMenuK = k; break;
+    case BW_NOMENU: g_bwMenu = 0; break;
+    case BW_MENU: { int m = g_bwMenu; g_bwMenu = 0; if (m == BW_EQ) { if (k == 6 && BwPro2()) BudsFlatCurve(); BudsSetEq(k); } else if (m == BW_REQ) RmSetEq(k); else if (m == BW_GSET) BudsSetGes(g_bwMenuK, k); break; }
+    case BW_RLAG: RmSetLag(g_rm.lag != 1); break;
+    case BW_DEVS: g_bwDevs = !g_bwDevs; if (g_bwDevs) SetTimer(g_bw, 5, 210, nullptr); else BwScrollTo(0); break;   // opened: bring the list into view
     case BW_ANC: BudsSetAnc(k); break;
     case BW_LEVEL: BudsSetAnc(0, k + 1); break;
-    case BW_EQ: BudsSetEq(k); break;
     case BW_BASS: BudsSetBass(b.bass != 1, b.bassLv); break;
+    case BW_BASSLV: BudsSetBass(true, k); break;
     case BW_SPATIAL: b.spatial = b.spatial != 1; BudsPut(0xF052, {(BYTE)b.spatial, 0}); BudsPut(0xC04F, {}, 500); break;
     case BW_LAG: b.lag = b.lag != 1; BudsPut(0xF040, {(BYTE)(b.lag ? 1 : 2), 0}); BudsPut(0xC041, {}, 500); break;
     case BW_INEAR: b.inEar = b.inEar != 1; BudsPut(0xF004, {1, 1, (BYTE)b.inEar}); BudsPut(0xC00E, {}, 500); break;
     case BW_DUAL: b.dual = b.dual != 1; BudsPut(0xF01A, {(BYTE)b.dual}); BudsPut(0xC027, {}, 800); break;
     case BW_CODEC: b.codec = b.codec == 2 ? 0 : 2; BudsPut(0xF01C, {(BYTE)b.codec}); BudsPut(0xC029, {}, 800); break;
     case BW_DEV: if (k < (int)b.devs.size()) { BudsDev& d = b.devs[k]; std::vector<BYTE> p = {(BYTE)!d.on}; p.insert(p.end(), d.mac, d.mac + 6); BudsPut(0xF01B, p); } break;
-    case BW_GTAB: g_bwGTab = k; g_bwGOpen = 0; break;
-    case BW_GROW: g_bwGOpen = g_bwGOpen == k ? 0 : k; break;
-    case BW_GSET: if (g_bwGOpen) BudsSetGes(g_bwGOpen, k); break;
+    case BW_GTAB: g_bwGTab = k; break;
     case BW_RING: {
         bool on = k == 0 ? b.ringL : b.ringR;
         if (on) BudsRing(k == 0, false);
@@ -9768,7 +9964,6 @@ static void BwClick(int id, int k) {
     }
     BwRedraw();
 }
-static void BwScrollTo(float v) { RECT r; GetClientRect(g_bw, &r); g_bwScrollTo = std::max(0.f, std::min(v, std::max(0.f, g_bwContent - (r.bottom - S(BW_HEAD))))); SetTimer(g_bw, 1, 10, nullptr); }
 static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     auto at = [&](float x, float y) -> const BwHit* { for (int i = (int)g_bwHits.size() - 1; i >= 0; i--) if (InRect(g_bwHits[i].r, x, y)) return &g_bwHits[i]; return nullptr; };
     switch (msg) {
@@ -9780,16 +9975,27 @@ static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             HDC m = CreateCompatibleDC(dc); HGDIOBJ o = SelectObject(m, dib); BitBlt(dc, 0, 0, r.right, r.bottom, m, 0, 0, SRCCOPY); SelectObject(m, o); DeleteDC(m);
         }
         EndPaint(h, &ps);
-        float mx = std::max(0.f, g_bwContent - (r.bottom - S(BW_HEAD))); if (g_bwScrollTo > mx) g_bwScrollTo = mx;   // something folded away below
+        if (!g_bwMoving && g_bwScrollTo > g_bwOver) g_bwScrollTo = g_bwOver;
         if (g_bwMoving || fabsf(g_bwScroll - g_bwScrollTo) > 0.3f) SetTimer(h, 1, 10, nullptr);
         return 0;
     }
+    case WM_ACTIVATE:   // another app came to the front: the panel and this go together
+        if (LOWORD(wp) == WA_INACTIVE && !g_set) { DWORD op = 0; if (lp) GetWindowThreadProcessId((HWND)lp, &op); if (op != GetCurrentProcessId()) PostMessageW(h, WM_APP + 1, 0, 0); }
+        return 0;
+    case WM_APP + 1: { DWORD op = 0; HWND fg = GetForegroundWindow(); if (fg) GetWindowThreadProcessId(fg, &op); if (fg && op != GetCurrentProcessId()) HideFlyout(); return 0; }
     case WM_TIMER:
         if (wp == 1) { KillTimer(h, 1); float d = g_bwScrollTo - g_bwScroll; g_bwScroll = fabsf(d) < 0.5f ? g_bwScrollTo : g_bwScroll + d * 0.25f; InvalidateRect(h, nullptr, FALSE); }
-        else if (wp == 3) { KillTimer(h, 3); if (!g_budsLive && !g_budsRunning) BudsSync(); InvalidateRect(h, nullptr, FALSE); }
+        else if (wp == 3) { KillTimer(h, 3); if (!(g_bwDev == 2 ? g_rmLive || g_rmRunning : g_budsLive || g_budsRunning)) { if (g_bwDev == 2) g_rmNo = 0; BudsSync(); } InvalidateRect(h, nullptr, FALSE); }
+        else if (wp == 5) { KillTimer(h, 5); if (g_bwDevs) BwScrollTo(g_bwOver); }
+        else if (wp == 6) {   // coming out from the panel's side, with a fade, like the panel itself
+            float t = std::min(1.f, (GetTickCount() - g_bwInT) / 200.f), k = 1 - powf(1 - t, 3); SetWindowPos(h, nullptr, g_bwInX + (int)lroundf(g_bwInFrom * (1 - k)), g_bwInY, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if (t < 1) SetLayeredWindowAttributes(h, 0, (BYTE)lroundf(255 * k), LWA_ALPHA);
+            else { KillTimer(h, 6); SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) & ~WS_EX_LAYERED); RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_FRAME); }
+        }
         else if (wp == 4) {   // what they answered, once per opening: numbers only, no device names
             KillTimer(h, 4); const BudsState& b = g_buds;
-            KLog(L"AUDIO", L"earbuds window: firmware %s; battery %d/%d/%d, noise %d at %d, preset %d (curve %d bytes), bass %d at %d, spatial %d, low lag %d, in-ear %d, two devices %d (%d known), codec %d, touch slots %d", b.fw.c_str(), b.bl, b.br, b.bc, b.anc, b.ancLevel, b.eq, (int)b.ceqRaw.size(), b.bass, b.bassLv, b.spatial, b.lag, b.inEar, b.dual, (int)b.devs.size(), b.codec, (int)b.ges.size());
+            if (g_bwDev == 2) KLog(L"AUDIO", L"realme speaker window: battery %d, preset %d, low lag %d", g_rm.batt, g_rm.eq, g_rm.lag);
+            else KLog(L"AUDIO", L"earbuds window: firmware %s; battery %d/%d/%d, noise %d at %d, preset %d (curve %d bytes), bass %d at %d, spatial %d, low lag %d, in-ear %d, two devices %d (%d known), codec %d, touch slots %d", b.fw.c_str(), b.bl, b.br, b.bc, b.anc, b.ancLevel, b.eq, (int)b.ceqRaw.size(), b.bass, b.bassLv, b.spatial, b.lag, b.inEar, b.dual, (int)b.devs.size(), b.codec, (int)b.ges.size());
         }
         else if (wp == 2) {   // the "press again" and a fit test without an answer don't stay forever
             DWORD now = GetTickCount(); if (g_bwRingAsk >= 0 && now - g_bwRingT > 6000) g_bwRingAsk = -1;
@@ -9807,40 +10013,44 @@ static LRESULT CALLBACK BwProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSELEAVE: if (g_bwHov != -1) { g_bwHov = -1; InvalidateRect(h, nullptr, FALSE); } return 0;
-    case WM_LBUTTONDOWN: {
-        float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp); const BwHit* b = at(x, y);
-        if (!b) { if (y < S(BW_HEAD)) { ReleaseCapture(); SendMessageW(h, WM_NCLBUTTONDOWN, HTCAPTION, 0); } return 0; }   // the top moves the window
-        if (b->id == BW_CEQ || b->id == BW_BASSLV) { g_bwDrag = b->id; g_bwDragK = b->k; SetCapture(h); BwDragTo(x); return 0; }
-        BwClick(b->id, b->k); return 0;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: {
+        float x = (float)GET_X_LPARAM(lp), y = (float)GET_Y_LPARAM(lp); const BwHit* b = at(x, y); if (!b) return 0;
+        if (b->id == BW_CEQ) { g_bwDrag = b->id; g_bwDragK = b->k; SetCapture(h); BwDragTo(x); return 0; }
+        int id = b->id, k = b->k; BwClick(id, k); return 0;
     }
-    case WM_LBUTTONUP: if (g_bwDrag) { int d = g_bwDrag; g_bwDrag = 0; ReleaseCapture(); if (d == BW_CEQ) BudsSetCustom(); else BudsSetBass(true, g_buds.bassLv); BwRedraw(); } return 0;
-    case WM_MOUSEWHEEL: BwScrollTo(g_bwScrollTo - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(70)); return 0;
-    case WM_KEYDOWN: if (wp == VK_ESCAPE) { DestroyWindow(h); return 0; } break;
+    case WM_LBUTTONUP: if (g_bwDrag) { g_bwDrag = 0; ReleaseCapture(); BudsSetCustom(); BwRedraw(); } return 0;
+    case WM_MOUSEWHEEL: if (!g_bwMenu) BwScrollTo(std::min(g_bwOver, g_bwScrollTo - GET_WHEEL_DELTA_WPARAM(wp) / 120.f * S(50))); return 0;
+    case WM_KEYDOWN: if (wp == VK_ESCAPE) { if (g_bwMenu) { g_bwMenu = 0; BwRedraw(); } else DestroyWindow(h); return 0; } break;
     case WM_DESTROY:
         if (g_buds.ringL) BudsRing(true, false);
         if (g_buds.ringR) BudsRing(false, false);
-        g_bw = nullptr; g_bwHits.clear(); g_bwTw.clear(); g_bwHov = -1; g_bwDrag = 0; g_bwRingAsk = -1; g_bwGOpen = 0; CanvasFree(g_cvBw); return 0;
+        g_bw = nullptr; g_bwHits.clear(); g_bwTw.clear(); g_bwHov = -1; g_bwDrag = 0; g_bwRingAsk = -1; g_bwMenu = 0; g_bwDevs = false; delete g_bwPic; g_bwPic = nullptr; g_bwPicKey.clear(); CanvasFree(g_cvBw);
+        if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE);
+        return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
-static void OpenBudsWin() {
-    RECT pr = {}; bool fromPanel = g_visible && GetWindowRect(g_hwnd, &pr);
-    if (!g_bw) {
-        static bool reg = false;
-        if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = BwProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobEarbuds"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(g_inst, MAKEINTRESOURCEW(1)); RegisterClassW(&wc); reg = true; }
-        g_bwName = L"Earbuds"; for (auto& o : g_out) if (o.id == g_budsOut) g_bwName = ToLower(o.name).find(L"buds") != std::wstring::npos || o.detail.empty() ? o.name : o.detail;
-        POINT pt; GetCursorPos(&pt); MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), &mi);
-        int w = (int)S(BW_W), hh = std::min<int>((int)S(640), mi.rcWork.bottom - mi.rcWork.top - (int)S(24)), x = mi.rcWork.right - w - (int)S(12), y = mi.rcWork.bottom - hh - (int)S(12);
-        if (fromPanel) { x = pr.right - w; y = pr.bottom - hh; }   // where the panel was
-        x = std::max<int>(mi.rcWork.left, std::min<int>(x, mi.rcWork.right - w)); y = std::max<int>(mi.rcWork.top, std::min<int>(y, mi.rcWork.bottom - hh));
-        g_bwScroll = g_bwScrollTo = 0; g_bwGTab = 0; g_bwGone = !g_budsLive;
-        g_bw = CreateWindowExW(WS_EX_APPWINDOW, L"KnobEarbuds", g_bwName.c_str(), WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, x, y, w, hh, nullptr, nullptr, g_inst, nullptr);
-        if (!g_bw) return;
-        DWORD pref = 2; DwmSetWindowAttribute(g_bw, 33, &pref, sizeof(pref)); BOOL dark = T.dark; DwmSetWindowAttribute(g_bw, 20, &dark, sizeof(dark));
-        if (g_budsLive && !g_demo) { BudsAskAll(); SetTimer(g_bw, 4, 3000, nullptr); }
-    }
-    if (fromPanel) HideFlyout();
-    ShowWindow(g_bw, IsIconic(g_bw) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(g_bw);
+static void OpenBudsWin(int dev) {   // beside the panel; the same button again closes it
+    if (!dev) dev = g_budsLive ? 1 : 2;
+    int was = BudsWinOpen(); BudsWinClose(); if (was == dev) return;
+    if (!g_visible) ShowFlyout();   // from the tray menu: the panel comes too
+    static bool reg = false;
+    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = BwProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobEarbuds"; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); RegisterClassW(&wc); reg = true; }
+    g_bwDev = dev; g_bwName = dev == 2 ? L"Speaker" : L"Earbuds"; for (auto& o : g_out) if (o.id == (dev == 2 ? g_rmOut : g_budsOut)) g_bwName = dev == 2 || ToLower(o.name).find(L"buds") != std::wstring::npos || o.detail.empty() ? o.name : o.detail;
+    if (dev == 1 && g_buds.eq == 6 && BwPro2()) BudsFlatCurve();
+    RECT pr; GetWindowRect(g_hwnd, &pr); int ph = pr.bottom - pr.top; if (GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) pr.top = g_panelInY;   // where the panel is going, if it's still coming in
+    MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromRect(&pr, MONITOR_DEFAULTTONEAREST), &mi);
+    int w = (int)S(BW_W), hh = ph, gap = (int)S(8); if (dev == 2) hh = std::min(ph, (int)S(BW_HEAD + 82 + 8 + 12 + (g_rm.eq >= 0 || g_rm.lag >= 0 ? 4 : 0) + 42 * ((g_rm.eq >= 0) + (g_rm.lag >= 0))));
+    int x = pr.left - gap - w; bool left = true; if (x < mi.rcWork.left) { x = std::min<int>(pr.right + gap, mi.rcWork.right - w); left = false; }
+    g_bwInX = x; g_bwInY = pr.top + ph - hh; g_bwInFrom = (int)S(left ? 20 : -20); g_bwScroll = g_bwScrollTo = 0; g_bwGone = false; g_bwSecT = GetTickCount() - 1000;
+    for (int i = 0; i < BS_N; i++) g_bwFrom[i] = g_bwK[i] = i == g_bwSec;
+    BOOL anim = TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &anim, 0);
+    g_bw = CreateWindowExW(WS_EX_TOOLWINDOW | (g_set ? 0 : WS_EX_TOPMOST) | (anim ? WS_EX_LAYERED : 0), L"KnobEarbuds", g_bwName.c_str(), WS_POPUP, x + (anim ? g_bwInFrom : 0), g_bwInY, w, hh, g_hwnd, nullptr, g_inst, nullptr);
+    if (!g_bw) return;
+    DWORD pref = 2; DwmSetWindowAttribute(g_bw, 33, &pref, sizeof(pref)); BOOL dark = T.dark; DwmSetWindowAttribute(g_bw, 20, &dark, sizeof(dark));
+    if (!g_demo) { if (dev == 1) BudsAskAll(); SetTimer(g_bw, 4, 3000, nullptr); }
+    if (anim) { SetLayeredWindowAttributes(g_bw, 0, 0, LWA_ALPHA); g_bwInT = GetTickCount(); SetTimer(g_bw, 6, 8, nullptr); }
+    ShowWindow(g_bw, SW_SHOW); SetForegroundWindow(g_bw); InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 static void PvRender();
 static void PvApply(int id, int k, bool save = true) {   // the same choices Settings makes; a slider being dragged passes save=false and saves when you let go
@@ -12001,6 +12211,16 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         delete m;
         return 0;
     }
+    case WM_APP_RM: {   // the same from the realme speaker
+        BudsMsg* m = (BudsMsg*)lp;
+        if (m && (LONG)wp == g_rmGen) {
+            if (m->what & 4) { RmPut(0x0100); RmPut(0x0103); }   // hello: what can you do; the rest follows its answer
+            if (m->what & 8) { if (!g_rmLive) g_rmNo = g_rmAddr; g_rmLive = g_rmRunning = false; g_rm = RmState(); g_rmQ.clear(); BudsWinRefresh(true); }
+            if (m->what & 1) RmTake(m->cmd, m->pay);
+            if (g_visible) InvalidateRect(h, nullptr, FALSE);
+        }
+        delete m; return 0;
+    }
     case WM_APP_BTDONE: {   // a Connect or Disconnect request went out: it worked when the device shows up or goes away (BtBusyCheck)
         BtJob* j = (BtJob*)lp;
         if (j) {
@@ -12198,7 +12418,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             AutoSwitchCheck();
             BattWatch();
             BudsSync();
-            if (!g_btBusy.empty()) BtBusyCheck();
+            if (!g_btBusy.empty() || !g_btOff.cont.empty()) BtBusyCheck();
             if (g_visible && g_tab == T_APPS) LoadApps();
             RestartRouter();
             UpdateTrayTip();
@@ -12328,7 +12548,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_ACTIVATE:
         if (LOWORD(wp) != WA_INACTIVE && g_set && g_visible) PairShow(false);   // clicked the panel: Settings comes forward with it
         if (LOWORD(wp) == WA_INACTIVE && g_visible) {
-            if (!g_set) HideFlyout();
+            DWORD op = 0; if (BudsWinOpen() && lp) GetWindowThreadProcessId((HWND)lp, &op);
+            if (op == GetCurrentProcessId() && (HWND)lp != g_set) { }   // the window beside it (or its picture chooser) came to the front
+            else if (!g_set) HideFlyout();
             else if ((HWND)lp != g_set) PairBack();   // clicked another app: panel and Settings step back together, both still visible
         }
         return 0;
@@ -12491,8 +12713,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SaveSettings(); BrightRequest(true, false);
             }
             break;
-        case H_BTDISC: if (BtDiscCan(ht.idx)) BtRequest(g_out[ht.idx].cont, false); break;
-        case H_BUDSWIN: OpenBudsWin(); return 0;
+        case H_BTDISC: if (BtDiscCan(ht.idx)) BtRequest(g_out[ht.idx].cont, !BtLeaving(g_out[ht.idx].cont) ? false : true); break;   // again while it's leaving: stay
+        case H_BTCONN: if (!g_btOff.cont.empty()) BtRequest(g_btOff.cont, true); break;
+        case H_BUDSWIN: OpenBudsWin(CtlFor(ht.idx)); return 0;
         case H_ROW: {
             El& e = g_els[ht.el];
             if (e.k == E_OUT) { g_outPickedT = GetTickCount(); ClickOutput(e.idx); }
