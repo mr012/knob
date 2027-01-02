@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.232"
+#define APP_VERSION L"1.44.233"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -740,8 +740,9 @@ struct BtBusy { bool connect; DWORD t0; int state; DWORD tEnd; };   // state: 0 
 static std::map<std::wstring, BtBusy> g_btBusy;   // container -> a Connect or Disconnect in progress
 static void KLog(const wchar_t* tag, const wchar_t* fmt, ...);
 static std::wstring GuidKey(const GUID& g) { wchar_t b[64]; swprintf(b, 64, L"%08lx-%04x-%04x-%02x%02x%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]); return b; }
-struct BtInfo { std::wstring name; bool connected = false; unsigned cod = 0; };   // a Bluetooth device as its device nodes tell it
-static std::map<std::wstring, BtInfo> g_btInfo;   // container -> name, connected, class of device
+struct BtInfo { std::wstring name; bool connected = false; unsigned cod = 0; unsigned long long addr = 0; };   // a Bluetooth device as its device nodes tell it
+static std::map<std::wstring, BtInfo> g_btInfo;   // container -> name, connected, class of device, address
+static unsigned long long BtAddrIn(const std::wstring& id);
 static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) {   // only: just re-read these devices' batteries
     if (!only) { g_btContainers.clear(); g_btBattery.clear(); g_btInfo.clear(); }
     else for (auto& k : *only) g_btBattery.erase(k);   // read fresh (each device keeps its highest part's reading)
@@ -767,6 +768,7 @@ static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) { 
                         static const DEVPROPKEY cdk = {{0x2bd67d8b, 0x8beb, 0x48d5, {0x87, 0xe0, 0x6c, 0xda, 0x34, 0x28, 0x04, 0x0a}}, 10};   // class of device (classic devices)
                         static const DEVPROPKEY fk = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};   // friendly name
                         BtInfo& bi = g_btInfo[k];
+                        if (!bi.addr) bi.addr = BtAddrIn(p);   // the device's address is in its nodes' ids ("BTHENUM\\DEV_AABBCCDDEEFF", "...&0&AABBCCDDEEFF_C00000000")
                         DEVPROP_BOOLEAN on = 0; DEVPROPTYPE ty2 = 0; ULONG os = sizeof(on);
                         if (CM_Get_DevNode_PropertyW(di, &ck, &ty2, (PBYTE)&on, &os, 0) == CR_SUCCESS && on) bi.connected = true;
                         bool base = _wcsnicmp(p, L"BTHENUM\\DEV_", 12) == 0 || _wcsnicmp(p, L"BTHLE\\DEV_", 10) == 0;   // the device itself, not one of its services
@@ -802,6 +804,13 @@ static unsigned long long BtAddrIn(const std::wstring& id) {   // the twelve hex
         if (after) found = wcstoull(id.substr(i, 12).c_str(), nullptr, 16);
     }
     return found;
+}
+static std::wstring MaskAddr(std::wstring id) {   // a driver id for the log, with the Bluetooth address left out
+    for (size_t i = 0; i + 12 <= id.size(); i++) {
+        bool hex = true; for (size_t k = i; k < i + 12 && hex; k++) hex = iswxdigit(id[k]) != 0;
+        if (hex && (i + 12 == id.size() || !iswalnum(id[i + 12])) && ((i > 0 && id[i - 1] == L'&') || (i >= 4 && _wcsnicmp(id.c_str() + i - 4, L"dev_", 4) == 0))) { id.replace(i, 12, L"<addr>"); i += 5; }
+    }
+    return id;
 }
 static void Classify(Endpoint& e, bool capture, UINT ff, const std::wstring& path) {
     std::wstring nm = e.rawName, ifc = e.rawIface, both = ToLower(nm + L" " + ifc);
@@ -896,7 +905,13 @@ static void LoadEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
         if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps))) { hwPath = ToLower(PropStr(ps, PK_HwInstance)); if (InBtContainer(ps, &batt, &cont)) hwPath += L"|btcontainer"; ps->Release(); ps = nullptr; }
         std::wstring filt = ConnectedPath(dev);
         Classify(e, flow == eCapture, ff, hwPath + L"|" + filt);
-        if (e.bt && flow != eCapture) { e.battery = batt; e.cont = cont; e.btAddr = BtAddrIn(filt); }
+        if (e.bt && flow != eCapture) {
+            e.battery = batt; e.cont = cont; e.btAddr = BtAddrIn(filt);
+            int from = e.btAddr ? 1 : 0;
+            if (!e.btAddr) { auto bi = g_btInfo.find(cont); if (bi != g_btInfo.end() && bi->second.addr) { e.btAddr = bi->second.addr; from = 2; } }   // the driver's id doesn't carry it: the device's own node does
+            static std::set<std::wstring> told;   // once per output per run
+            if (told.insert(e.id).second) KLog(L"AUDIO", L"Bluetooth output %s: plays through %s; address %s", e.name.c_str(), MaskAddr(filt).c_str(), from == 1 ? L"from the driver" : from == 2 ? L"from the device" : L"not found");
+        }
         dev->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, (void**)&e.vol);
         e.isDefault = (e.id == defId);
         if (e.vol) { e.vol->GetMasterVolumeLevelScalar(&e.level); e.vol->GetMute(&e.mute); if (g_volCb) e.vol->RegisterControlChangeNotify(g_volCb); }
@@ -928,7 +943,7 @@ static std::wstring ContainerKeyOf(IPropertyStore* ps) {
     }
     PropVariantClear(&pv); return key;
 }
-struct BtJob { std::wstring cont; bool connect; };
+struct BtJob { std::wstring cont; bool connect; unsigned long long addr = 0; };
 static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; it can take a moment, so never on the panel's thread
     BtJob* j = (BtJob*)p;
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -946,7 +961,8 @@ static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; 
                 IPropertyStore* ps = nullptr;
                 if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)) && ps) { cont = ContainerKeyOf(ps); ps->Release(); }
                 std::wstring filter;
-                if (cont == j->cont) {   // every part of the same device: its music and its calls
+                bool mineEnd = cont == j->cont;   // every part of the same device: its music and its calls
+                if (mineEnd || j->addr) {
                     IDeviceTopology* t = nullptr;
                     if (SUCCEEDED(dev->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, (void**)&t)) && t) {
                         IConnector* cn = nullptr;
@@ -955,19 +971,22 @@ static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; 
                     }
                 }
                 dev->Release();
-                if (filter.empty() || ToLower(filter).find(L"bth") == std::wstring::npos || !asked.insert(ToLower(filter)).second) continue;
-                IMMDevice* fd = nullptr;
-                if (SUCCEEDED(en->GetDevice(filter.c_str(), &fd)) && fd) {
+                if (!mineEnd && !(j->addr && BtAddrIn(ToLower(filter)) == j->addr)) continue;   // another device's part
+                if (filter.empty() || !asked.insert(ToLower(filter)).second) continue;
+                IMMDevice* fd = nullptr; HRESULT h1 = en->GetDevice(filter.c_str(), &fd), h2 = E_FAIL, h3 = E_FAIL;
+                if (SUCCEEDED(h1) && fd) {
                     IKsControlK* ks = nullptr;
-                    if (SUCCEEDED(fd->Activate(IID_KsControlK, CLSCTX_ALL, nullptr, (void**)&ks)) && ks) {
+                    h2 = fd->Activate(IID_KsControlK, CLSCTX_ALL, nullptr, (void**)&ks);
+                    if (SUCCEEDED(h2) && ks) {
                         KsIdent req = {KSPROPSETID_BtAudioK, j->connect ? 0u : 1u, 1u /* KSPROPERTY_TYPE_GET */};
                         ULONG ret = 0; tried++;
-                        HRESULT hr = ks->KsProperty(&req, sizeof(req), nullptr, 0, &ret);
-                        if (SUCCEEDED(hr)) taken++; else last = hr;
+                        h3 = ks->KsProperty(&req, sizeof(req), nullptr, 0, &ret);
+                        if (SUCCEEDED(h3)) taken++; else last = h3;
                         ks->Release();
                     }
                     fd->Release();
                 }
+                KLog(L"AUDIO", L"  part %s: open 0x%08lx, control 0x%08lx, request 0x%08lx", MaskAddr(filter).c_str(), (unsigned long)h1, (unsigned long)h2, (unsigned long)h3);
             }
             c->Release();
         }
@@ -984,7 +1003,9 @@ static void BtRequest(const std::wstring& cont, bool connect) {   // the user cl
     if (it != g_btBusy.end() && it->second.state == 0 && GetTickCount() - it->second.t0 < 20000) return;   // already on it
     g_btBusy[cont] = {connect, GetTickCount(), 0, 0};
     if (g_demo) { PostMessageW(g_hwnd, WM_APP_BTDONE, 0, (LPARAM)new BtJob{cont, connect}); return; }
-    HANDLE t = CreateThread(nullptr, 0, BtJobProc, new BtJob{cont, connect}, 0, nullptr);
+    unsigned long long addr = 0; for (auto& o : g_out) if (o.cont == cont && o.btAddr) addr = o.btAddr;
+    if (!addr) { auto bi = g_btInfo.find(cont); if (bi != g_btInfo.end()) addr = bi->second.addr; }
+    HANDLE t = CreateThread(nullptr, 0, BtJobProc, new BtJob{cont, connect, addr}, 0, nullptr);
     if (t) CloseHandle(t); else g_btBusy[cont].state = -1;
     SetTimer(g_hwnd, TIMER_BTCONN, 1000, nullptr);
 }
@@ -1105,11 +1126,17 @@ static void BudsSync() {   // after the speakers were read: talk to known earbud
     if (g_demo) return;
     const Endpoint* pick = nullptr;
     for (auto& o : g_out) if (o.bt && o.btAddr && BudsNothing(o) && (!pick || o.isDefault)) pick = &o;
-    if (!pick) { if (g_budsRunning || g_budsAddr) BudsStop(); return; }
+    if (!pick) {
+        static bool toldNo = false;
+        for (auto& o : g_out) if (o.bt && BudsNothing(o) && !o.btAddr && !toldNo) { toldNo = true; KLog(L"AUDIO", L"earbuds %s: no Bluetooth address found, so their controls can't start", o.name.c_str()); }
+        if (g_budsRunning || g_budsAddr) BudsStop();
+        return;
+    }
     if (pick->btAddr == g_budsAddr && g_budsRunning) { g_budsOut = pick->id; return; }
     BudsStop();
     if (!g_budsCsInit) { InitializeCriticalSection(&g_budsCs); g_budsCsInit = true; }
     g_budsAddr = pick->btAddr; g_budsOut = pick->id; g_budsRunning = true;
+    KLog(L"AUDIO", L"earbuds %s: asking for their controls", pick->name.c_str());
     struct Job { LONG gen; unsigned long long addr; };
     Job* jb = new Job{g_budsGen, g_budsAddr};
     HANDLE t = CreateThread(nullptr, 0, BudsProc, jb, 0, nullptr);
