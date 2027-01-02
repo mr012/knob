@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.223"
+#define APP_VERSION L"1.44.224"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -68,8 +68,8 @@ static void PopRaise();   // the flyout takes the top of the stack again, above 
 enum { WM_APP_TRAY = WM_APP + 1, WM_APP_AUDIOCHANGED, WM_APP_MONITORS, WM_APP_SHOW, WM_APP_VOLCHANGED, WM_APP_VERSION, WM_APP_QUIT, WM_APP_UPDINFO, WM_APP_CALDONE, WM_APP_FOCUSPANEL, WM_APP_MEDIA, WM_APP_ROUTERSFREE, WM_APP_BRIKEY, WM_APP_TRAYWHEEL, WM_APP_FLYKEY,
        WM_APP_STARTEDIT = WM_APP + 20, WM_APP_DDCTRY = WM_APP + 21,   // a shortcut box to edit; a display-control try finished
        WM_APP_CALCHIRP = WM_APP + 33, WM_APP_CALHEARD = WM_APP + 34,   // Auto sync: which speaker is chirping; what one measured
-       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42 };   // the display report is written; Windows tried to show its (parked) bar
-enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_BRIEND = 31, TIMER_MEDIAFLIP = 40 };
+       WM_APP_DDCREPORT = WM_APP + 40, WM_APP_OSDSHOWN = WM_APP + 42, WM_APP_BTDONE = WM_APP + 43 };   // ...; a Bluetooth connect or disconnect request went out   // the display report is written; Windows tried to show its (parked) bar
+enum { TIMER_REFRESH = 1, TIMER_AUDIODEBOUNCE = 2, TIMER_ANIM = 3, TIMER_IDENT = 4, TIMER_SPIN = 5, TIMER_UPDCHECK = 7, TIMER_TRAYPIN = 8, TIMER_CALRETRY = 9, TIMER_SCREENOFF = 10, TIMER_DELAYAPPLY = 15, TIMER_TRIM = 16, TIMER_FOCUSWATCH = 17, TIMER_OFFAT = 18, TIMER_POPKEY = 19, TIMER_LOCKKEY = 20, TIMER_DDCRECHECK = 21, TIMER_VOLKEY = 22, TIMER_WAKEAGAIN = 23, TIMER_BATT = 24, TIMER_LVLANIM = 25, TIMER_VCANIM = 26, TIMER_PANELIN = 27, TIMER_OSDPARK = 28, TIMER_VOLREST = 29, TIMER_BRIWAIT = 30, TIMER_BRIEND = 31, TIMER_MEDIAFLIP = 40, TIMER_BTCONN = 41 };
 enum Tab { T_SOUND = 0, T_APPS = 1, T_DISPLAY = 2 };
 
 static HINSTANCE g_inst;
@@ -732,6 +732,11 @@ static std::wstring ConnectedPath(IMMDevice* dev) {   // the hardware behind the
 static const PROPERTYKEY PK_ContainerId = {{0x8c7ed206, 0x3f8a, 0x4827, {0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c}}, 2};
 static std::set<std::wstring> g_btContainers;
 static std::map<std::wstring, int> g_btBattery;   // container -> battery percent, for Bluetooth devices that report it
+struct BtOff { std::wstring cont, name; int icon = DI_SPEAKER; };   // a paired Bluetooth speaker or earbuds that aren't connected now
+static std::vector<BtOff> g_btOff;
+struct BtBusy { bool connect; DWORD t0; int state; DWORD tEnd; };   // state: 0 asking / waiting for it to show up, -1 it didn't work
+static std::map<std::wstring, BtBusy> g_btBusy;   // container -> a Connect or Disconnect in progress
+static void KLog(const wchar_t* tag, const wchar_t* fmt, ...);
 static std::wstring GuidKey(const GUID& g) { wchar_t b[64]; swprintf(b, 64, L"%08lx-%04x-%04x-%02x%02x%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]); return b; }
 static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) {   // only: just re-read these devices' batteries
     if (!only) { g_btContainers.clear(); g_btBattery.clear(); }
@@ -814,7 +819,10 @@ static void DemoEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
     static bool once = false;
     if (o && !once) { once = true; g_mirror = {L"demo-out-1"}; g_delay[L"demo-out-1"] = -10; g_delay[L"demo-out-2"] = -200; }   // the design's state: two speakers together, synced
     if (o && !g_demoDefault.empty()) for (auto& e : v) e.isDefault = e.id == g_demoDefault;
+    if (o) { g_btOff.clear(); BtOff b; b.cont = L"demo-bt-off"; b.name = L"OnePlus Buds 3"; b.icon = DI_EARBUDS; g_btOff.push_back(b); }   // a paired pair of earbuds that isn't connected
+    if (o) for (auto& e : v) if (e.bt) e.cont = L"demo-cont-" + e.id;
 }
+static void LoadBtOffLater();
 static void LoadEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
     FreeEndpoints(v);
     if (g_demo) { DemoEndpoints(flow, v); return; }
@@ -866,7 +874,128 @@ static void LoadEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
         dev->Release();
     }
     c->Release();
+    if (flow == eRender) LoadBtOffLater();
 }
+
+// ---------------------------------------------------------------- Bluetooth: Connect and Disconnect
+// Paired earbuds or a speaker that aren't connected keep their sound outputs in Windows, "unplugged". Those outputs hang on the
+// Bluetooth audio driver's filter, which takes two requests: reconnect and disconnect (the property set KSPROPSETID_BtAudio; Windows'
+// own sound panel sends the first from its Connect button). So Knob can bring a paired device over with one click and let it go
+// again, with no driver of its own. Method as in Rusty files' btaudio.rs (MIT); the code here is Knob's own.
+struct KsIdent { GUID Set; ULONG Id; ULONG Flags; };
+struct IKsControlK : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE KsProperty(KsIdent* p, ULONG pLen, void* data, ULONG dLen, ULONG* ret) = 0;
+    virtual HRESULT STDMETHODCALLTYPE KsMethod(KsIdent* p, ULONG pLen, void* data, ULONG dLen, ULONG* ret) = 0;
+    virtual HRESULT STDMETHODCALLTYPE KsEvent(KsIdent* p, ULONG pLen, void* data, ULONG dLen, ULONG* ret) = 0;
+};
+static const IID IID_KsControlK = {0x28f54685, 0x06fd, 0x11d2, {0xb2, 0x7a, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96}};
+static const GUID KSPROPSETID_BtAudioK = {0x7fa06c40, 0xb8f6, 0x4c7e, {0x85, 0x56, 0xe8, 0xc3, 0x3a, 0x12, 0xe5, 0x4d}};
+static std::wstring ContainerKeyOf(IPropertyStore* ps) {
+    PROPVARIANT pv; PropVariantInit(&pv); std::wstring key;
+    if (SUCCEEDED(ps->GetValue(PK_ContainerId, &pv))) {
+        if (pv.vt == VT_CLSID && pv.puuid) key = GuidKey(*pv.puuid);
+        else if (pv.vt == VT_LPWSTR && pv.pwszVal) { GUID g; if (SUCCEEDED(CLSIDFromString(pv.pwszVal, &g))) key = GuidKey(g); }
+    }
+    PropVariantClear(&pv); return key;
+}
+static void LoadBtOff() {   // the paired Bluetooth speakers and earbuds that aren't connected: one entry per device
+    g_btOff.clear();
+    if (!g_enum) return;
+    IMMDeviceCollection* c = nullptr;
+    if (FAILED(g_enum->EnumAudioEndpoints(eRender, DEVICE_STATE_UNPLUGGED, &c)) || !c) return;
+    UINT n = 0; c->GetCount(&n);
+    for (UINT i = 0; i < n; i++) {
+        IMMDevice* dev = nullptr;
+        if (FAILED(c->Item(i, &dev)) || !dev) continue;
+        std::wstring path = ConnectedPath(dev);
+        if (path.find(L"bth") == std::wstring::npos) { dev->Release(); continue; }   // only the Bluetooth audio driver's outputs
+        Endpoint e; UINT ff = 10; std::wstring cont, hw;
+        IPropertyStore* ps = nullptr;
+        if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)) && ps) {
+            e.name = PropStr(ps, PK_DeviceDesc); e.detail = PropStr(ps, PK_IfaceName);
+            if (e.name.empty()) e.name = PropStr(ps, PK_FriendlyName);
+            PROPVARIANT pv; PropVariantInit(&pv);
+            if (SUCCEEDED(ps->GetValue(PK_FormFactor, &pv)) && (pv.vt == VT_UI4 || pv.vt == VT_I4)) ff = pv.ulVal;
+            PropVariantClear(&pv);
+            cont = ContainerKeyOf(ps); hw = ToLower(PropStr(ps, PK_HwInstance));
+            ps->Release();
+        }
+        dev->Release();
+        if (cont.empty()) continue;
+        bool seen = false; for (auto& b : g_btOff) if (b.cont == cont) seen = true;
+        if (seen) continue;
+        bool playing = false; for (auto& o : g_out) if (o.cont == cont) playing = true;   // half connected (its calls side only): it's in the list already
+        if (playing) continue;
+        e.rawName = e.name; e.rawIface = e.detail;
+        Classify(e, false, ff, hw + L"|" + path);
+        BtOff b; b.cont = cont; b.name = e.name.empty() ? L"Bluetooth device" : CleanBtName(e.name); b.icon = e.icon;
+        g_btOff.push_back(b);
+    }
+    c->Release();
+    std::sort(g_btOff.begin(), g_btOff.end(), [](const BtOff& a, const BtOff& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+}
+struct BtJob { std::wstring cont; bool connect; };
+static DWORD WINAPI BtJobProc(LPVOID p) {   // asks the Bluetooth audio driver; it can take a moment, so never on the panel's thread
+    BtJob* j = (BtJob*)p;
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    int taken = 0, tried = 0; HRESULT last = S_OK;
+    IMMDeviceEnumerator* en = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)) && en) {
+        IMMDeviceCollection* c = nullptr;
+        if (SUCCEEDED(en->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE | DEVICE_STATE_UNPLUGGED, &c)) && c) {
+            std::set<std::wstring> asked;   // music and calls, speaker and mic: each filter once
+            UINT n = 0; c->GetCount(&n);
+            for (UINT i = 0; i < n; i++) {
+                IMMDevice* dev = nullptr;
+                if (FAILED(c->Item(i, &dev)) || !dev) continue;
+                std::wstring cont;
+                IPropertyStore* ps = nullptr;
+                if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)) && ps) { cont = ContainerKeyOf(ps); ps->Release(); }
+                std::wstring filter;
+                if (cont == j->cont) {   // every part of the same device: its music and its calls
+                    IDeviceTopology* t = nullptr;
+                    if (SUCCEEDED(dev->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, (void**)&t)) && t) {
+                        IConnector* cn = nullptr;
+                        if (SUCCEEDED(t->GetConnector(0, &cn)) && cn) { LPWSTR fid = nullptr; if (SUCCEEDED(cn->GetDeviceIdConnectedTo(&fid)) && fid) { filter = fid; CoTaskMemFree(fid); } cn->Release(); }
+                        t->Release();
+                    }
+                }
+                dev->Release();
+                if (filter.empty() || ToLower(filter).find(L"bth") == std::wstring::npos || !asked.insert(ToLower(filter)).second) continue;
+                IMMDevice* fd = nullptr;
+                if (SUCCEEDED(en->GetDevice(filter.c_str(), &fd)) && fd) {
+                    IKsControlK* ks = nullptr;
+                    if (SUCCEEDED(fd->Activate(IID_KsControlK, CLSCTX_ALL, nullptr, (void**)&ks)) && ks) {
+                        KsIdent req = {KSPROPSETID_BtAudioK, j->connect ? 0u : 1u, 1u /* KSPROPERTY_TYPE_GET */};
+                        ULONG ret = 0; tried++;
+                        HRESULT hr = ks->KsProperty(&req, sizeof(req), nullptr, 0, &ret);
+                        if (SUCCEEDED(hr)) taken++; else last = hr;
+                        ks->Release();
+                    }
+                    fd->Release();
+                }
+            }
+            c->Release();
+        }
+        en->Release();
+    }
+    KLog(L"AUDIO", L"Bluetooth %s: %d of %d parts took it (last error 0x%08lx)", j->connect ? L"connect" : L"disconnect", taken, tried, (unsigned long)last);
+    CoUninitialize();
+    if (!PostMessageW(g_hwnd, WM_APP_BTDONE, taken > 0 ? 1 : 0, (LPARAM)j)) delete j;
+    return 0;
+}
+static void BtRequest(const std::wstring& cont, bool connect) {   // the user clicked Connect or Disconnect
+    if (cont.empty()) return;
+    auto it = g_btBusy.find(cont);
+    if (it != g_btBusy.end() && it->second.state == 0 && GetTickCount() - it->second.t0 < 20000) return;   // already on it
+    g_btBusy[cont] = {connect, GetTickCount(), 0, 0};
+    if (g_demo) { PostMessageW(g_hwnd, WM_APP_BTDONE, 0, (LPARAM)new BtJob{cont, connect}); return; }
+    HANDLE t = CreateThread(nullptr, 0, BtJobProc, new BtJob{cont, connect}, 0, nullptr);
+    if (t) CloseHandle(t); else g_btBusy[cont].state = -1;
+    SetTimer(g_hwnd, TIMER_BTCONN, 1000, nullptr);
+}
+static void LoadBtOffLater() { LoadBtOff(); }
+static int BtOutIndex(const std::wstring& cont) { for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].cont == cont) return i; return -1; }
 
 static void RefreshEndpointLevels(std::vector<Endpoint>& v) {
     for (auto& e : v) if (e.vol) { e.vol->GetMasterVolumeLevelScalar(&e.level); e.vol->GetMute(&e.mute); }
@@ -2754,9 +2883,9 @@ enum : wchar_t {
 };
 
 // ---------------------------------------------------------------- layout model
-enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF };
+enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_BTCONN, H_BTDISC };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -2817,6 +2946,7 @@ static void Layout() {
             if (OutOpen(i) > 0.5f) { std::wstring wt = CopyWarnText(g_out[i].id); if (!wt.empty()) { g_els.push_back({E_NOTE, -1, RectF(x + S(52), y + S(2), w - S(60), S(18)), wt}); y += S(22); } }   // a copy speaker that keeps cutting out, or came back: one line under it
             { float cut = (S(ROWH) - S(OUTIDLEH)) * (1 - OutOpen(i)); g_els.back().r.Height -= cut; y -= cut; }   // nothing plays here: only its name; it opens and closes smoothly
         }
+        for (int k = 0; k < (int)g_btOff.size(); k++) { row(E_BTOFF, k); g_els.back().r.Height = S(OUTIDLEH); y -= S(ROWH) - S(OUTIDLEH); }   // paired but not connected: faded, a click connects
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
     } else if (g_tab == T_APPS) {
@@ -2906,6 +3036,12 @@ static std::wstring OutLabel(const Endpoint& o) {   // the device's name; add it
 static std::wstring OutName(const std::wstring& id) { for (auto& o : g_out) if (o.id == id) return OutLabel(o); return L"Default output"; }
 static float g_delayChipW = 88;
 static RectF DelayChip(const El& e) { float w = g_delayChipW; return RectF(e.r.X + e.r.Width - S(8) - w, e.r.Y + S(22) - S(13), w, S(26)); }
+static bool HasDelayChip(int i);
+static bool BtDiscCan(int i) { return i >= 0 && i < (int)g_out.size() && g_out[i].bt && !g_out[i].cont.empty() && !g_calibrating; }
+static RectF BtDiscRect(const El& e) {   // Disconnect: a small round button at the end of a Bluetooth speaker's name line, while the row is hovered
+    float right = HasDelayChip(e.idx) ? DelayChip(e).X - S(6) : e.r.X + e.r.Width - S(8);
+    return RectF(right - S(28), e.r.Y + S(22) - S(14), S(28), S(28));
+}
 static bool DelayAnchor(RectF& chip) { for (auto& e : g_els) if (e.k == E_OUT && e.idx == g_delayOpen) { chip = DelayChip(e); return true; } return false; }
 static std::wstring DelayNote(int i, bool* bold = nullptr);
 static float DelayNoteLines();
@@ -3094,6 +3230,8 @@ static Hit HitTest(float x, float y) {
         if (e.k == E_H3 && e.text == L"OUTPUT" && ShowSyncBtns() && InRect(OneRect(e), x, y)) { h.h = H_ONESPK; h.el = i; return h; }
         if (!InRect(e.r, x, y)) continue;
         h.el = i; h.idx = e.idx;
+        if (e.k == E_BTOFF) { h.h = H_BTCONN; return h; }   // a paired device that isn't connected: the whole row connects it
+        if (e.k == E_OUT && BtDiscCan(e.idx) && InRect(BtDiscRect(e), x, y)) { h.h = H_BTDISC; return h; }
         if (e.k == E_OUT && OutOpen(e.idx) < 0.5f) { h.h = H_ROW; return h; }   // only its name: a click plays there
         if (IsRowKind(e.k)) {
             float cy2 = RowCy2(e);
@@ -3661,6 +3799,7 @@ static const struct { const char* n; const char* s; } ICONS_EXTRA[] = {
     {"mPlay", "<path d=\"M7 5.2v9.6l7.6-4.8z\" fill=\"currentColor\" stroke=\"none\"/>"},
     {"mPause", "<rect x=\"6\" y=\"5\" width=\"2.6\" height=\"10\" rx=\".8\" fill=\"currentColor\" stroke=\"none\"/><rect x=\"11.4\" y=\"5\" width=\"2.6\" height=\"10\" rx=\".8\" fill=\"currentColor\" stroke=\"none\"/>"},
     {"mPrev", "<path d=\"M5.5 5v10\"/><path d=\"M15 5.4v9.2L8 10z\" fill=\"currentColor\" stroke=\"none\"/>"},
+    {"btOff", "<path d=\"M7 7l6 6-3 3V4l3 3-6 6\"/><path d=\"M4 3.5l12 13\"/>"},
     {"mNext", "<path d=\"M14.5 5v10\"/><path d=\"M5 5.4v9.2L12 10z\" fill=\"currentColor\" stroke=\"none\"/>"},
 };
 struct IcoPart { GraphicsPath* path; bool fill, stroke; };
@@ -3923,6 +4062,24 @@ static void DrawEl(Graphics& g, int index) {
         }
         return;
     }
+    if (e.k == E_BTOFF) {   // paired but not connected: faded, with what a click does at the end
+        const BtOff& b = g_btOff[e.idx];
+        auto bi = g_btBusy.find(b.cont); int st = bi == g_btBusy.end() ? 1 : bi->second.state;   // 1 idle, 0 connecting, -1 didn't work
+        if (hovEl) FillRound(g, T.hover, e.r, S(12));
+        float lx = e.r.X + S(10) + S(16), cy = e.r.Y + S(22);
+        FillRound(g, WithAlpha(T.badge, T.badge.GetA() / 2), RectF(lx - S(16), cy - S(16), S(32), S(32)), S(10));
+        DrawDevIcon(g, b.icon, lx, cy, hovEl ? T.t2 : T.t3);
+        { float bx = lx + S(13.5f), by = cy + S(13.5f), br = S(8.5f); SolidBrush bb(Color(hovEl ? 200 : 120, 31, 111, 235)); g.FillEllipse(&bb, bx - br, by - br, 2 * br, 2 * br); Icon(g, "bt", S(11), Color(255, 255, 255, 255), bx, by); }
+        const wchar_t* lbl = st == 0 ? L"Connecting\u2026" : st < 0 ? L"Didn't connect" : L"Connect";
+        float pw = S(12) + TextW(g, lbl, g_f11) + S(12);
+        RectF pill(e.r.X + e.r.Width - S(8) - pw, cy - S(13), pw, S(26));
+        FillRound(g, hovEl ? T.subtle3 : T.subtle2, pill, pill.Height / 2);
+        PillText(g, lbl, g_f11, st < 0 ? Color(255, 226, 74, 63) : T.accent, pill, StringAlignmentCenter);
+        if (st == 0) { g_animating = true; KickAnim(); }
+        float nx = e.r.X + S(52);
+        Text(g, b.name.c_str(), g_fName, hovEl ? T.t2 : T.t3, RectF(nx, cy - S(10), std::max(0.f, pill.X - S(10) - nx), S(20)));
+        return;
+    }
     if (e.k == E_NOTE) {
         StringFormat sf; sf.SetLineAlignment(StringAlignmentNear); SolidBrush b(T.t3);
         g.DrawString(e.text.c_str(), -1, g_fSmall, e.r, &sf, &b); return;
@@ -4014,6 +4171,17 @@ static void DrawEl(Graphics& g, int index) {
         }
         float appsEnd = e.r.X + e.r.Width - S(14);   // which apps play here: small icons at the end of the name line, each covering a fifth of the next
         if (e.k == E_OUT && HasDelayChip(e.idx)) appsEnd = DelayChip(e).X - S(10);
+        if (e.k == E_OUT && BtDiscCan(e.idx)) {   // Bluetooth: Disconnect, shown while the row is hovered (or while it's letting go)
+            auto bi = g_btBusy.find(g_out[e.idx].cont);
+            bool busy = bi != g_btBusy.end() && !bi->second.connect, failed = busy && bi->second.state < 0;
+            if (hovEl || busy) {
+                RectF dr = BtDiscRect(e); bool hov = g_hover.h == H_BTDISC && hovEl;
+                FillRound(g, hov ? T.subtle3 : T.subtle2, dr, dr.Height / 2);
+                Icon(g, "btOff", S(15), failed ? Color(255, 226, 74, 63) : busy || hov ? T.accent : T.t2, dr.X + dr.Width / 2, dr.Y + dr.Height / 2);
+                if (busy && !failed) { g_animating = true; KickAnim(); }
+                appsEnd = dr.X - S(8); maxW = std::min(maxW, dr.X - S(8) - nx);
+            }
+        }
         if (e.k == E_OUT && OutHasApps(e.idx)) {
             float isz = S(18), iy = cy1 - isz / 2;
             std::vector<AppGroup*> here;
@@ -5163,6 +5331,20 @@ static void AutoSwitchCheck() {   // headphones or earbuds just appeared: play t
     }
     g_prevOutIds.clear(); for (auto& o : g_out) g_prevOutIds.insert(o.id);
     g_prevOutKnown = true;
+}
+static void ClickOutput(int i);
+static void BtBusyCheck() {   // a Connect or Disconnect in progress: done once the device shows up (or goes away); a connected one plays at once
+    DWORD now = GetTickCount();
+    for (auto it = g_btBusy.begin(); it != g_btBusy.end();) {
+        BtBusy& b = it->second; int oi = BtOutIndex(it->first); bool drop = false;
+        if (b.state < 0) drop = now - b.tEnd > 4000;   // "Didn't connect" stays a moment, then the row is back to Connect
+        else if (b.connect && oi >= 0) { KLog(L"AUDIO", L"connected: %s", g_out[oi].name.c_str()); if (!g_out[oi].isDefault) { g_outPickedT = now; ClickOutput(oi); } drop = true; }
+        else if (!b.connect && oi < 0) drop = true;
+        else if (now - b.t0 > 20000) { b.state = -1; b.tEnd = now; }   // nothing happened: off, out of range, or busy with a phone
+        it = drop ? g_btBusy.erase(it) : std::next(it);
+    }
+    if (g_btBusy.empty() && g_hwnd) KillTimer(g_hwnd, TIMER_BTCONN);
+    if (g_visible && g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
 }
 static void ClickOutput(int i) {   // a click switches to that speaker alone, like Windows; several speakers live in Settings › Sound
     bool had = !g_mirror.empty(); CopyMuteClear();
@@ -11183,6 +11365,17 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_CALCHIRP: g_calK = (int)wp; if (g_visible) InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
     case WM_APP_CALHEARD: if ((int)wp < (int)g_calIds.size()) g_calHeard[g_calIds[wp]] = (int)lp; if (g_visible) InvalidateRect(h, nullptr, FALSE); return 0;
+    case WM_APP_BTDONE: {   // a Connect or Disconnect request went out: it worked when the device shows up or goes away (BtBusyCheck)
+        BtJob* j = (BtJob*)lp;
+        if (j) {
+            auto it = g_btBusy.find(j->cont);
+            if (it != g_btBusy.end() && !wp) { it->second.state = -1; it->second.tEnd = GetTickCount(); }   // the driver took none of it
+            delete j;
+        }
+        if (!g_btBusy.empty()) SetTimer(h, TIMER_BTCONN, 1000, nullptr);
+        if (g_visible) InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    }
     case WM_APP_OSDSHOWN:   // Windows tried to show its parked bar: a brightness change waiting for it was a key
         g_osdBarT = GetTickCount();
         if (!g_osdHookSeen) { g_osdHookSeen = true; LogLine(L"APP", L"Windows' parked bar seen on a key press: brightness cards only for keys from now on"); }
@@ -11359,6 +11552,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (!g_fadeFly.on && !g_fadeSet.on) KillTimer(h, TIMER_FADE);
             return 0;
         }
+        if (wp == TIMER_BTCONN) { BtBusyCheck(); return 0; }
         if (wp == TIMER_AUDIODEBOUNCE) {
             KillTimer(h, TIMER_AUDIODEBOUNCE);
             if (g_dragEl >= 0) { SetTimer(h, TIMER_AUDIODEBOUNCE, 300, nullptr); return 0; }
@@ -11366,6 +11560,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             LoadEndpoints(eCapture, g_in);
             AutoSwitchCheck();
             BattWatch();
+            if (!g_btBusy.empty()) BtBusyCheck();
             if (g_visible && g_tab == T_APPS) LoadApps();
             RestartRouter();
             UpdateTrayTip();
@@ -11657,6 +11852,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SaveSettings(); BrightRequest(true, false);
             }
             break;
+        case H_BTCONN: if (ht.idx >= 0 && ht.idx < (int)g_btOff.size()) BtRequest(g_btOff[ht.idx].cont, true); break;
+        case H_BTDISC: if (BtDiscCan(ht.idx)) BtRequest(g_out[ht.idx].cont, false); break;
         case H_ROW: {
             El& e = g_els[ht.el];
             if (e.k == E_OUT) { g_outPickedT = GetTickCount(); ClickOutput(e.idx); }
