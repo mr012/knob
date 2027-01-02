@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.226"
+#define APP_VERSION L"1.44.227"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -233,7 +233,7 @@ static const PROPERTYKEY PK_FormFactor = {{0x1da5d803, 0xd492, 0x4edd, {0x8c, 0x
 
 // ---------------------------------------------------------------- models
 enum DevKind { DK_SPEAKER, DK_HEADPHONES, DK_MIC, DK_DISPLAY };
-enum DevIcon { DI_SPEAKER, DI_LAPTOP, DI_DISPLAY, DI_HEADPHONES, DI_EARBUDS, DI_USB, DI_VIRTUAL, DI_MIC };
+enum DevIcon { DI_SPEAKER, DI_LAPTOP, DI_DISPLAY, DI_HEADPHONES, DI_EARBUDS, DI_USB, DI_VIRTUAL, DI_MIC, DI_MOUSE, DI_KEYBOARD, DI_GAMEPAD, DI_PHONE, DI_BTDEV };
 struct Endpoint {
     std::wstring id, name, detail;   // name/detail as shown: recognisable name, then how it's connected
     std::wstring rawName, rawIface;  // what Windows calls it
@@ -737,12 +737,16 @@ static std::set<std::wstring> g_btContainers;
 static std::map<std::wstring, int> g_btBattery;   // container -> battery percent, for Bluetooth devices that report it
 struct BtOff { std::wstring cont, name; int icon = DI_SPEAKER; };   // a paired Bluetooth speaker or earbuds that aren't connected now
 static std::vector<BtOff> g_btOff;
+struct BtOther { std::wstring cont, name; int icon = DI_BTDEV; int battery = -1; };   // a connected Bluetooth device that isn't a speaker, with its battery
+static std::vector<BtOther> g_btOthers;
 struct BtBusy { bool connect; DWORD t0; int state; DWORD tEnd; };   // state: 0 asking / waiting for it to show up, -1 it didn't work
 static std::map<std::wstring, BtBusy> g_btBusy;   // container -> a Connect or Disconnect in progress
 static void KLog(const wchar_t* tag, const wchar_t* fmt, ...);
 static std::wstring GuidKey(const GUID& g) { wchar_t b[64]; swprintf(b, 64, L"%08lx-%04x-%04x-%02x%02x%02x%02x%02x%02x%02x%02x", g.Data1, g.Data2, g.Data3, g.Data4[0], g.Data4[1], g.Data4[2], g.Data4[3], g.Data4[4], g.Data4[5], g.Data4[6], g.Data4[7]); return b; }
+struct BtInfo { std::wstring name; bool connected = false; unsigned cod = 0; };   // a Bluetooth device as its device nodes tell it
+static std::map<std::wstring, BtInfo> g_btInfo;   // container -> name, connected, class of device
 static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) {   // only: just re-read these devices' batteries
-    if (!only) { g_btContainers.clear(); g_btBattery.clear(); }
+    if (!only) { g_btContainers.clear(); g_btBattery.clear(); g_btInfo.clear(); }
     else for (auto& k : *only) g_btBattery.erase(k);   // read fresh (each device keeps its highest part's reading)
     static const DEVPROPKEY bk = {{0x104ea319, 0x6ee2, 0x4701, {0xbd, 0x47, 0x8d, 0xdb, 0xf4, 0x25, 0xbb, 0xe5}}, 2};   // Windows keeps a Bluetooth device's battery here
     static const DEVPROPKEY dk = {{0x8c7ed206, 0x3f8a, 0x4827, {0xb3, 0xab, 0xae, 0x9e, 0x1f, 0xae, 0xfc, 0x6c}}, 2};
@@ -761,6 +765,21 @@ static void RefreshBtContainers(const std::set<std::wstring>* only = nullptr) { 
                     g_btContainers.insert(k);
                     BYTE pct = 0; DEVPROPTYPE bt2 = 0; ULONG bs = sizeof(pct);
                     if (CM_Get_DevNode_PropertyW(di, &bk, &bt2, &pct, &bs, 0) == CR_SUCCESS && bs >= 1 && pct <= 100) { auto it = g_btBattery.find(k); if (it == g_btBattery.end() || pct > it->second) g_btBattery[k] = pct; }
+                    if (!only) {   // what the device is and whether it's connected (the devices that aren't speakers: mouse, keyboard, controller)
+                        static const DEVPROPKEY ck = {{0x83da6326, 0x97a6, 0x4088, {0x94, 0x53, 0xa1, 0x92, 0x3f, 0x57, 0x3b, 0x29}}, 15};   // connected (Windows sets it on a Bluetooth device's nodes)
+                        static const DEVPROPKEY cdk = {{0x2bd67d8b, 0x8beb, 0x48d5, {0x87, 0xe0, 0x6c, 0xda, 0x34, 0x28, 0x04, 0x0a}}, 10};   // class of device (classic devices)
+                        static const DEVPROPKEY fk = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};   // friendly name
+                        BtInfo& bi = g_btInfo[k];
+                        DEVPROP_BOOLEAN on = 0; DEVPROPTYPE ty2 = 0; ULONG os = sizeof(on);
+                        if (CM_Get_DevNode_PropertyW(di, &ck, &ty2, (PBYTE)&on, &os, 0) == CR_SUCCESS && on) bi.connected = true;
+                        bool base = _wcsnicmp(p, L"BTHENUM\\DEV_", 12) == 0 || _wcsnicmp(p, L"BTHLE\\DEV_", 10) == 0;   // the device itself, not one of its services
+                        if (base) {
+                            wchar_t nm[256] = {}; ULONG ns = sizeof(nm);
+                            if (CM_Get_DevNode_PropertyW(di, &fk, &ty2, (PBYTE)nm, &ns, 0) == CR_SUCCESS && nm[0]) bi.name = nm;
+                            UINT32 cod = 0; ULONG cs2 = sizeof(cod);
+                            if (CM_Get_DevNode_PropertyW(di, &cdk, &ty2, (PBYTE)&cod, &cs2, 0) == CR_SUCCESS) bi.cod = cod;
+                        }
+                    }
                 }
             }
         }
@@ -833,6 +852,7 @@ static void DemoEndpoints(EDataFlow flow, std::vector<Endpoint>& v) {
     if (o && !once) { once = true; g_mirror = {L"demo-out-1"}; g_delay[L"demo-out-1"] = -10; g_delay[L"demo-out-2"] = -200; }   // the design's state: two speakers together, synced
     if (o && !g_demoDefault.empty()) for (auto& e : v) e.isDefault = e.id == g_demoDefault;
     if (o) { g_btOff.clear(); BtOff b; b.cont = L"demo-bt-off"; b.name = L"OnePlus Buds 3"; b.icon = DI_EARBUDS; g_btOff.push_back(b); }   // a paired pair of earbuds that isn't connected
+    if (o) g_btOthers = {{L"demo-mouse", L"MX Master 3S", DI_MOUSE, 64}, {L"demo-pad", L"Xbox Wireless Controller", DI_GAMEPAD, 18}};   // other Bluetooth devices with a battery
     if (o) for (auto& e : v) if (e.bt) e.cont = L"demo-cont-" + e.id;
 }
 static void LoadBtOffLater();
@@ -1143,7 +1163,33 @@ static void BudsSetAnc(int mode) {   // 0 noise cancelling (at its last strength
 static bool BudsLiveFor(int i) { return g_budsLive && g_buds.anc >= 0 && i >= 0 && i < (int)g_out.size() && g_out[i].id == g_budsOut; }
 static const wchar_t* BUDS_ANC[3] = {L"Noise cancelling", L"Transparent", L"Off"};
 static const float BUDSH = 40;   // the earbuds' own line under a speaker row
-static void LoadBtOffLater() { LoadBtOff(); }
+static int BtKind(const BtInfo& b) {   // mouse, keyboard, controller or phone: by its class of device, else by its name
+    unsigned major = (b.cod >> 8) & 0x1F, minor = (b.cod >> 2) & 0x3F;
+    if (major == 4) return -1;   // sound: it's among the speakers (or the faded ones) already
+    if (major == 5) { if ((minor & 0xF) == 1 || (minor & 0xF) == 2) return DI_GAMEPAD; if ((minor >> 4) == 2) return DI_MOUSE; if ((minor >> 4) & 1) return DI_KEYBOARD; }
+    if (major == 2) return DI_PHONE;
+    std::wstring n = ToLower(b.name);
+    for (auto w : {L"controller", L"gamepad", L"xbox", L"dualsense", L"dualshock", L"joy-con", L"8bitdo"}) if (n.find(w) != std::wstring::npos) return DI_GAMEPAD;
+    for (auto w : {L"mouse", L"mx master", L"mx anywhere", L"trackball", L"trackpad"}) if (n.find(w) != std::wstring::npos) return DI_MOUSE;
+    for (auto w : {L"keyboard", L"keys", L"mx key"}) if (n.find(w) != std::wstring::npos) return DI_KEYBOARD;
+    for (auto w : {L"phone", L"pixel", L"galaxy", L"oneplus", L"redmi", L"xiaomi", L"realme", L"iqoo", L"vivo", L"oppo", L"moto"}) if (n.find(w) != std::wstring::npos) return DI_PHONE;
+    for (auto w : {L"buds", L"headphone", L"headset", L"speaker", L"airpods", L"earbuds", L"soundbar"}) if (n.find(w) != std::wstring::npos) return -1;
+    return DI_BTDEV;
+}
+static void LoadBtOthers() {   // the connected Bluetooth devices that report a battery and aren't speakers
+    g_btOthers.clear();
+    for (auto& kv : g_btInfo) {
+        const BtInfo& b = kv.second;
+        if (!b.connected || b.name.empty()) continue;
+        auto bi = g_btBattery.find(kv.first); if (bi == g_btBattery.end()) continue;
+        bool sound = false; for (auto& o : g_out) if (o.cont == kv.first) sound = true; for (auto& f : g_btOff) if (f.cont == kv.first) sound = true;
+        int kind = BtKind(b);
+        if (sound || kind < 0) continue;
+        g_btOthers.push_back({kv.first, b.name, kind, bi->second});
+    }
+    std::sort(g_btOthers.begin(), g_btOthers.end(), [](const BtOther& a, const BtOther& b) { return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0; });
+}
+static void LoadBtOffLater() { LoadBtOff(); LoadBtOthers(); }
 static int BtOutIndex(const std::wstring& cont) { for (int i = 0; i < (int)g_out.size(); i++) if (g_out[i].cont == cont) return i; return -1; }
 
 static void RefreshEndpointLevels(std::vector<Endpoint>& v) {
@@ -3032,7 +3078,7 @@ enum : wchar_t {
 };
 
 // ---------------------------------------------------------------- layout model
-enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF, E_BUDS };
+enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF, E_BUDS, E_BTDEV };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
 enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_BTCONN, H_BTDISC, H_BUDSANC };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
@@ -3099,6 +3145,10 @@ static void Layout() {
         for (int k = 0; k < (int)g_btOff.size(); k++) { row(E_BTOFF, k); g_els.back().r.Height = S(OUTIDLEH); y -= S(ROWH) - S(OUTIDLEH); }   // paired but not connected: faded, a click connects
         h3(L"INPUT");
         for (int i = 0; i < (int)g_in.size(); i++) row(E_IN, i);
+        if (!g_btOthers.empty()) {   // other Bluetooth devices' batteries: mouse, keyboard, controller
+            h3(L"BATTERY");
+            for (int k = 0; k < (int)g_btOthers.size(); k++) { g_els.push_back({E_BTDEV, k, RectF(x, y, w, S(34)), L""}); y += S(34); }
+        }
     } else if (g_tab == T_APPS) {
         row(E_MASTER, 0);
         h3(L"APPS", 18);
@@ -3964,6 +4014,9 @@ static const struct { const char* n; const char* s; } ICONS_EXTRA[] = {
     {"mPlay", "<path d=\"M7 5.2v9.6l7.6-4.8z\" fill=\"currentColor\" stroke=\"none\"/>"},
     {"mPause", "<rect x=\"6\" y=\"5\" width=\"2.6\" height=\"10\" rx=\".8\" fill=\"currentColor\" stroke=\"none\"/><rect x=\"11.4\" y=\"5\" width=\"2.6\" height=\"10\" rx=\".8\" fill=\"currentColor\" stroke=\"none\"/>"},
     {"mPrev", "<path d=\"M5.5 5v10\"/><path d=\"M15 5.4v9.2L8 10z\" fill=\"currentColor\" stroke=\"none\"/>"},
+    {"mouse", "<rect x=\"6\" y=\"3\" width=\"8\" height=\"14\" rx=\"4\"/><path d=\"M10 3v4\"/>"},
+    {"gamepad", "<path d=\"M6.5 6.5h7a3.5 3.5 0 0 1 3.4 2.7l.9 4a2 2 0 0 1-3.4 1.8L12.5 13h-5l-1.9 2a2 2 0 0 1-3.4-1.8l.9-4a3.5 3.5 0 0 1 3.4-2.7z\"/><path d=\"M6.5 9v2.5M5.25 10.25h2.5M13 9.5h.01M14.5 11h.01\"/>"},
+    {"phone", "<rect x=\"6\" y=\"2.5\" width=\"8\" height=\"15\" rx=\"1.8\"/><path d=\"M9 15h2\"/>"},
     {"btOff", "<path d=\"M7 7l6 6-3 3V4l3 3-6 6\"/><path d=\"M4 3.5l12 13\"/>"},
     {"mNext", "<path d=\"M14.5 5v10\"/><path d=\"M5 5.4v9.2L12 10z\" fill=\"currentColor\" stroke=\"none\"/>"},
 };
@@ -4196,7 +4249,8 @@ static void DrawSwitch(Graphics& g, float x, float cy, bool on, float k = 1.f) {
 
 static const char* DevIconName(int icon) {
     switch (icon) { case DI_LAPTOP: return "laptop"; case DI_DISPLAY: return "monitor"; case DI_HEADPHONES: return "headphones"; case DI_EARBUDS: return "earbuds";
-    case DI_USB: return "usb"; case DI_VIRTUAL: return "wave"; case DI_MIC: return "mic"; default: return "speakerBox"; }
+    case DI_USB: return "usb"; case DI_VIRTUAL: return "wave"; case DI_MIC: return "mic";
+    case DI_MOUSE: return "mouse"; case DI_KEYBOARD: return "keyboard"; case DI_GAMEPAD: return "gamepad"; case DI_PHONE: return "phone"; case DI_BTDEV: return "bt"; default: return "speakerBox"; }
 }
 static void DrawDevIcon(Graphics& g, int icon, float cx, float cy, Color c, float size = 18) { Icon(g, DevIconName(icon), S(size), c, cx, cy); }
 static wchar_t KindGlyph(int k) { return k == DK_HEADPHONES ? G_HEADPHONE : k == DK_MIC ? G_MIC : k == DK_DISPLAY ? G_TV : G_SPEAKERS; }
@@ -4225,6 +4279,22 @@ static void DrawEl(Graphics& g, int index) {
                 Icon(g, "exit", S(11), WithAlpha(T.t1, 179), op.X + op.Width - S(9) - S(5.5f), op.Y + op.Height / 2);
             }
         }
+        return;
+    }
+    if (e.k == E_BTDEV) {   // another Bluetooth device: its icon, its name, its battery
+        const BtOther& b = g_btOthers[e.idx];
+        float lx = e.r.X + S(10) + S(16), cy = e.r.Y + e.r.Height / 2;
+        DrawDevIcon(g, b.icon, lx, cy, T.t2);
+        int pc = b.battery; std::wstring pt = std::to_wstring(pc) + L"%";
+        Color bc = pc <= 20 ? Color(255, 226, 74, 63) : T.t2;
+        float tw = TextW(g, pt.c_str(), g_fSmall), right = e.r.X + e.r.Width - S(14);
+        float bw = S(15), bh = S(8), bx0 = right - tw - S(5) - bw - S(3), by0 = cy - bh / 2;
+        Pen bp(bc, S(1.2f)); GraphicsPath bpth; AddRound(bpth, RectF(bx0, by0, bw, bh), S(2.2f)); g.DrawPath(&bp, &bpth);
+        SolidBrush tip(bc); g.FillRectangle(&tip, bx0 + bw + S(1), cy - S(1.8f), S(1.5f), S(3.6f));
+        FillRound(g, bc, RectF(bx0 + S(1.6f), by0 + S(1.6f), std::max(S(1.5f), (bw - S(3.2f)) * pc / 100.f), bh - S(3.2f)), S(1));
+        Text(g, pt.c_str(), g_fSmall, bc, RectF(right - tw - S(1), cy - S(9), tw + S(2), S(18)));
+        float nx = e.r.X + S(52);
+        Text(g, b.name.c_str(), g_fName, T.t1, RectF(nx, cy - S(10), std::max(0.f, bx0 - S(10) - nx), S(20)));
         return;
     }
     if (e.k == E_BTOFF) {   // paired but not connected: faded, with what a click does at the end
@@ -7999,9 +8069,15 @@ static void PopDevice(const std::wstring& id, bool warn) {   // the speaker chan
 static DWORD g_startTick = 0;   // when Knob started (GetTickCount counts from Windows' start)
 static std::map<std::wstring, int> g_battWarned;   // physical devices (container ids) -> the lowest step already warned about (20 or 10)
 static bool g_battTimer = false;
+static void PopBattOther(const BtOther& b) {   // a mouse, keyboard or controller running low: the same card as for earbuds
+    g_popDevName = b.name; g_popDevIcon = b.icon; g_popDevBatt = b.battery; g_popDevWarn = true;
+    KLog(L"FLY", L"low battery card: %s", b.name.c_str());
+    PopShow(POP_DEV);
+}
 static void BattCheck() {
     for (auto it = g_battWarned.begin(); it != g_battWarned.end();) {   // gone: it warns again when it comes back
         bool here = false; for (auto& o : g_out) if (o.bt && o.cont == it->first) here = true;
+        for (auto& b : g_btOthers) if (b.cont == it->first) here = true;
         it = here ? std::next(it) : g_battWarned.erase(it);
     }
     if (GetTickCount() - g_startTick < 10000) return;   // just started: the timer's first look comes after this
@@ -8017,9 +8093,16 @@ static void BattCheck() {
             return;   // one card at a time; another device's turn comes on the next look
         }
     }
+    for (auto& b : g_btOthers) {   // the same for a mouse, keyboard or controller
+        if (b.battery < 0) continue;
+        if (b.battery > 30) { g_battWarned.erase(b.cont); continue; }
+        int step = b.battery <= 10 ? 10 : b.battery <= 20 ? 20 : 0;
+        auto it = g_battWarned.find(b.cont);
+        if (step && (it == g_battWarned.end() || step < it->second)) { g_battWarned[b.cont] = step; PopBattOther(b); return; }
+    }
 }
 static void BattWatch(bool starting = false) {   // after the speakers were read: the timer runs only while a Bluetooth output is connected
-    bool any = false; for (auto& o : g_out) if (o.bt && !o.cont.empty()) any = true;
+    bool any = !g_btOthers.empty(); for (auto& o : g_out) if (o.bt && !o.cont.empty()) any = true;
     if (!any) { if (g_battTimer) KillTimer(g_hwnd, TIMER_BATT); g_battTimer = false; }
     else if (!g_battTimer || starting) { SetTimer(g_hwnd, TIMER_BATT, starting ? 10000 : 180000, nullptr); g_battTimer = true; }
     BattCheck();
@@ -8027,9 +8110,11 @@ static void BattWatch(bool starting = false) {   // after the speakers were read
 static void BattTick() {   // every 3 minutes: re-read only the connected Bluetooth outputs' batteries
     SetTimer(g_hwnd, TIMER_BATT, 180000, nullptr);
     std::set<std::wstring> want; for (auto& o : g_out) if (o.bt && !o.cont.empty()) want.insert(o.cont);
+    for (auto& b : g_btOthers) want.insert(b.cont);
     if (want.empty()) { KillTimer(g_hwnd, TIMER_BATT); g_battTimer = false; return; }
     RefreshBtContainers(&want);
     bool changed = false;
+    for (auto& b : g_btOthers) { auto it = g_btBattery.find(b.cont); if (it != g_btBattery.end() && it->second != b.battery) { b.battery = it->second; changed = true; } }
     for (auto& o : g_out) if (o.bt && want.count(o.cont)) { auto it = g_btBattery.find(o.cont); if (it != g_btBattery.end() && it->second != o.battery) { o.battery = it->second; changed = true; } }
     if (changed) { if (g_visible) InvalidateRect(g_hwnd, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); }
     BattCheck();
