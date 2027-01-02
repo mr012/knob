@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.237"
+#define APP_VERSION L"1.44.238"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -5989,7 +5989,7 @@ static const IID IID_KnobAsyncInfo = {0x00000036, 0x0000, 0x0000, {0xc0, 0x00, 0
 struct MSess { std::wstring aumid, app, title, artist; int status = 0; bool canPP = false, canNext = false, canPrev = false, canShuf = false, canRep = false, canSeek = false, shuffle = false; int repeat = 0; INT64 start = 0, pos = 0, end = 0, updated = 0; };
 // Shuffle and repeat show the new state the moment they're clicked. The player confirms a moment later, and snapshots taken before
 // it did still carry the old state: for 2 s those are kept to what was clicked, so the button doesn't flicker back and forth.
-struct MHold { DWORD t = 0; std::wstring aumid; int shuffle = -1, repeat = -1; };
+struct MHold { DWORD t = 0; std::wstring aumid; int shuffle = -1, repeat = -1, status = 0; };   // status: play (4) or pause (5), the same way
 static MHold g_mHold;
 struct MediaSnap { std::vector<MSess> s; int cur = -1; Gdiplus::Bitmap* cover = nullptr; bool newCover = false; int why = 0; };   // why 2: the next song started on its own
 static MediaSnap g_ms;                  // what the flyouts and the party screen show (UI thread)
@@ -8195,7 +8195,7 @@ static void PopClick(int id) {
     }
     g_popList = false;
     if (!m) return;
-    if (id == 3) { MediaCmd(MCMD_PLAYPAUSE); m->status = m->status == 4 ? 5 : 4; }   // shown at once; the player confirms a moment later
+    if (id == 3) { MediaCmd(MCMD_PLAYPAUSE); m->status = m->status == 4 ? 5 : 4; g_mHold = {GetTickCount(), m->aumid, -1, -1, m->status}; }   // shown at once; the player confirms a moment later, and snapshots from before it did are kept to this, so the button settles instead of juggling
     if (id == 2) MediaCmd(MCMD_PREV);
     if (id == 4) MediaCmd(MCMD_NEXT);
     if (id == 1) { m->shuffle = !m->shuffle; MediaCmd(MCMD_SHUFFLE, m->shuffle); g_mHold = {GetTickCount(), m->aumid, m->shuffle, -1}; }
@@ -8300,7 +8300,7 @@ static void MediaApply(MediaSnap* m) {   // a new snapshot from the media thread
     if (MSess* pc = MediaCur()) { prevId = pc->aumid; prevSt = pc->status; prevTitle = pc->title; prevPos = MediaPos(*pc); }
     g_ms.s = std::move(m->s); g_ms.cur = m->cur;
     delete m->cover; delete m;
-    if (g_mHold.t && GetTickCount() - g_mHold.t < 2000) { for (auto& x : g_ms.s) if (x.aumid == g_mHold.aumid) { if (g_mHold.shuffle >= 0) x.shuffle = g_mHold.shuffle != 0; if (g_mHold.repeat >= 0) x.repeat = g_mHold.repeat; } }
+    if (g_mHold.t && GetTickCount() - g_mHold.t < 2000) { for (auto& x : g_ms.s) if (x.aumid == g_mHold.aumid) { if (g_mHold.shuffle >= 0) x.shuffle = g_mHold.shuffle != 0; if (g_mHold.repeat >= 0) x.repeat = g_mHold.repeat; if (g_mHold.status) x.status = g_mHold.status; } }
     else g_mHold.t = 0;
     if (MSess* nc = MediaCur()) {   // play or pause, from a key, a website, the player itself: the media flyout shows it
         bool flip = nc->aumid == prevId && ((prevSt == 4 && nc->status == 5) || (prevSt == 5 && nc->status == 4));
