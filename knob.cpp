@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.227"
+#define APP_VERSION L"1.44.228"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -3080,7 +3080,7 @@ enum : wchar_t {
 // ---------------------------------------------------------------- layout model
 enum ElKind { E_H3, E_OUT, E_IN, E_MASTER, E_APP, E_MONHEAD, E_MONB, E_MONC, E_MONO, E_MONDIM, E_NOTE, E_DTOP, E_MONOFF, E_BTOFF, E_BUDS, E_BTDEV };
 struct El { ElKind k; int idx; RectF r; std::wstring text; };
-enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_BTCONN, H_BTDISC, H_BUDSANC };
+enum HitKind { H_NONE, H_TAB, H_ROW, H_SLIDER, H_MUTE, H_DROPDOWN, H_IDENT, H_GEAR, H_REFRESH, H_DDOPT, H_MENUBG, H_MICALL, H_DELAYCHIP, H_UPDATE, H_RATEDD, H_INPUTDD, H_PROFDD, H_SCREENOFF, H_APPOUT, H_RESETOUT, H_ROUTING, H_NIGHT, H_HDR, H_MODEDD, H_ONESPK, H_AUTOSYNC, H_DLMINUS, H_DLPLUS, H_DLSYNC, H_CALDONE, H_DLRESET, H_DLZERO, H_CALSTART, H_CALCANCEL, H_OFFEXT, H_OFFDUP, H_PARTY, H_DDCTRY, H_DDCYES, H_DDCNO, H_VERSION, H_BTSET, H_AWAKE, H_BTCONN, H_BTDISC, H_BUDSANC };
 struct Hit { HitKind h = H_NONE; int el = -1; int idx = -1; };
 
 static const float OUTIDLEH = 46;   // a speaker that plays nothing: one line
@@ -3207,6 +3207,7 @@ static RectF IdentRect() { RectF g = GearRect(); return IdentShown() ? RectF(g.X
 static RectF RefreshRect() { RectF i = IdentRect(); return RectF(i.X - S(10) - S(32), i.Y, S(32), S(32)); }
 static RectF MicAllRect() { RectF r = RefreshRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }
 static RectF BtSetRect() { RectF r = MicAllRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Windows' Bluetooth & devices page
+static RectF AwakeRect() { RectF r = BtSetRect(); return RectF(r.X - S(10) - S(32), r.Y, S(32), S(32)); }   // Keep awake, on or off
 static int g_delayOpen = -1;     // output whose sync-delay popup is open
 static std::map<int, float> g_appChipW;   // measured when drawn: the chip is as wide as its label, up to a limit
 static RectF AppOutChip(const El& e) { auto it = g_appChipW.find(e.idx); float w = it != g_appChipW.end() ? it->second : S(122); return RectF(e.r.X + e.r.Width - S(8) - w, e.r.Y + S(22) - S(13), w, S(26)); }
@@ -3431,6 +3432,7 @@ static Hit HitTest(float x, float y) {
     if (InRect(RefreshRect(), x, y)) { h.h = H_REFRESH; return h; }
     if (InRect(MicAllRect(), x, y)) { h.h = H_MICALL; return h; }
     if (InRect(BtSetRect(), x, y)) { h.h = H_BTSET; return h; }
+    if (InRect(AwakeRect(), x, y)) { h.h = H_AWAKE; return h; }
     if (g_updState == UPD_AVAILABLE || g_updState == UPD_FAILED) { if (InRect(g_verRect, x, y)) { h.h = H_UPDATE; return h; } }
     if (g_updState == UPD_NONE && InRect(g_verClick, x, y)) { h.h = H_VERSION; return h; }
     if (y < PaneTop() || y >= PaneBottom()) return h;
@@ -3783,6 +3785,7 @@ static void UpdateTrayTip() {
     int n = SelectedOutCount();
     if (n > 1) tip += L"\nPlaying on " + std::to_wstring(n) + L" outputs";
     if (g_micMutedNow && g_micInd) tip += L"\nMic muted";
+    if (g_keepAwake) tip += L"\nKeeping awake";
     g_nid.uFlags = NIF_TIP | NIF_SHOWTIP | (g_trayGuidOk ? NIF_GUID : 0);
     lstrcpynW(g_nid.szTip, tip.c_str(), ARRAYSIZE(g_nid.szTip));
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
@@ -4001,6 +4004,7 @@ static const struct { const char* n; const char* s; } ICONS[] = {
     {"usb", "<path d=\"M10 3v11\"/><path d=\"M8 5l2-2 2 2\"/><path d=\"M10 11.5L6.5 9.5V7.5M10 10l3.5-2V6.5\"/><circle cx=\"10\" cy=\"15.8\" r=\"1.6\"/>"},
     {"wave", "<path d=\"M2.5 10h2.2l2-5 3 10 3-8 1.8 3h3\"/>"},
     {"bt", "<path d=\"M7 7l6 6-3 3V4l3 3-6 6\"/>"},
+    {"awake", "<path d=\"M4 8.5h10v3.5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z\"/><path d=\"M14 9.5h1a2 2 0 0 1 0 4h-1\"/><path d=\"M7.5 3.5v2.5\"/><path d=\"M10.5 3.5v2.5\"/>"},
     {"mixer", "<path d=\"M5 3v14M10 3v14M15 3v14\"/><circle cx=\"5\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"10\" cy=\"7\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/><circle cx=\"15\" cy=\"10.5\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/>"},
 };
 static const struct { const char* n; const char* s; } ICONS_EXTRA[] = {
@@ -5046,6 +5050,12 @@ static void Paint(HDC hdc) {
                 Text(g, vt.c_str(), g_f11, T.t3, RectF(nx, fy + S(1), vw + S(8), S(14)));
             }
         }
+        {   // Keep awake: a cup, in the accent on a tinted square while it's on
+            RectF r = AwakeRect();
+            if (g_keepAwake) FillRound(g, WithAlpha(T.accent, g_hover.h == H_AWAKE ? 70 : 48), r, S(6));
+            else if (g_hover.h == H_AWAKE) FillRound(g, T.hover, r, S(6));
+            Icon(g, "awake", S(20), g_keepAwake ? T.accent : T.t1, r.X + r.Width / 2, r.Y + r.Height / 2);
+        }
         {   // Bluetooth: straight to Windows' Bluetooth & devices page (pairing, connecting a speaker)
             RectF r = BtSetRect();
             if (g_hover.h == H_BTSET) FillRound(g, T.hover, r, S(6));
@@ -5657,7 +5667,7 @@ static void ShowTrayMenu() {
     DestroyMenu(m);
     switch (cmd) {
     case 1: ShowFlyout(); break;
-    case 2: g_keepAwake = !g_keepAwake; ApplyKeepAwake(); SaveSettings(); break;
+    case 2: g_keepAwake = !g_keepAwake; ApplyKeepAwake(); SaveSettings(); UpdateTrayTip(); if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE); break;
     case 3: SetStartup(!StartupEnabled()); break;
     case 4: OpenSettings(0, false); break;
     case 9: DestroyWindow(g_hwnd); break;
@@ -8834,6 +8844,7 @@ static void PartyStart() {
 // Something is being watched: an app has asked Windows to keep the screen on (browsers and players do while a video plays where it can
 // be seen, and stop for a video in a background tab or a minimized window), or the player of the song that's playing is the window in front.
 static bool WatchingSomething() {
+    if (g_keepAwake) return true;   // Keep awake is on: the screens stay on
     typedef LONG (WINAPI* PCNPI)(int, PVOID, ULONG, PVOID, ULONG);
     static PCNPI cnpi = (PCNPI)(void*)GetProcAddress(LoadLibraryW(L"powrprof.dll"), "CallNtPowerInformation");
     static DWORD said = 0; DWORD now = GetTickCount(); bool say = !said || now - said > 600000;   // logged at most every 10 minutes (this is asked every 15 s)
@@ -11353,7 +11364,7 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (it.id == 11) { g_autoSwitch = !g_autoSwitch; g_newSeen |= 1 << 2; }
             else if (it.id == 12) { AudioRegSet(L"AccessibilityMonoMixState", MonoOn() ? 0 : 1); g_newSeen |= 1 << 3; }
             else if (it.id >= 100 && it.id - 100 < (int)g_mons.size()) { int mi = it.id - 100; g_dispStatus = SetHdr(mi, !g_mons[mi].hdr) ? L"" : L"Windows didn't change HDR for this screen"; BrightRequest(true, false); }
-            else if (it.id == 1) { g_keepAwake = !g_keepAwake; ApplyKeepAwake(); }
+            else if (it.id == 1) { g_keepAwake = !g_keepAwake; ApplyKeepAwake(); UpdateTrayTip(); if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE); }
             else if (it.id == 2) SetStartup(!StartupEnabled());
             else if (it.id == 20) { g_popMedia = !g_popMedia; g_newSeen |= 1 << 11; FlyoutKeysSync(); }
             else if (it.id == 21) { g_popNext = !g_popNext; g_newSeen |= 1 << 12; FlyoutKeysSync(); }
@@ -12074,6 +12085,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case H_APPOUT: g_ddOpen = ht.idx; g_ddKind = 4; break;
         case H_RESETOUT: AppOutputResetAll(); for (auto& a : g_apps) a.outId.clear(); g_appExtra.clear(); RestartAppRouters(); break;
         case H_ROUTING: OpenSettings(SP_SOUND_PAGE, false); return 0;
+        case H_AWAKE: g_keepAwake = !g_keepAwake; ApplyKeepAwake(); SaveSettings(); UpdateTrayTip(); InvalidateRect(h, nullptr, FALSE); if (g_set) InvalidateRect(g_set, nullptr, FALSE); return 0;
         case H_BTSET: ShellExecuteW(nullptr, L"open", L"ms-settings:bluetooth", nullptr, nullptr, SW_SHOWNORMAL); return 0;
         case H_ONESPK: OneSpeaker(); if (g_set) InvalidateRect(g_set, nullptr, FALSE); break;
         case H_INPUTDD: g_ddOpen = ht.idx; g_ddKind = 2; break;
