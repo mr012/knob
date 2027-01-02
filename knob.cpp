@@ -62,7 +62,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.228"
+#define APP_VERSION L"1.44.229"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -188,7 +188,6 @@ static bool g_fXfOn = true; static int g_fXfMs = 300;   // a flyout that's up ch
    // g_lkStayMs: how long the lock-key flyout stays, apart from the others;   // how long flyouts stay (0 = media stays until you close it) and how long they take to slide in (0 = no motion)
 static int g_esPrev = -1;   // energy saver turned on by Knob's shortcut: the "turn on at" level it borrowed, to put back (-1: nothing borrowed)
 static int g_fPill = 0;   // the small flyouts (toggles, speaker, volume and brightness): 0 cards, 1 pills
-static int g_fNextBg = 1;   // Up next's background: 0 plain, 1 the song's cover, faint (as before)
 static int g_fPos = 0, g_fScreen = 0, g_fLayout = 1, g_fGlow = 1, g_lkKeys = 31;   // g_lkKeys: Caps 1, Num 2, Scroll 4, Insert 8, Mic 16
 static bool g_fCentre = true, g_fPlayer = true;
 
@@ -410,7 +409,7 @@ static void LoadSettings() {
         if (!gi(L"logclean", 0, 0, 1)) { DeleteFileW(DdcFile(L"knob-log.txt").c_str()); g_logCleaned = true; }   // once: older logs had song titles in them
         g_fPos = gi(L"fpos", 0, 0, 5); g_fScreen = gi(L"fscreen", 0, 0, 2); g_fStayMs = gi(L"fstayms", 2000, 0, 60000); g_fAnimMs = gi(L"fanimms", 300, 0, 2000); g_lkStayMs = gi(L"lkstayms", g_fStayMs ? g_fStayMs : 2000, 100, 60000); g_fXfOn = gi(L"fxfon", 1, 0, 1) != 0; g_fXfMs = gi(L"fxfms", 300, 0, 2000);
         g_fLayout = gi(L"flayout2", gi(L"flayout", 0, 0, 1) ? 5 : 0, 0, 5); if (g_fLayout == 0) g_fLayout = 1;   // Standard is gone (it becomes Big cover); Standard, Big cover, Island, Vinyl, Poster, Slim (the old Compact is Slim)
-        g_fNextBg = gi(L"fnextbg", 1, 0, 1); g_fPill = gi(L"fpill", 0, 0, 1); g_esPrev = gi(L"esprev", -1, -1, 100);
+        g_fPill = gi(L"fpill", 0, 0, 1); g_esPrev = gi(L"esprev", -1, -1, 100);
         { int g2 = gi(L"fglow2", 1, 0, 4); g_fGlow = gi(L"fglow3", g2 == 3 ? 1 : g2 == 4 ? 3 : g2, 0, 5); } g_lkKeys = gi(L"lkkeys2", gi(L"lkkeys", 15, 0, 15) | 16, 0, 31);   // Mic joined the list: on for everyone at first   // the old glow list had Aurora fourth; Edge light is gone too: it becomes Rising glow
         g_fCentre = true; g_fPlayer = true;   // always: the title is centred and the player's name shows (their switches are gone)
     }
@@ -566,7 +565,7 @@ static void SaveSettingsImpl() {
         for (int q = 0; q < 2; q++) { wchar_t kz[16], kx[16], ky[16]; swprintf(kz, 16, L"picz%d", q); swprintf(kx, 16, L"picx%d", q); swprintf(ky, 16, L"picy%d", q); wi(kz, (int)lroundf(g_picZ[q])); { wchar_t kt[16]; swprintf(kt, 16, L"piczt%d", q); wi(kt, (int)lroundf(g_picZ[q] * 10)); } { wchar_t mx[16], my[16]; swprintf(mx, 16, L"pxm%d", q); swprintf(my, 16, L"pym%d", q); wi(mx, (int)lroundf(g_picX[q])); wi(my, (int)lroundf(g_picY[q])); } } wi(L"ckdrift", g_ckDrift); Wps(L"main", L"picfile", g_picFile.c_str(), g_iniPath.c_str()); Wps(L"main", L"picfile2", g_picFile2.c_str(), g_iniPath.c_str());
         Wps(L"main", L"partyscr", g_partyScr.c_str(), g_iniPath.c_str()); wi(L"partylook3", g_partyLook); wi(L"partyinfo", g_partyInfo); wi(L"partycover", g_partyCover); wi(L"partynp", g_partyNp); wi(L"npsize", g_npSize); wi(L"partynpsize", g_partyNpSize); wi(L"partyclose", g_partyClose); wi(L"ratebat", g_rateBat);
         wi(L"popmedia", g_popMedia); wi(L"popnext", g_popNext); wi(L"poplock", g_popLock); wi(L"micind", g_micInd); wi(L"osdreplace", g_osdReplace); wi(L"logclean", 1);
-        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"fnextbg", g_fNextBg); wi(L"fpill", g_fPill); wi(L"esprev", g_esPrev); wi(L"lkkeys2", g_lkKeys);
+        wi(L"fpos", g_fPos); wi(L"fscreen", g_fScreen); wi(L"fstayms", g_fStayMs); wi(L"fanimms", g_fAnimMs); wi(L"lkstayms", g_lkStayMs); wi(L"fxfon", g_fXfOn ? 1 : 0); wi(L"fxfms", g_fXfMs); wi(L"flayout2", g_fLayout); wi(L"fglow3", g_fGlow); wi(L"fpill", g_fPill); wi(L"esprev", g_esPrev); wi(L"lkkeys2", g_lkKeys);
         wi(L"fcentre", g_fCentre); wi(L"fplayer", g_fPlayer);
     }
     Wps(L"main", L"calldev", g_callDev.c_str(), g_iniPath.c_str());
@@ -7159,8 +7158,8 @@ static void PopRender(HDC hdc) {   // draws the flyout into its canvas (premulti
             {   // the cover, blurred and faint: there, but quiet behind the words; a new song's crossfades in over the old one's
                 float a = T.dark ? .30f : .25f; RectF br(-S(30), -S(30), W + S(60), H + S(60));   // a little brighter than before: less dimmed
                 float k = NextBgFading() ? std::min(1.f, (GetTickCount() - g_nextBgT0) / (float)NEXT_BG_MS) : 1.f; k = k * k * (3 - 2 * k);
-                if (g_fNextBg && k < 1 && g_nextBgOld && g_nextBgOldHad) DrawFaded(g, g_nextBgOld, br, a * (1 - k));
-                if (g_fNextBg && g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);   // Plain in Settings: none
+                if (k < 1 && g_nextBgOld && g_nextBgOldHad) DrawFaded(g, g_nextBgOld, br, a * (1 - k));
+                if (g_coverHas && g_glowFull) DrawFaded(g, g_glowFull, br, a * k);
                 if (k >= 1 && g_nextBgOld) { delete g_nextBgOld; g_nextBgOld = nullptr; g_nextBgT0 = 0; }
             }
             const bool cover_photo_next = false;   // the words keep the flyout's own colours
@@ -11014,7 +11013,6 @@ static void PaintSettings(HDC hdc) {
             msCard(0, L"Stay on screen", L"Media and Up next, in milliseconds, longer while the mouse is on them. 0 keeps the media flyout until you close it", g_fStayMs);
             h4(L"Up next");
             showTry(1, g_popNext, 21, L"When the next song starts by itself");
-            ddCard(20, L"Background", L"Behind Up next", {L"Plain", L"From the song's cover"}, g_fNextBg, -1);
             h4(L"Volume and brightness");
             switchCard(47, L"Show", L"Knob's own sliders when the volume or brightness changes, instead of Windows' bar. Off: Windows' bar, and no cards from Knob", g_osdReplace);
             h4(L"Toggles");
@@ -11348,7 +11346,6 @@ static LRESULT CALLBACK SettingsProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             if (dd == 49) { g_pipPos = std::max(0, std::min(3, k)); SaveSettings(); }
             if (dd == 31) { g_partyClose = std::max(0, std::min(1, k)); SaveSettings(); }
             if (dd == 21) { g_fPill = k ? 1 : 0; if (g_popShown) PopEnd(); VolCardHide(); SaveSettings(); }
-            if (dd == 20) { g_fNextBg = k ? 1 : 0; if (g_popShown) PopEnd(); SaveSettings(); }
             if (dd == 19) { g_partyLook = std::max(0, std::min(3, k)); SaveSettings(); }
             if (dd == 27) { g_partyCover = k == 0; SaveSettings(); }
             if (dd >= 1000 && dd - 1000 < (int)g_sc.size()) {   // which speaker / profile a shortcut uses
