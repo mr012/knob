@@ -60,7 +60,7 @@ namespace Gdiplus { using std::min; using std::max; }
 using namespace Gdiplus;
 
 #define APP_NAME    L"Knob"
-#define APP_VERSION L"1.44.222"
+#define APP_VERSION L"1.44.223"
 #define UPDATE_REPO L"mr012/knob"   // GitHub repo whose latest release is checked for updates   // compared when a newer exe replaces a running one
 
 static void PopRaise();   // the flyout takes the top of the stack again, above the panel and Settings too
@@ -7105,10 +7105,35 @@ static void DrawLevelCard(Graphics& g, float W, float H) {   // the volume or br
 // screen (click-through, always on top). Both follow the mute from anywhere: Knob, the Mic key, a headset button, Windows' settings.
 static HWND g_micPill = nullptr; static Canvas g_cvMic;
 static void UpdateTrayIcon(); static void UpdateTrayTip();
+static POINT g_micAt{}; static SIZE g_micSz{}; static int g_micDir = 0; static float g_micK = 0, g_micK0 = 0; static DWORD g_micT0 = 0;   // the pill's spot and size; coming in (1) or going (-1); how far in
+static void MicPillPlace() {   // the picture as it is, at the pill's place in its slide: it drops in from a little above, fading in, and goes back up fading out
+    if (!g_micPill || !g_cvMic.bits) return;
+    float e = 1 - powf(1 - g_micK, 3);
+    POINT at = {g_micAt.x, g_micAt.y - (LONG)lroundf((1 - e) * S(10))};
+    HDC sdc = GetDC(nullptr); HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, g_cvMic.dib);
+    POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)lroundf(255 * std::max(0.f, std::min(1.f, g_micK))), AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_micPill, sdc, &at, &g_micSz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+}
+static LRESULT CALLBACK MicPillProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TIMER && wp == 1) {
+        int ms = std::max(1, std::min(200, g_fAnimMs));   // as quick as the flyouts' own slide
+        float t = std::min(1.f, (GetTickCount() - g_micT0) / (float)ms);
+        g_micK = g_micDir > 0 ? g_micK0 + (1 - g_micK0) * t : g_micK0 * (1 - t);
+        MicPillPlace();
+        if (t >= 1) { KillTimer(h, 1); if (g_micDir < 0) ShowWindow(h, SW_HIDE); g_micDir = 0; }
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
 static void MicPillShow(bool on) {
-    if (!on) { if (g_micPill) ShowWindow(g_micPill, SW_HIDE); return; }
+    if (!on) {   // goes back up and fades out, from wherever it is
+        if (!g_micPill || !IsWindowVisible(g_micPill) || g_micDir == -1) return;
+        if (g_fAnimMs <= 0) { g_micK = 0; ShowWindow(g_micPill, SW_HIDE); return; }
+        g_micDir = -1; g_micK0 = g_micK; g_micT0 = GetTickCount(); SetTimer(g_micPill, 1, 8, nullptr); return;
+    }
     if (!g_micPill) {
-        WNDCLASSW wc = {}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = g_inst; wc.lpszClassName = L"KnobMicPill"; RegisterClassW(&wc);
+        WNDCLASSW wc = {}; wc.lpfnWndProc = MicPillProc; wc.hInstance = g_inst; wc.lpszClassName = L"KnobMicPill"; RegisterClassW(&wc);
         g_micPill = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, L"KnobMicPill", L"", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, g_inst, nullptr);
         if (!g_micPill) return;
     }
@@ -7116,24 +7141,22 @@ static void MicPillShow(bool on) {
     const wchar_t* txt = L"Mic off";
     int h = (int)S(30), w = (int)(S(12) + S(16) + S(7) + MeasureW(txt, &f) + S(14));
     MONITORINFO mi = {sizeof(mi)}; GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi);
-    POINT at = {(mi.rcWork.left + mi.rcWork.right - w) / 2, mi.rcWork.top + (int)S(8)};   // top centre of the main screen, like a privacy dot
+    g_micAt = {(mi.rcWork.left + mi.rcWork.right - w) / 2, mi.rcWork.top + (int)S(8)};   // top centre of the main screen, like a privacy dot
+    g_micSz = {w, h};
     HDC sdc = GetDC(nullptr); void* bits = nullptr; HBITMAP dib = CanvasFor(g_cvMic, sdc, w, h, &bits);
-    if (dib) {
-        {
-            Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits); Graphics g(&canvas);
-            g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
-            g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
-            g.SetCompositingMode(CompositingModeSourceOver);
-            FillRound(g, T.dark ? Color(235, 22, 22, 22) : Color(240, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), h / 2.f);
-            Icon(g, "micOff", S(16), Color(255, 232, 64, 52), S(12) + S(8), h / 2.f);
-            Text(g, txt, &f, T.t1, RectF(S(12) + S(16) + S(7), 0, w, (REAL)h));
-        }
-        HDC mdc = CreateCompatibleDC(sdc); HGDIOBJ old = SelectObject(mdc, dib);
-        POINT src = {0, 0}; SIZE sz = {w, h}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        UpdateLayeredWindow(g_micPill, sdc, &at, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
-        SelectObject(mdc, old); DeleteDC(mdc);
-    }
     ReleaseDC(nullptr, sdc);
+    if (dib) {
+        Gdiplus::Bitmap canvas(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits); Graphics g(&canvas);
+        g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+        g.SetCompositingMode(CompositingModeSourceCopy); { SolidBrush clr(Color(0, 0, 0, 0)); g.FillRectangle(&clr, 0, 0, w, h); }
+        g.SetCompositingMode(CompositingModeSourceOver);
+        FillRound(g, T.dark ? Color(235, 22, 22, 22) : Color(240, 243, 243, 243), RectF(0, 0, (REAL)w, (REAL)h), h / 2.f);
+        Icon(g, "micOff", S(16), Color(255, 232, 64, 52), S(12) + S(8), h / 2.f);
+        Text(g, txt, &f, T.t1, RectF(S(12) + S(16) + S(7), 0, w, (REAL)h));
+    }
+    bool shown = IsWindowVisible(g_micPill) && g_micDir != -1;
+    if (shown || g_fAnimMs <= 0) { if (!shown) g_micK = 1; MicPillPlace(); }   // already up (a redraw, a theme change): in place
+    else { g_micDir = 1; g_micK0 = IsWindowVisible(g_micPill) ? g_micK : 0; g_micT0 = GetTickCount(); MicPillPlace(); SetTimer(g_micPill, 1, 8, nullptr); }   // drops in
     SetWindowPos(g_micPill, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 static void MicIndSync(bool force) {
